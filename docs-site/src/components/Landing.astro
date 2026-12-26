@@ -101,7 +101,16 @@ const demoPlayText = t('Play', '재생');
 const demoPauseAria = t('Pause demo video', '데모 동영상 일시정지');
 const demoPlayAria = t('Play demo video', '데모 동영상 재생');
 
-// README "Quick start / API": the synchronous convert call.
+// README "Quick start": local Docker Compose commands and synchronous HTTP API call.
+const dockerLines = [
+	'git clone https://github.com/AquilaXk/filefairy.git',
+	'cd filefairy',
+	'npm install',
+	'docker compose up -d',
+	'npm run dev',
+];
+const dockerCommand = dockerLines.join('\n');
+
 const curlCommand = [
 	'curl -X POST https://convert.aquilaxk.site/api/v1/convert \\',
 	'  -H "Authorization: Bearer $FILEFAIRY_API_KEY" \\',
@@ -247,9 +256,9 @@ const docsMap = [
 	{
 		label: t('Getting Started', '시작하기'),
 		links: [
+			{ label: t('Self-hosting', '직접 운영하기'), href: `${prefix}getting-started/self-hosting/` },
 			{ label: 'API', href: `${prefix}getting-started/api/` },
 			{ label: t('SDKs, CLI & MCP', 'SDK, CLI 및 MCP'), href: `${prefix}getting-started/sdks-and-mcp/` },
-			{ label: t('Self-hosting', '직접 운영하기'), href: `${prefix}getting-started/self-hosting/` },
 		],
 	},
 	{
@@ -279,22 +288,24 @@ const docsMap = [
 <div class="lp not-content">
 	<section class="lp-hero">
 		<div class="lp-hero-copy">
-			<h1 id="_top">{t('The open-source file conversion service', '오픈소스 파일 변환 서비스')}</h1>
+			<h1 id="_top">{t('Self-hostable open-source file conversion server', '직접 운영하는 오픈소스 파일 변환 서버')}</h1>
 			<p class="lp-sub">{t(
-				`FileFairy pairs a web app with an HTTP API, official SDKs, and an MCP server. Convert across ${formats} file formats and ${pairs} pairs in ${categoryCount} categories.`,
-				`웹 앱, HTTP API, 공식 SDK, MCP 서버를 함께 제공합니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
+				`Run a sandboxed conversion server with Docker, or call the hosted web app, HTTP API, SDKs, and MCP server. Convert across ${formats} file formats and ${pairs} pairs in ${categoryCount} categories.`,
+				`Docker로 격리된 변환 전용 서버를 직접 구축하거나, 호스팅 웹 앱·HTTP API·공식 SDK·MCP 서버를 바로 쓸 수 있습니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
 			)}</p>
 			<div class="lp-cta">
-				<a class="lp-btn-primary" href={liveServiceUrl}>
-					<span>{t('Live service', '서비스 바로가기')}</span>
+				<a class="lp-btn-primary" href={`${prefix}getting-started/self-hosting/`}>
+					<span>{t('Self-host with Docker', 'Docker로 직접 운영')}</span>
 					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				</a>
+				<a class="lp-btn-ghost" href={liveServiceUrl}>{t('Live service', '서비스 바로가기')}</a>
 				<a class="lp-btn-ghost" href={liveApiDocsUrl}>{t('API reference', 'API 문서')}</a>
 			</div>
 			<ul class="lp-chips" aria-label={t('At a glance', '한눈에 보기')}>
 				<li>{t(`${formats} formats`, `포맷 ${formats}개`)}</li>
 				<li>{t(`${pairs} conversion pairs`, `변환 쌍 ${pairs}개`)}</li>
 				<li>{t(`${categoryCount} categories`, `카테고리 ${categoryCount}개`)}</li>
+				<li>Apache-2.0</li>
 				<li class="lp-chip-more"><a href={`${prefix}reference/formats/`}>{t('All formats', '전체 포맷')}</a></li>
 			</ul>
 		</div>
@@ -363,25 +374,82 @@ const docsMap = [
 	</section>
 
 	<section class="lp-section lp-quick" id="quickstart">
-		<h2 class="lp-section-title">{t('Convert a file with one request', '요청 한 번으로 파일 변환')}</h2>
-		<div class="lp-terminal">
-			<div class="lp-terminal-bar">
-				<span class="lp-terminal-bar-left"><span>bash</span></span>
-				<span class="lp-copy-wrap">
-					<button type="button" class="lp-copy-btn" data-copy={curlCommand} data-label-copy={copyText} data-label-copied={copiedText} data-label-failed={copyFailedText}>
-						<svg class="lp-copy-ico lp-copy-ico-idle" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" /></svg>
-						<svg class="lp-copy-ico lp-copy-ico-ok" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
-						<span class="lp-copy-label">{copyText}</span>
-					</button>
-					<span class="lp-copy-status" role="status"></span>
-				</span>
+		<h2 class="lp-section-title">{t('Start in one minute', '1분 만에 시작하기')}</h2>
+		<div class="lp-quick-tabs" data-lp-tabs>
+			<div class="lp-terminal">
+				<div class="lp-terminal-bar">
+					<div class="lp-terminal-tablist" role="tablist" aria-label={t('Quickstart options', '빠른 시작 방식')}>
+						<button
+							type="button"
+							class="lp-tab-btn"
+							role="tab"
+							id="lp-tab-docker"
+							aria-selected="true"
+							aria-controls="lp-panel-docker"
+							tabindex="0"
+						>
+							<span>Docker Compose</span>
+						</button>
+						<button
+							type="button"
+							class="lp-tab-btn"
+							role="tab"
+							id="lp-tab-api"
+							aria-selected="false"
+							aria-controls="lp-panel-api"
+							tabindex="-1"
+						>
+							<span>HTTP API</span>
+						</button>
+					</div>
+					<span class="lp-copy-wrap" data-tab-sync="lp-panel-docker">
+						<button type="button" class="lp-copy-btn" data-copy={dockerCommand} data-label-copy={copyText} data-label-copied={copiedText} data-label-failed={copyFailedText}>
+							<svg class="lp-copy-ico lp-copy-ico-idle" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" /></svg>
+							<svg class="lp-copy-ico lp-copy-ico-ok" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+							<span class="lp-copy-label">{copyText}</span>
+						</button>
+						<span class="lp-copy-status" role="status"></span>
+					</span>
+					<span class="lp-copy-wrap" data-tab-sync="lp-panel-api" hidden>
+						<button type="button" class="lp-copy-btn" data-copy={curlCommand} data-label-copy={copyText} data-label-copied={copiedText} data-label-failed={copyFailedText}>
+							<svg class="lp-copy-ico lp-copy-ico-idle" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" /></svg>
+							<svg class="lp-copy-ico lp-copy-ico-ok" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+							<span class="lp-copy-label">{copyText}</span>
+						</button>
+						<span class="lp-copy-status" role="status"></span>
+					</span>
+				</div>
+				<div
+					class="lp-terminal-panel"
+					role="tabpanel"
+					id="lp-panel-docker"
+					aria-labelledby="lp-tab-docker"
+					tabindex="0"
+				>
+					<p class="lp-terminal-caption">{t('Self-host in one minute', 'Docker로 바로 실행')}</p>
+					<pre><code>{dockerLines.map((line, i) => (<><span class="lp-prompt">$ </span>{line}{i < dockerLines.length - 1 ? '\n' : ''}</>))}</code></pre>
+				</div>
+				<div
+					class="lp-terminal-panel"
+					role="tabpanel"
+					id="lp-panel-api"
+					aria-labelledby="lp-tab-api"
+					tabindex="0"
+					hidden
+				>
+					<p class="lp-terminal-caption">{t('Convert a file with one request', '요청 한 번으로 파일 변환')}</p>
+					<pre><code><span class="lp-prompt">$ </span>{curlCommand}</code></pre>
+				</div>
 			</div>
-			<pre><code><span class="lp-prompt">$ </span>{curlCommand}</code></pre>
-		</div>
-		<div class="lp-quick-links">
-			<a class="lp-inline-link" href={`${prefix}getting-started/api/`}>{t('API guide', 'API 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
-			<a class="lp-inline-link" href={`${prefix}getting-started/sdks-and-mcp/`}>{t('SDKs, CLI & MCP', 'SDK, CLI 및 MCP')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
-			<a class="lp-inline-link" href={liveApiDocsUrl}>{t('API reference', 'API 문서')} <span class="lp-link-arrow" aria-hidden="true">↗</span></a>
+			<div class="lp-quick-links" data-tab-sync="lp-panel-docker">
+				<a class="lp-inline-link" href={`${prefix}getting-started/self-hosting/`}>{t('Self-hosting guide', '직접 운영 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+				<a class="lp-inline-link" href={`${GITHUB_URL}/blob/main/docker/AIRGAP.md`}>{t('Air-gap guide', '오프라인(Air-gap) 가이드')} <span class="lp-link-arrow" aria-hidden="true">↗</span></a>
+			</div>
+			<div class="lp-quick-links" data-tab-sync="lp-panel-api" hidden>
+				<a class="lp-inline-link" href={`${prefix}getting-started/api/`}>{t('API guide', 'API 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+				<a class="lp-inline-link" href={`${prefix}getting-started/sdks-and-mcp/`}>{t('SDKs, CLI & MCP', 'SDK, CLI 및 MCP')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+				<a class="lp-inline-link" href={liveApiDocsUrl}>{t('API reference', 'API 문서')} <span class="lp-link-arrow" aria-hidden="true">↗</span></a>
+			</div>
 		</div>
 	</section>
 
@@ -569,6 +637,44 @@ const docsMap = [
 				ok = legacyCopy(text);
 			}
 			reportCopy(btn, ok);
+		});
+	});
+
+	// WAI-ARIA quickstart tabs: click + Left/Right/Home/End keyboard navigation.
+	document.querySelectorAll<HTMLElement>('[data-lp-tabs]').forEach((root) => {
+		const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+		const panels = Array.from(root.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+		const synced = Array.from(root.querySelectorAll<HTMLElement>('[data-tab-sync]'));
+		if (tabs.length < 2) return;
+		const activate = (nextTab: HTMLButtonElement, moveFocus: boolean) => {
+			const targetId = nextTab.getAttribute('aria-controls');
+			if (!targetId) return;
+			tabs.forEach((tab) => {
+				const selected = tab === nextTab;
+				tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+				tab.tabIndex = selected ? 0 : -1;
+			});
+			panels.forEach((panel) => {
+				panel.hidden = panel.id !== targetId;
+			});
+			synced.forEach((el) => {
+				el.hidden = el.dataset.tabSync !== targetId;
+			});
+			if (moveFocus) nextTab.focus();
+		};
+		tabs.forEach((tab, index) => {
+			tab.addEventListener('click', () => activate(tab, false));
+			tab.addEventListener('keydown', (event) => {
+				let nextIndex = -1;
+				if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+				else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+				else if (event.key === 'Home') nextIndex = 0;
+				else if (event.key === 'End') nextIndex = tabs.length - 1;
+				if (nextIndex !== -1) {
+					event.preventDefault();
+					activate(tabs[nextIndex], true);
+				}
+			});
 		});
 	});
 </script>

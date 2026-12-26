@@ -1,6 +1,6 @@
 ---
 title: 직접 운영하기
-description: Docker Compose로 FileFairy를 로컬에서 실행하고, 프로덕션 스택과 보안·Redis·샌드박스 설정을 확인합니다.
+description: Docker Compose로 FileFairy 변환 전용 서버를 직접 구축하고, 워커 리소스 사이징·오프라인(Air-gap) 격리·보안·Redis 설정을 구성합니다.
 ---
 
 Node.js 24 이상, npm 10 이상, 워커 실행용 Docker(Compose 포함)가 필요합니다.
@@ -18,6 +18,58 @@ npm run dev            # 웹 앱: http://localhost:3000
 `docker compose up`은 Redis와 모든 큐를 처리하는 워커 1개를 띄웁니다. 리소스 등급별 워커를 분리하려면 `docker compose --profile split up -d --scale worker=0`을 실행하세요. 프로덕션 환경에서는 `npm run build`로 빌드하고 `npm start`로 실행합니다.
 
 프로덕션 스택(웹, 워커, Redis, 리소스 한도)은 `docker-compose.prod.yml`에 있습니다. 자세한 배포 절차는 [docs/deploy-oci.md](https://github.com/AquilaXk/filefairy/blob/main/docs/deploy-oci.md)를 참고하세요.
+
+## 워커 리소스 분리와 사이징
+
+기본 `worker` 서비스는 4개 큐(`light`, `cpu`, `memory`, `gpu`)를 모두 처리합니다. 작업 부하가 커지면 `split` 프로필로 리소스 등급별 워커를 나누고 기본 워커를 꺼 두세요.
+
+```bash
+docker compose --profile split up -d --scale worker=0
+```
+
+`/dev/dri` 장치가 있는 호스트에서 VA-API 하드웨어 가속을 쓰려면 `--profile gpu` 프로필을 함께 실행하세요.
+
+| 서비스 | `WORKER_QUEUES` / 역할 | 동시성 (로컬 / 프로덕션) | 로컬 한도 (`docker-compose.yml`) | 프로덕션 한도 (`docker-compose.prod.yml`) |
+| --- | --- | --- | --- | --- |
+| `worker` | 전체 큐 (기본값) | `3` / `4` | CPU `2.5`, RAM `10G` | CPU `2.1`, RAM `14g` (`WORKER_MAX_RSS_MB=4096`) |
+| `worker-light` (`split`) | `light` | `6` / `6` | CPU `2.0`, RAM `4G` | CPU `2.0`, RAM `4g` |
+| `worker-cpu` (`split`) | `cpu` | `3` / `3` | CPU `2.5`, RAM `10G` | CPU `2.5`, RAM `12g` |
+| `worker-memory` (`split`) | `memory` | `1` / `1` | CPU `2.0`, RAM `14G` (`WORKER_MAX_RSS_MB=12288`) | CPU `2.0`, RAM `14g` (`WORKER_MAX_RSS_MB=12288`) |
+| `worker-gpu` (`gpu`, 로컬 `split`) | `gpu` (`/dev/dri`) | `3` / `3` | CPU `4.0`, RAM `12G` | CPU `4.0`, RAM `12g` |
+| `web` (프로덕션) | `WEB_EXECUTION_MODE=queue-only` | 해당 없음 | 호스트 `npm run dev` | CPU `1.2`, RAM `5632m` (`127.0.0.1:8090`) |
+| `redis` (프로덕션 `redis`) | 영구 상태 및 기본 큐 | 해당 없음 | CPU `0.5`, RAM `512M` | CPU `0.2`, RAM `512m` (`maxmemory 256mb`, AOF) |
+| `redis-queue` (프로덕션 `redis-queue`) | 휘발성 큐 및 스테이징 | 해당 없음 | 선택 사항 | CPU `0.2`, RAM `768m` (`maxmemory 512mb`, AOF 미사용) |
+
+### 작업 라우팅 규칙
+
+FileFairy는 입력·출력 포맷, 옵션, 파일 크기에 따라 작업을 리소스 등급별 큐로 보냅니다(`src/lib/queue/resource-class.ts`).
+
+- `light`: 일반 텍스트, 마크업, 데이터, 자막, 글꼴, 작은 웹 이미지, `10 MB` 이하 `svg`/`svgz`를 처리합니다. 단순 I/O 가져오기·내보내기 노드도 이 큐로 보냅니다.
+- `cpu`: 동영상, 오디오, Office·PDF·HWP, 전자책, 압축 파일, `psd`/`psb`/`xcf`/`ai`/`eps`/`exr`, 래스터-SVG 벡터화, `10 MB` 초과 파일을 처리합니다. 소프트웨어 동영상 트랜스코딩은 항상 이 큐로 보내므로 GPU가 없는 분리 호스트에서도 작업이 멈추지 않습니다.
+- `memory`: OCR, 고해상도 렌더링·마스킹(`300 DPI` 이상), 웹페이지 캡처, CAD·3D, 카메라 RAW 센서 파일, `50 MB` 초과 파일을 처리합니다. `worker-memory`는 `WORKER_MAX_RSS_MB=12288`로 한도 근처에서 워커를 안전하게 재시작합니다.
+- `gpu`: `hwaccel`(또는 `gpuAcceleration`·`useWebGpu`) 옵션을 명시한 VA-API 작업만 처리합니다.
+
+### 공통 워커 컨테이너 보안 강화
+
+로컬과 프로덕션의 모든 워커 컨테이너는 아래 런타임 격리 설정을 공통으로 적용합니다.
+
+- `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`
+- 작업별 샌드박스에 필요한 네임스페이스 시스템 콜만 허용하고 `ptrace`와 `io_uring_*`를 차단하는 `docker/seccomp-worker.json`
+- `pids_limit: 256`과 스레드 힙 확장을 억제하는 `MALLOC_ARENA_MAX=2`
+- `noexec,nosuid,nodev` 스크래치 마운트: `/tmp`(로컬 `8 GB` tmpfs, 프로덕션은 용량 제한 호스트 바인드 마운트)와 `/home/easyconvert`(`512 MB` tmpfs)
+
+## 사내망과 오프라인(Air-gap) 구성
+
+기본 상태에서 모든 네이티브 변환 도구는 루프백 전용 네트워크 네임스페이스(`pid-init --userns-net`)와 Linux Landlock ABI v4+ TCP 차단 안에서 실행합니다. HTML-PDF 변환 시 공개 HTTP/HTTPS 이미지를 가져오는 단기 자식 프로세스(`html-image-fetch-child`)만 80·443 포트로 외부에 연결합니다. 이 프로세스는 환경 변수를 비운 상태로 시작하며, 최초 DNS 조회와 모든 리다이렉트 단계에서 사설·루프백·링크-로컬·비글로벌 IPv6 주소를 거부합니다.
+
+외부 통신을 완전히 차단한 오프라인(Zero-egress) 환경에서는 아래 항목을 적용하세요.
+
+1. 워커에 `HTML_IMAGE_FETCH=off`를 설정하세요. 외부 이미지는 경고를 남기고 생략하며, `requireResources` 요청은 HTTP `400`으로 거부합니다.
+2. 웹과 워커 모두에 `CAPTURE_WEBSITE_ENABLED=false`를 설정하세요. 웹페이지 캡처 요청은 HTTP `422`로 차단합니다.
+3. `STRICT_SANDBOX=true`를 유지하세요. 호스트가 비권한 사용자 네임스페이스를 막아 둔 경우 비격리 실행으로 넘어가지 않고 HTTP `503`으로 실패 차단합니다.
+4. Kubernetes `NetworkPolicy`에서 워커의 아웃바운드(Egress)를 Redis(TCP `6379`)와 사내 오브젝트 스토리지 엔드포인트로만 제한하세요.
+
+전체 Kubernetes `Pod`·`NetworkPolicy` 매니페스트와 결정 D12(`seccomp-worker.json`) 상세 내용은 [docker/AIRGAP.md](https://github.com/AquilaXk/filefairy/blob/main/docker/AIRGAP.md)를 참고하세요.
 
 ## 설정
 
@@ -49,6 +101,7 @@ npm run dev            # 웹 앱: http://localhost:3000
 
 ## 저장소의 관련 문서
 
+- [오프라인(Air-gap) 보안 강화](https://github.com/AquilaXk/filefairy/blob/main/docker/AIRGAP.md)
 - [OCI 배포](https://github.com/AquilaXk/filefairy/blob/main/docs/deploy-oci.md)
 - [운영](https://github.com/AquilaXk/filefairy/blob/main/docs/operations/README.md)
 - [SLO](https://github.com/AquilaXk/filefairy/blob/main/docs/slo.md)

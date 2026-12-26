@@ -33,8 +33,9 @@ export default defineConfig({
     starlight({
       title: "FileFairy",
       description:
-        "The open-source file conversion service with a web app and an HTTP API.",
-      tagline: "The open-source file conversion service with a web app and an HTTP API.",
+        "Self-hostable open-source file conversion server with Docker, web app, HTTP API, SDKs, and MCP server.",
+      tagline:
+        "Self-hostable open-source file conversion server with Docker, web app, HTTP API, SDKs, and MCP server.",
       logo: {
         light: "./src/assets/logo-light.svg",
         dark: "./src/assets/logo-dark.svg",
@@ -61,10 +62,10 @@ export default defineConfig({
         { tag: "meta", attrs: { property: "og:image", content: `${SITE_URL}/og.png` } },
         { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },
         { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
-        { tag: "meta", attrs: { property: "og:image:alt", content: "FileFairy open-source file conversion service with a web app and HTTP API" } },
+        { tag: "meta", attrs: { property: "og:image:alt", content: "FileFairy self-hostable open-source file conversion server with Docker, web app, and HTTP API" } },
         { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
         { tag: "meta", attrs: { name: "twitter:image", content: `${SITE_URL}/og.png` } },
-        { tag: "meta", attrs: { name: "twitter:image:alt", content: "FileFairy open-source file conversion service with a web app and HTTP API" } },
+        { tag: "meta", attrs: { name: "twitter:image:alt", content: "FileFairy self-hostable open-source file conversion server with Docker, web app, and HTTP API" } },
         { tag: "meta", attrs: { name: "color-scheme", content: "light dark" } },
         { tag: "meta", attrs: { name: "theme-color", media: "(prefers-color-scheme: light)", content: "#faf9fe" } },
         { tag: "meta", attrs: { name: "theme-color", media: "(prefers-color-scheme: dark)", content: "#13121a" } },
@@ -89,9 +90,9 @@ export default defineConfig({
           label: "Getting Started",
           translations: { ko: "시작하기" },
           items: [
+            { label: "Self-hosting", translations: { ko: "직접 운영하기" }, slug: "getting-started/self-hosting" },
             { label: "API", translations: { ko: "API" }, slug: "getting-started/api" },
             { label: "SDKs, CLI & MCP", translations: { ko: "SDK, CLI 및 MCP" }, slug: "getting-started/sdks-and-mcp" },
-            { label: "Self-hosting", translations: { ko: "직접 운영하기" }, slug: "getting-started/self-hosting" },
           ],
         },
         {

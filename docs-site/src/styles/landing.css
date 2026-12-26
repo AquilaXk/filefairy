@@ -58,7 +58,7 @@ html:lang(ko) .lp :is(h1, h2, h3, p, li, summary) { word-break: keep-all; overfl
 }
 .lp-hero-copy h1 {
   margin: 0;
-  max-width: 20ch;
+  max-width: 22ch;
   font-size: clamp(2.25rem, 5.5vw, 4rem);
   font-weight: 440;
   line-height: 1.08;
@@ -134,14 +134,62 @@ html:lang(ko) .lp :is(h1, h2, h3, p, li, summary) { word-break: keep-all; overfl
 }
 .lp-terminal-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.45rem 0.75rem 0.45rem 0.875rem;
+  gap: 0.5rem 0.75rem;
+  padding: 0.4rem 0.75rem 0.4rem 0.5rem;
   border-bottom: 1px solid #282438;
   color: #9e97b6;
   font-family: var(--sl-font-mono);
   font-size: var(--sl-text-2xs);
+}
+.lp-terminal-tablist {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.lp-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #9e97b6;
+  font-family: var(--sl-font);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.lp-tab-btn:hover {
+  color: #edebf6;
+  background: rgba(255, 255, 255, 0.06);
+}
+.lp-tab-btn[aria-selected='true'] {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.lp-terminal-panel[hidden],
+.lp-copy-wrap[hidden],
+.lp-quick-links[hidden] {
+  display: none;
+}
+.lp-terminal-caption {
+  margin: 0;
+  padding: 0.75rem 1.125rem 0;
+  color: #a9a2c2;
+  font-family: var(--sl-font);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.lp-terminal-panel pre {
+  padding-top: 0.5rem;
 }
 .lp-terminal pre {
   margin: 0;
@@ -415,9 +463,10 @@ html:lang(ko) .lp :is(h1, h2, h3, p, li, summary) { word-break: keep-all; overfl
   .lp-terminal code { white-space: inherit; }
     .lp-next-col a { display: flex; align-items: center; min-height: 44px; padding-block: 0.25rem; }
   .lp-copy-btn { min-height: 44px; }
+  .lp-tab-btn { min-height: 44px; padding: 0.25rem 0.85rem; }
   .lp-demo-toggle { min-width: 44px; min-height: 44px; padding-inline: 0.875rem; }
   .lp-github-cta { width: max-content; max-width: calc(100% - 3rem); }
 }
 @media (forced-colors: active) {
-  .lp-next-grid, .lp-feature, .lp-chips li, .lp-demo-toggle { border: 1px solid CanvasText; }
+  .lp-next-grid, .lp-feature, .lp-chips li, .lp-demo-toggle, .lp-tab-btn[aria-selected='true'] { border: 1px solid CanvasText; }
 }

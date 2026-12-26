@@ -21,8 +21,8 @@ const homeUrl = locale ? `${SITE_URL}/${locale}/` : `${SITE_URL}/`;
 const inLanguage = locale ?? 'en';
 
 const descriptions = {
-	en: 'The open-source file conversion service with a web app and an HTTP API.',
-	ko: '웹 앱과 HTTP API를 함께 제공하는 오픈소스 파일 변환 서비스입니다.',
+	en: 'Self-hostable open-source file conversion server with Docker, web app, HTTP API, SDKs, and MCP server.',
+	ko: 'Docker로 직접 운영할 수 있는 오픈소스 파일 변환 서버와 웹 앱, HTTP API, 공식 SDK, MCP 서버를 제공합니다.',
 } as const;
 
 type GraphNode = Record<string, unknown>;
