@@ -63,7 +63,7 @@ export const MIN_PAIRS_PER_FAMILY = 3;
 /** Gate: a family's pass rate may fall this far (absolute, 0.05 = 5 points) below the baseline's. */
 export const PASS_RATE_TOLERANCE = 0.05;
 /** Gate: a quality score may fall this far (absolute) below the baseline's, by metric. */
-export const QUALITY_TOLERANCE: Readonly<Record<string, number>> = { ssim: 0.02, 'word-f1': 0.03, 'duration-ratio': 0.02 };
+export const QUALITY_TOLERANCE: Readonly<Record<string, number>> = { ssim: 0.02, 'pixel-similarity': 0.02, 'word-f1': 0.03, 'duration-ratio': 0.02 };
 
 export const REPORT_SCHEMA = 1;
 export const BASELINE_SCHEMA = 1;

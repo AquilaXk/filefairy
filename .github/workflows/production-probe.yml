@@ -35,6 +35,11 @@ on:
         description: 'Trial run: convert at most this many pairs (empty: all of them)'
         required: false
         default: ''
+      raw_sync:
+        description: 'Opt-in 1-RTT inline binary sync mode (--raw-sync); scheduled runs stay on 3-RTT JSON to verify storage download and delete routes'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -128,12 +133,14 @@ jobs:
           MODE: ${{ steps.plan.outputs.mode }}
           INPUT_PAIRS: ${{ inputs.pairs }}
           INPUT_LIMIT: ${{ inputs.limit }}
+          INPUT_RAW_SYNC: ${{ inputs.raw_sync }}
           OVERRIDE_CREDIT_BUDGET: ${{ vars.PROD_PROBE_CREDIT_BUDGET }}
         run: |
           args=(--strict-tools --out probe-results)
           if [ -n "$INPUT_PAIRS" ]; then args+=(--pairs "$INPUT_PAIRS"); fi
           if [ -n "$INPUT_LIMIT" ]; then args+=(--limit "$INPUT_LIMIT"); fi
           if [ -z "$INPUT_PAIRS" ]; then args+=(--mode "$MODE"); fi
+          if [ "$INPUT_RAW_SYNC" = "true" ]; then args+=(--raw-sync); fi
           if [ "$MODE" = "weekly" ]; then
             budget="${OVERRIDE_CREDIT_BUDGET:-$WEEKLY_CREDIT_BUDGET}"
             args+=(--credit-budget "$budget" --include-diversity)

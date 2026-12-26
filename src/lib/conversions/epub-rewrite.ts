@@ -12,8 +12,13 @@ const SVG_MEDIA_TYPE = 'image/svg+xml';
  * web, mail and bookmark links, and its pictures are the files the package packaged, so nothing of the uploaded package (a manifest
  * or spine entry that names a path outside it, a script, a style sheet) reaches a program that reads the result.
  */
-export async function rewriteEpubFromModel(input: Buffer, title: string, language?: string): Promise<Buffer> {
-  return documentToEpub(withoutVectorImages(await readEpubModel(input)), { title, language });
+export async function rewriteEpubFromModel(
+  input: Buffer,
+  title: string,
+  language?: string,
+  compression?: 'DEFLATE' | 'STORE'
+): Promise<Buffer> {
+  return documentToEpub(withoutVectorImages(await readEpubModel(input)), { title, language, compression });
 }
 
 /**

@@ -1466,9 +1466,10 @@ describe('the production probe workflow', () => {
   const scratch = mkdtempSync(path.join(tmpdir(), 'probe-mode-'));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-  it('runs every day at 19:13 UTC and every Sunday at 17:41 UTC (Monday 02:41 KST), and by hand with a mode, pairs and a limit', () => {
+  it('runs every day at 19:13 UTC and every Sunday at 17:41 UTC (Monday 02:41 KST), and by hand with mode, pairs, limit and opt-in raw_sync', () => {
     expect(probe.on.schedule.map((entry) => entry.cron)).toEqual(['13 19 * * *', '41 17 * * 0']);
-    expect(Object.keys(probe.on.workflow_dispatch.inputs)).toEqual(['mode', 'pairs', 'limit']);
+    expect(Object.keys(probe.on.workflow_dispatch.inputs)).toEqual(['mode', 'pairs', 'limit', 'raw_sync']);
+    expect(probe.on.workflow_dispatch.inputs.raw_sync).toMatchObject({ type: 'boolean', default: false });
     expect(probe.env?.WEEKLY_CRON).toBe(probe.on.schedule[1].cron);
   });
 
@@ -1508,10 +1509,38 @@ describe('the production probe workflow', () => {
     expect(JSON.stringify(byName('Probe production').run)).not.toContain('${{');
   });
 
-  it('runs the probe script with strict tools, so a missing reader fails the run', () => {
-    const run = byName('Probe production').run ?? '';
+  it('runs the probe script with strict tools, so a missing reader fails the run, and forwards --raw-sync only when opt-in raw_sync is true', () => {
+    const step = byName('Probe production');
+    const run = step.run ?? '';
     expect(run).toContain('--strict-tools');
     expect(run.trim().split('\n').at(-1)).toBe('npx tsx bench/production/run.ts "${args[@]}"');
+    expect(step.env?.INPUT_RAW_SYNC).toBe('${{ inputs.raw_sync }}');
+
+    const binDir = path.join(scratch, 'probe-bin');
+    mkdirSync(binDir, { recursive: true });
+    const fakeNpx = path.join(binDir, 'npx');
+    writeFileSync(fakeNpx, '#!/bin/sh\nprintf "%s\\n" "$*"\n', { mode: 0o755 });
+    const invoke = (rawSync: string): string => {
+      const res = spawnSync('bash', ['-c', run], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ''}`,
+          MODE: 'daily',
+          INPUT_PAIRS: '',
+          INPUT_LIMIT: '',
+          INPUT_RAW_SYNC: rawSync,
+          DAILY_CREDIT_BUDGET: '120',
+          WEEKLY_CREDIT_BUDGET: '4000',
+          OVERRIDE_CREDIT_BUDGET: '',
+        },
+      });
+      expect(res.status, res.stderr).toBe(0);
+      return res.stdout.trim();
+    };
+    expect(invoke('')).not.toContain('--raw-sync');
+    expect(invoke('false')).not.toContain('--raw-sync');
+    expect(invoke('true')).toContain('--raw-sync');
   });
 
   it('picks the weekly mode for the Sunday schedule, the input for a manual run and the daily mode otherwise', () => {

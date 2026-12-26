@@ -216,6 +216,16 @@ describe('writer limits and degenerate documents', () => {
     const nav = await zipEntryText(zip, 'OEBPS/nav.xhtml');
     expect(xpathString(nav, "string(//*[local-name()='a'])")).toBe('Plain Title');
   });
+
+  it('writes a valid EPUB with STORE compression for transient staging without losing structure', async () => {
+    const model = documentOf([heading(1, 'First Chapter'), paragraph('Body text preserved across STORE staging.')], 'Staging Book');
+    const stored = await documentToEpub(model, { title: 'Staging Book', language: 'en', compression: 'STORE' });
+    const deflated = await documentToEpub(model, { title: 'Staging Book', language: 'en' });
+    expect(stored.length).toBeGreaterThan(deflated.length);
+    const parsed = await readEpubModel(stored);
+    expect(parsed.title).toBe('Staging Book');
+    expect(parsed.sections[0]?.blocks.some((block) => block.type === 'paragraph')).toBe(true);
+  });
 });
 
 describe('EPUB input is read with its structure', () => {

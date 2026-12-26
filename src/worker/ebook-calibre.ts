@@ -352,7 +352,8 @@ function stageNativeBook(input: Buffer | WorkerVfsPayload, src: string, dir: str
 async function stageRewrittenEpub(request: CalibreRequest, dir: string): Promise<string> {
   const { input, src, originalFilename } = request;
   assertBookSize(inputSize(input), `The .${src} file`);
-  const rewritten = await rewriteEpubFromModel(readRawInputBuffer(input), safeOutputStem(originalFilename), request.options.language);
+  // Use STORE compression on the transient staged archive so assertNoVectorImages and calibre skip redundant deflate/inflate work.
+  const rewritten = await rewriteEpubFromModel(readRawInputBuffer(input), safeOutputStem(originalFilename), request.options.language, 'STORE');
   assertBookSize(rewritten.length, `The EPUB written from the .${src} file`);
   await assertNoVectorImages(rewritten);
   const staged = path.join(dir, `${BOOK_NAME}.${EPUB_FORMAT}`);

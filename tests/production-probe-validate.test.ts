@@ -55,6 +55,59 @@ describe.skipIf(noTools)('scoreOutput', () => {
     expect((await scoreOutput({ ...facts, outputBytes: other }, tools, dir))!.value).toBeLessThan(same!.value);
   });
 
+  it('scores micro-images (< 8x8) by exact RGBA pixel similarity instead of FFmpeg SSIM false 0.0000, while >= 8x8 keeps SSIM', async () => {
+    const sharp = (await import('sharp')).default;
+    const png1x1 = fs.readFileSync(path.resolve(__dirname, '..', 'bench', 'corpus', 'diversity', 'image', 'png-boundary-1x1.png'));
+    const bmp1x1Path = path.join(dir, 'micro-1x1.bmp');
+    const blackBmp1x1Path = path.join(dir, 'micro-1x1-black.bmp');
+    const src1x1Path = path.join(dir, 'micro-1x1.png');
+    fs.writeFileSync(src1x1Path, png1x1);
+    ffmpeg('-i', src1x1Path, bmp1x1Path);
+    ffmpeg('-f', 'lavfi', '-i', 'color=c=black:s=1x1:d=0.04', '-frames:v', '1', blackBmp1x1Path);
+
+    const baseFacts = {
+      source: 'png',
+      target: 'bmp',
+      sourceCategory: 'image',
+      targetCategory: 'image',
+      sourceBytes: png1x1,
+      outputBytes: fs.readFileSync(bmp1x1Path),
+      archive: false,
+    };
+    const identical = await scoreOutput(baseFacts, tools, dir);
+    expect(identical).toEqual({ metric: 'pixel-similarity', value: 1 });
+
+    // Altered 1x1 pixel (#ffffff vs #000000 opaque): RGB diff = 3*255/4 = 191.25 -> similarity = 0.25 (< 0.5).
+    const altered = await scoreOutput({ ...baseFacts, outputBytes: fs.readFileSync(blackBmp1x1Path) }, tools, dir);
+    expect(altered).toMatchObject({ metric: 'pixel-similarity' });
+    expect(altered!.value).toBeLessThan(0.5);
+    expect(altered!.value).toBeCloseTo(0.25, 4);
+
+    // 4x4 sub-window image also uses exact pixel similarity.
+    const png4x4 = await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: 40, g: 120, b: 200 } } }).png().toBuffer();
+    const src4x4Path = path.join(dir, 'micro-4x4.png');
+    const bmp4x4Path = path.join(dir, 'micro-4x4.bmp');
+    fs.writeFileSync(src4x4Path, png4x4);
+    ffmpeg('-i', src4x4Path, bmp4x4Path);
+    expect(await scoreOutput({ ...baseFacts, sourceBytes: png4x4, outputBytes: fs.readFileSync(bmp4x4Path) }, tools, dir)).toEqual({
+      metric: 'pixel-similarity',
+      value: 1,
+    });
+
+    // Normal >= 8x8 image (16x16 gradient so YUV420 chroma planes are >= 8x8) still uses FFmpeg SSIM.
+    const size = 16;
+    const pixels = Buffer.alloc(size * size * 3);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) pixels.set([x * 16, y * 16, 128], (y * size + x) * 3);
+    const png16 = await sharp(pixels, { raw: { width: size, height: size, channels: 3 } }).png().toBuffer();
+    const src16Path = path.join(dir, 'normal-16.png');
+    const bmp16Path = path.join(dir, 'normal-16.bmp');
+    fs.writeFileSync(src16Path, png16);
+    ffmpeg('-i', src16Path, bmp16Path);
+    const normal = await scoreOutput({ ...baseFacts, sourceBytes: png16, outputBytes: fs.readFileSync(bmp16Path) }, tools, dir);
+    expect(normal).toMatchObject({ metric: 'ssim' });
+    expect(normal!.value).toBeGreaterThan(0.99);
+  });
+
   it('scores an OJPEG TIFF by decoding through ImageMagick instead of getting a false 0.0000 from ffmpeg', async () => {
     const sharp = (await import('sharp')).default;
     const size = 96;

@@ -48,6 +48,8 @@ export interface EpubWriteOptions {
   title: string;
   /** Requested content language; validated as a BCP 47 tag. */
   language?: string;
+  /** ZIP compression method for content entries; STORE avoids redundant deflate/inflate on transient staging archives. */
+  compression?: 'DEFLATE' | 'STORE';
 }
 
 interface Chapter {
@@ -285,6 +287,9 @@ export async function documentToEpub(model: DocumentModel, options: EpubWriteOpt
   add(`OEBPS/${STYLESHEET_PATH}`, STYLESHEET);
   for (const image of images) add(`OEBPS/${image.path}`, image.data);
 
+  const footnotes = notesOf(model, 'footnote');
+  const endnotes = notesOf(model, 'endnote');
+
   chapters.forEach((chapter, index) => {
     const render: HtmlRenderOptions = {
       imageSource: (image: DocumentImage) => (byId.get(image.id) as PackagedImage).path,
@@ -297,10 +302,9 @@ export async function documentToEpub(model: DocumentModel, options: EpubWriteOpt
     };
     const writer = new HtmlWriter(imageIndex, render);
     writer.headingCount = chapter.headingOffset;
-    const body =
-      writer.blocks(chapter.blocks) +
-      new HtmlWriter(imageIndex, render).notes('footnote', notesFor(chapter.blocks, 'footnote', notesOf(model, 'footnote'))) +
-      new HtmlWriter(imageIndex, render).notes('endnote', notesFor(chapter.blocks, 'endnote', notesOf(model, 'endnote')));
+    const chapterFootnotes = footnotes.length > 0 ? new HtmlWriter(imageIndex, render).notes('footnote', notesFor(chapter.blocks, 'footnote', footnotes)) : '';
+    const chapterEndnotes = endnotes.length > 0 ? new HtmlWriter(imageIndex, render).notes('endnote', notesFor(chapter.blocks, 'endnote', endnotes)) : '';
+    const body = writer.blocks(chapter.blocks) + chapterFootnotes + chapterEndnotes;
     const firstHeading = chapter.blocks.find((block): block is HeadingBlock => block.type === 'heading');
     const chapterTitle = (firstHeading ? blockHeadingText(firstHeading) : '') || title;
     add(
@@ -339,5 +343,5 @@ export async function documentToEpub(model: DocumentModel, options: EpubWriteOpt
     'OEBPS/content.opf',
     `<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="BookId" version="3.0" xml:lang="${escapeXmlAttribute(language)}">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n${metadata.join('\n')}\n</metadata>\n<manifest>\n${manifest.join('\n')}\n</manifest>\n<spine toc="ncx">\n${chapters.map((_chapter, index) => `<itemref idref="chapter${index + 1}"/>`).join('\n')}\n</spine>\n</package>\n`
   );
-  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  return zip.generateAsync({ type: 'nodebuffer', compression: options.compression ?? 'DEFLATE' });
 }
