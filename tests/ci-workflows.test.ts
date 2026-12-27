@@ -312,6 +312,7 @@ describe('the pull request workflow', () => {
     expect(sonarConfig).toContain('sonar.scanner.connectTimeout=30');
     expect(sonarConfig).toContain('sonar.scanner.socketTimeout=300');
     expect(sonarConfig).toContain('sonar.scanner.responseTimeout=300');
+    expect(sonarConfig).toContain('sonar.javascript.node.maxspace=8192');
     expect(ci.jobs.coverage['timeout-minutes']).toBe(30);
     expect(sonarConfig).toContain('sonar.javascript.lcov.reportPaths=coverage/lcov.info');
     expect(sonarConfig).not.toContain('sonar.coverage.exclusions=**');
