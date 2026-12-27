@@ -15,6 +15,8 @@
 #   6. libdeflate-gzip (the deflate encoder for ZIP and gzip payloads past 4 MiB) is installed and round-trips inside the sandbox
 #   7. lbzip2 (the bzip2 encoder for tar.bz2 targets of up to two blocks) is installed and round-trips inside the sandbox
 #   8. qpdf-runner (the qpdf jobs of the PDF operations) runs a job in a user and network namespace of its own under this container's seccomp profile
+#  8a. tesseract-runner runs a confined self-test against /usr/share/tesseract-ocr/5/tessdata under this container's seccomp profile
+#  8b. jbig2 encodes a minimal 1-bit PBM into a lossless generic-region JBIG2 PDF fragment inside the sandbox
 #   9. xz (the .xz encoder and decoder of the archive conversions) is installed and round-trips inside the sandbox, also under the worker's own address-space caps
 #  10. pid-init runs a program as PID 2 of a PID namespace of its own, under this container's seccomp profile, and the program cannot see or signal a sibling process
 #      nor read its command line and status in /proc (the Landlock ruleset of pid-init)
@@ -466,6 +468,31 @@ else
   fi
 fi
 
+# --- 8a. tesseract-runner ------------------------------------------------------------------------------
+if ! command -v tesseract-runner >/dev/null 2>&1; then
+  fail "tesseract-runner is not installed: native OCR falls back to WebAssembly or the tesseract CLI"
+else
+  tess_runner_output="$(tesseract-runner --self-test --confine --require --tessdata-dir /usr/share/tesseract-ocr/5/tessdata 2>&1)"
+  if [ "$tess_runner_output" = "self-test ok" ]; then
+    pass "tesseract-runner passed confined self-test against /usr/share/tesseract-ocr/5/tessdata"
+  else
+    fail "tesseract-runner failed confined self-test: $(printf '%s' "$tess_runner_output" | head -c 300)"
+  fi
+fi
+
+# --- 8b. jbig2 (lossless bitonal PDF encoder) ----------------------------------------------------------
+if ! command -v jbig2 >/dev/null 2>&1; then
+  fail "jbig2 is not installed (package jbig2): bitonal searchable PDFs stay on CCITT G4"
+else
+  printf 'P4\n8 8\n\000\000\074\074\074\074\000\000' > "$work_dir/jbig2-in.pbm"
+  if sandboxed timeout "$CONVERSION_TIMEOUT_SECONDS" jbig2 -p "$work_dir/jbig2-in.pbm" > "$work_dir/jbig2-out.jb2" 2>"$work_dir/jbig2.err" \
+    && [ -s "$work_dir/jbig2-out.jb2" ]; then
+    pass "jbig2 -p encoded a 1-bit PBM to a lossless generic-region JBIG2 stream inside the sandbox"
+  else
+    fail "jbig2 -p failed inside the sandbox: $(head -c 300 "$work_dir/jbig2.err" 2>/dev/null)"
+  fi
+fi
+
 # --- 9. xz ---------------------------------------------------------------------------------------------
 # The archive conversions run `xz -T1 -<level> -c -q` under a 1 GiB address space to write a .xz file and `xz -d -T1 -c --memlimit-decompress=256MiB` under
 # 512 MiB to read one, with the data on stdin; without it every .xz file is read by the in-process decoder on the event loop and written by the pure encoder,
@@ -636,7 +663,7 @@ fi
 # when a result frame comes back, so session creation AND an inference of both models ran under this container's seccomp profile; a refused system call
 # of the runtime shows in the first bytes of the helper's standard error, which are printed on failure.
 onnx_missing=""
-for onnx_file in det.onnx rec.onnx dict.txt rec-eng.onnx dict-eng.txt rec-cjk.onnx dict-cjk.txt rec-latin.onnx dict-latin.txt rec-arabic.onnx dict-arabic.txt rec-eslav.onnx dict-eslav.txt; do
+for onnx_file in det.onnx cls.onnx rec.onnx dict.txt rec-eng.onnx dict-eng.txt rec-cjk.onnx dict-cjk.txt rec-latin.onnx dict-latin.txt rec-arabic.onnx dict-arabic.txt rec-eslav.onnx dict-eslav.txt; do
   if [ ! -s "/opt/ocr-onnx/$onnx_file" ]; then
     onnx_missing="${onnx_missing:+${onnx_missing}, }${onnx_file}"
   fi

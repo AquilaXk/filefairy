@@ -370,6 +370,9 @@ RUN /src/tmpfile-redirect/build.sh /usr/local/lib/libeasyconvert-tmpfile.so
 # so LibreOffice runs under pid-init --confine without widening Landlock socket/unlink permissions on /tmp.
 COPY native/osl-pipe-redirect/ /src/osl-pipe-redirect/
 RUN /src/osl-pipe-redirect/build.sh /usr/lib/libeasyconvert-osl-pipe.so
+# tesseract-runner (native/tesseract-runner): opens libtesseract.so.5 with dlopen and runs OCR and OSD jobs in sandboxed persistent workers.
+COPY native/tesseract-runner/ /src/tesseract-runner/
+RUN /src/tesseract-runner/build.sh /usr/local/bin/tesseract-runner
 
 # ==============================================================================
 # Stage 4b, second part: Models of the ONNX OCR engine
@@ -500,6 +503,7 @@ RUN echo "security updates of ${SECURITY_UPDATES}" \
         libopenjp2-tools \
         libjxl-tools \
         poppler-utils \
+        jbig2 \
         tesseract-ocr \
         tesseract-ocr-eng \
         tesseract-ocr-osd \
@@ -708,6 +712,11 @@ RUN ! ldd /usr/local/bin/cad-convert | grep -q 'not found' \
 # cannot be loaded or has no job entry (--check prints its version).
 COPY --from=qpdfrunner /usr/local/bin/qpdf-runner /usr/local/bin/qpdf-runner
 RUN qpdf-runner --check | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+# tesseract job runner (built in the qpdfrunner stage). It opens libtesseract.so.5 from the tesseract-ocr package above; --check prints its version.
+COPY --from=qpdfrunner /usr/local/bin/tesseract-runner /usr/local/bin/tesseract-runner
+RUN tesseract-runner --check | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'
+# Lossless JBIG2 bitonal encoder (jbig2enc, Apache-2.0, installed from Debian jbig2 above).
+RUN command -v jbig2 && jbig2 -V 2>&1 | grep -qi 'jbig2'
 RUN openssl version
 
 # pid-init (built in the qpdfrunner stage). Run without arguments it prints its usage and exits 2; that line is the sign that it starts.
@@ -721,6 +730,7 @@ RUN pid-init 2>&1 | grep -q '^usage: pid-init'
 # sandboxed helper process; without these files, script-specific ONNX routes fall back to Tesseract alone.
 COPY --from=ocronnx /opt/ocr-onnx /opt/ocr-onnx
 RUN test -s /opt/ocr-onnx/det.onnx \
+    && test -s /opt/ocr-onnx/cls.onnx \
     && test -s /opt/ocr-onnx/rec.onnx && test -s /opt/ocr-onnx/dict.txt \
     && test -s /opt/ocr-onnx/rec-eng.onnx && test -s /opt/ocr-onnx/dict-eng.txt \
     && test -s /opt/ocr-onnx/rec-cjk.onnx && test -s /opt/ocr-onnx/dict-cjk.txt \

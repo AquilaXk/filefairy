@@ -1,10 +1,16 @@
 import { OcrEngineUnavailableError } from '../types';
+import { rethrowSandboxUnavailable } from '../security/process-sandbox';
 import { OCR_OEM_LEGACY_ONLY } from './ocr-config';
 import type { OcrQuarterTurn } from './ocr-geometry';
 import { encodePgm } from './pnm';
 import { getSharedOcrWorkerPool } from './ocr-worker-pool';
 import { runOsdWithCli } from './ocr-cli';
 import { decodeGrayWithPolarity } from './ocr-preprocess';
+import {
+  isTesseractRunnerAvailable,
+  runOsdWithTesseractRunner,
+  TesseractRunnerDeclinedError,
+} from './ocr-tesseract-runner';
 
 /**
  * Orientation and script detection (Tesseract's OSD). A page scanned sideways or upside down comes
@@ -283,6 +289,20 @@ export async function readOrientation(source: Buffer, engines: OsdEngines, signa
   const window = await densestTextWindow(source);
   signal?.throwIfAborted();
   if (window === null) return null;
+  if (isTesseractRunnerAvailable()) {
+    try {
+      return await runOsdWithTesseractRunner({
+        tessdataDir: engines.tessdataDir,
+        image: window.pgm,
+        timeoutMs: OSD_TIMEOUT_MS,
+        signal,
+      });
+    } catch (err) {
+      rethrowSandboxUnavailable(err);
+      if (signal?.aborted || !(err instanceof TesseractRunnerDeclinedError)) throw err;
+      // Fall back to WebAssembly and the native CLI below.
+    }
+  }
   try {
     return await readWithWasm(window.pgm, engines, signal);
   } catch (err) {

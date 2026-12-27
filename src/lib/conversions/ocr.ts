@@ -23,10 +23,21 @@ import {
   OcrBBox,
   OcrWord,
   OcrLineBlock,
+  OcrLayoutGroup,
   OcrResult,
   OcrPageResult,
   OcrEngineFallback,
 } from './ocr-pdf-combiner';
+import { combineWordMerge, type OcrWordMerge } from './ocr-word-merge';
+import { refineBitonalPlanWithJbig2 } from './jbig2-encode';
+import { resolvePdfAConformance } from './pdf-export-options';
+import {
+  isTesseractRunnerAvailable,
+  recognizeWithTesseractRunner,
+  stopTesseractRunner,
+  tesseractRunnerPoolSize,
+  TesseractRunnerDeclinedError,
+} from './ocr-tesseract-runner';
 import { createLosslessSandwichPdfFromPdf } from './ocr-pdf-sandwich';
 import { shutdownOnnxLayoutHelpers, tryDetectPageLayoutWithOnnx } from './ocr-layout-onnx-helper';
 import { hasUncoveredRuledTableInk } from './ocr-ruled-table';
@@ -132,8 +143,9 @@ function countWords(text: string | null | undefined): number {
   return (text || '').split(/\s+/).filter(Boolean).length;
 }
 
-/** Terminates pooled OCR workers and the ONNX helpers; call on process shutdown. */
+/** Terminates pooled OCR workers, the native tesseract runner, and the ONNX helpers; call on process shutdown. */
 export function shutdownOcrWorkerPool(): Promise<void> {
+  stopTesseractRunner();
   shutdownOnnxOcrHelpers();
   shutdownOnnxLayoutHelpers();
   return shutdownSharedOcrWorkerPool();
@@ -967,6 +979,12 @@ async function readPreparedPage(
   const inputHeight = orientedSize(prepared.geometry)[1];
   const inputTextRows = prepared.textRows;
 
+  // 1. Try Sandboxed Persistent Native Tesseract Runner (libtesseract C API pool)
+  if (enginePath !== 'wasm' && isTesseractRunnerAvailable()) {
+    const runnerRead = await tryRecognizeWithTesseractRunner(attempt, prepared);
+    if (runnerRead) return runnerRead;
+  }
+
   // 2. Try High-Performance WebAssembly Inference Engine (Tesseract.js)
   let fallback: OcrEngineFallback | undefined;
   let bandsRead = 1;
@@ -1114,6 +1132,171 @@ async function recognizePreparedWithCli(
   );
 }
 
+function planNativeRunnerBands(prepared: OcrPreprocessResult): OcrBand[] | null {
+  if (!prepared.ink) return null;
+  const { profile, lineHeightPx } = prepared.ink;
+  const wanted = Math.min(OCR_BAND_MAX_BANDS, availableCpus(), tesseractRunnerPoolSize(), ocrPageConcurrency());
+  return wanted >= 2 ? planBands(profile, lineHeightPx, wanted) : null;
+}
+
+function shiftLayoutGroupVertical(
+  group: OcrLayoutGroup | undefined,
+  dy: number,
+  shifted: Set<OcrLayoutGroup>
+): OcrLayoutGroup | undefined {
+  if (!group) return undefined;
+  if (group.bbox && !shifted.has(group)) {
+    group.bbox = { ...group.bbox, y: group.bbox.y + dy };
+    shifted.add(group);
+  }
+  return group;
+}
+
+function shiftLineBlockVertical(
+  block: OcrLineBlock,
+  dy: number,
+  shiftedGroups: Set<OcrLayoutGroup>
+): OcrLineBlock {
+  return {
+    ...block,
+    bbox: { ...block.bbox, y: block.bbox.y + dy },
+    words: block.words.map((word) => ({
+      ...word,
+      bbox: { ...word.bbox, y: word.bbox.y + dy },
+    })),
+    ...(block.baseline
+      ? { baseline: { ...block.baseline, y0: block.baseline.y0 + dy, y1: block.baseline.y1 + dy } }
+      : {}),
+    ...(block.block ? { block: shiftLayoutGroupVertical(block.block, dy, shiftedGroups) } : {}),
+    ...(block.paragraph ? { paragraph: shiftLayoutGroupVertical(block.paragraph, dy, shiftedGroups) } : {}),
+  };
+}
+
+function mergeRunnerBandResults(
+  bands: readonly OcrBand[],
+  results: readonly OcrResult[],
+  pageMeta: { width: number; height: number; language: string }
+): OcrResult | null {
+  let text = '';
+  const lines: string[] = [];
+  const lineBlocks: OcrLineBlock[] = [];
+  const wordMerges: OcrWordMerge[] = [];
+
+  for (let index = 0; index < bands.length; index++) {
+    const band = bands[index];
+    const bandResult = results[index];
+    const bandText = bandResult.text.trim();
+    if (index > 0 && bandText && text) {
+      text += bands[index - 1].paragraphBreakAfter ? '\n\n' : '\n';
+    }
+    text += bandText;
+    lines.push(...bandResult.lines);
+    if (bandResult.wordMerge) wordMerges.push(bandResult.wordMerge);
+    const shiftedGroups = new Set<OcrLayoutGroup>();
+    for (const block of bandResult.lineBlocks ?? []) {
+      lineBlocks.push(shiftLineBlockVertical(block, band.top, shiftedGroups));
+    }
+  }
+
+  const wordCount = countWords(text);
+  if (wordCount === 0) return null;
+  const wordMerge = combineWordMerge(wordMerges);
+  return {
+    text,
+    confidence: characterWeightedConfidence(lineBlocks),
+    wordCount,
+    lines: lines.length > 0 ? lines : text.split('\n'),
+    lineBlocks,
+    imageWidth: pageMeta.width,
+    imageHeight: pageMeta.height,
+    language: pageMeta.language,
+    ...(wordMerge ? { wordMerge } : {}),
+  };
+}
+
+async function tryRecognizeWithTesseractRunner(
+  attempt: RecognitionAttempt,
+  prepared: OcrPreprocessResult
+): Promise<{ page: RecognizedPage; prepared: OcrPreprocessResult; uncoveredRuledTable: boolean } | null> {
+  const { tesseractLang, enginePath, signal } = attempt;
+  const localLangPath = attempt.languageData.dir;
+  const ocrInput = prepared.image;
+  const inputHeight = orientedSize(prepared.geometry)[1];
+  const inputTextRows = prepared.textRows;
+  const { pageSegMode, engineMode } = ocrSegmentationFor(tesseractLang);
+  const baseImageMode = ocrSegmentationFor(tesseractLang, inputHeight, inputTextRows).pageSegMode;
+  const imageMode = resolveKoreanPageSegMode(tesseractLang, baseImageMode, enginePath, prepared.applied);
+  const bands =
+    attempt.parallelBands === false ||
+    !ocrBandsAllowedFor(tesseractLang) ||
+    imageMode !== OCR_PSM_AUTO ||
+    pageSegMode !== OCR_PSM_AUTO
+      ? null
+      : planNativeRunnerBands(prepared);
+
+  try {
+    let rawResult: OcrResult | null = null;
+    let bandsRead = 1;
+    if (bands) {
+      const bandResults = await Promise.all(
+        bands.map((band) =>
+          recognizeWithTesseractRunner({
+            tessdataDir: localLangPath,
+            tesseractLang,
+            image: sliceNetpbmRows(ocrInput, band.top, band.bottom),
+            pageSegMode: imageMode,
+            engineMode,
+            skipFallbackRetry: true,
+            signal,
+          })
+        )
+      );
+      rawResult = mergeRunnerBandResults(bands, bandResults, {
+        width: prepared.geometry.outputWidth,
+        height: prepared.geometry.outputHeight,
+        language: tesseractLang,
+      });
+      if (rawResult) bandsRead = bands.length;
+    }
+
+    if (!rawResult) {
+      rawResult = await recognizeWithTesseractRunner({
+        tessdataDir: localLangPath,
+        tesseractLang,
+        image: ocrInput,
+        imageHeight: inputHeight,
+        textRows: inputTextRows,
+        pageSegMode: imageMode !== pageSegMode ? imageMode : undefined,
+        engineMode,
+        signal,
+      });
+    }
+
+    const uncoveredRuledTable =
+      attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, rawResult.lineBlocks ?? []);
+    const result = trimOverreachingWords(mapOcrResultToSource(rawResult, prepared.geometry));
+    return {
+      page: withPreparation(
+        { result, enginePath: resolveOcrEnginePath(enginePath, 'cli') },
+        prepared,
+        localLangPath,
+        bandsRead
+      ),
+      prepared,
+      uncoveredRuledTable,
+    };
+  } catch (err: unknown) {
+    rethrowSandboxUnavailable(err);
+    if (signal?.aborted || err instanceof OcrEngineUnavailableError) {
+      throw err;
+    }
+    if (err instanceof TesseractRunnerDeclinedError) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 function withPreparation(
   page: RecognizedPage,
   prepared: OcrPreprocessResult,
@@ -1203,7 +1386,11 @@ export async function generateSearchablePdf(
   // A PNG page goes into the PDF as its own compressed rows (and a bitonal one as CCITT G4) instead of being decoded
   // and compressed again; a page the plan cannot cover is decoded as before.
   const passthroughOptions = page === scannedImageBuffer ? pngPassthroughOptions : undefined;
-  const imagePlan = hasPngSignature(page) ? planPngPassthrough(page, passthroughOptions) : null;
+  const rawPlan = hasPngSignature(page) ? planPngPassthrough(page, passthroughOptions) : null;
+  const imagePlan = await refineBitonalPlanWithJbig2(rawPlan, {
+    allowJbig2: resolvePdfAConformance(options) !== 'pdfa-1b',
+    signal: options.signal,
+  });
   return createLosslessSandwichPdfFromImage(page, ocrResult, options, title, imagePlan);
 }
 
