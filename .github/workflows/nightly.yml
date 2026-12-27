@@ -113,6 +113,9 @@ jobs:
       - name: Run qpdf-runner frame fuzzer under ASan/UBSan
         run: python3 native/qpdf-runner/fuzz-frames.py 200 1
 
+      - name: Run tesseract-runner frame fuzzer under ASan/UBSan
+        run: python3 native/tesseract-runner/fuzz-frames.py 200 1
+
   # Output quality against reference encoders, gated on bench/baseline.json (non-office) and bench/baseline-office-image.json (office on LibreOffice 26.8).
   bench:
     if: inputs.ab_base_ref == ''

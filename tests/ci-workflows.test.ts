@@ -396,6 +396,10 @@ describe('the nightly workflow', () => {
     expect(fuzzer?.run).toBe('python3 native/qpdf-runner/fuzz-frames.py 200 1');
     const fuzzSource = read(path.join(ROOT, 'native', 'qpdf-runner', 'fuzz-frames.py'));
     expect(fuzzSource).toMatch(/if bad:\s*\n\s+sys\.exit\(1\)/);
+    const tessFuzzer = job.steps.find((candidate) => candidate.name === 'Run tesseract-runner frame fuzzer under ASan/UBSan');
+    expect(tessFuzzer?.run).toBe('python3 native/tesseract-runner/fuzz-frames.py 200 1');
+    const tessFuzzSource = read(path.join(ROOT, 'native', 'tesseract-runner', 'fuzz-frames.py'));
+    expect(tessFuzzSource).toMatch(/if bad:\s*\n\s+sys\.exit\(1\)/);
   });
 
   it('guards every non-A/B nightly job on empty ab_base_ref while keeping sharp-libvips unguarded for bench-ab-speed', () => {

@@ -432,7 +432,21 @@ describe('words against the engine\'s own boxes', () => {
       const scale = POINTS_PER_INCH / 300;
       const leftmost = Math.min(...words.map((w) => w.xMin));
       expect(Math.abs(leftmost - DRAWN_LEFT_PX * scale)).toBeLessThanOrEqual(GLYPH_BEARING_TOLERANCE_PT);
-      const lineTops = [...new Set(words.map((w) => Math.round(w.yMin * 10) / 10))].sort((a, b) => a - b);
+      // Cluster words that overlap vertically into visual lines before measuring inter-line pitch:
+      // TSV-based engines (native CLI and tesseract-runner) emit tight per-word glyph boxes where
+      // x-height words sit ~0.5-3 pt below cap-height words on the same line, while WASM shares one
+      // baseline height per line.
+      const sortedByTop = [...words].sort((a, b) => a.yMin - b.yMin);
+      const lineTops: number[] = [];
+      let currentBottom = -Infinity;
+      for (const word of sortedByTop) {
+        if (word.yMin >= currentBottom) {
+          lineTops.push(word.yMin);
+          currentBottom = word.yMax;
+        } else if (word.yMax > currentBottom) {
+          currentBottom = word.yMax;
+        }
+      }
       const firstLines = lineTops.slice(0, 3);
       expect(firstLines.length).toBeGreaterThanOrEqual(2);
       expect(Math.abs(firstLines[1] - firstLines[0] - DRAWN_LINE_PITCH_PX * scale)).toBeLessThanOrEqual(PITCH_TOLERANCE_PT);
