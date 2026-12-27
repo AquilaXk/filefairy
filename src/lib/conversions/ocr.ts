@@ -38,9 +38,9 @@ import {
   tesseractRunnerPoolSize,
   TesseractRunnerDeclinedError,
 } from './ocr-tesseract-runner';
-import { createLosslessSandwichPdfFromPdf } from './ocr-pdf-sandwich';
+import { createLosslessSandwichPdfFromPdf, filterRedoOcrPages } from './ocr-pdf-sandwich';
 import { shutdownOnnxLayoutHelpers, tryDetectPageLayoutWithOnnx } from './ocr-layout-onnx-helper';
-import { hasUncoveredRuledTableInk } from './ocr-ruled-table';
+import { hasUncoveredRuledTableInk, projectBorderlessTableText } from './ocr-ruled-table';
 import { openPdfPageRenderer } from './pdf-page-render';
 import { OcrWorkBudget, type OcrRescueGate } from './ocr-work-budget';
 import {
@@ -516,14 +516,18 @@ function resolveAttemptOnnxPlan(
   const langs = tesseractLang.split('+').filter(Boolean);
   const primaryCandidate = onnxPrimaryRecognizer(langs);
   const secondCandidate = onnxSecondReadingRecognizer(langs);
+  const secondAvailable =
+    secondCandidate !== null &&
+    !failedRecognizers.has(secondCandidate) &&
+    (secondCandidate === 'eng' || onnxOcrUnavailableReason(undefined, secondCandidate) === null);
   const switchedEnglish =
     enginePath === undefined &&
     preferOnnx === true &&
-    secondCandidate !== null &&
+    secondAvailable &&
     onnxEnglishSecondReadingOn();
   const second =
     enginePath === undefined &&
-    secondCandidate !== null &&
+    secondAvailable &&
     onnxEnglishSecondReadingOn()
       ? secondCandidate
       : null;
@@ -1165,14 +1169,16 @@ async function readPreparedPage(
           imgHeight,
           tesseractLang
         );
-        const words = fullText.split(/\s+/).filter(Boolean);
-        const fallbackLines = fullText ? fullText.split('\n') : [];
+        const projectedTable = projectBorderlessTableText(lineBlocks, imgWidth);
+        const resolvedText = projectedTable ? projectedTable.text : fullText;
+        const words = resolvedText.split(/\s+/).filter(Boolean);
+        const fallbackLines = resolvedText ? resolvedText.split('\n') : [];
         const result = trimOverreachingWords(mapOcrResultToSource(
           {
-            text: fullText,
+            text: resolvedText,
             confidence: characterWeightedConfidence(lineBlocks),
             wordCount: words.length,
-            lines: recognizedLines.length > 0 ? recognizedLines : fallbackLines,
+            lines: projectedTable ? projectedTable.lines : recognizedLines.length > 0 ? recognizedLines : fallbackLines,
             lineBlocks,
             imageWidth: imgWidth,
             imageHeight: imgHeight,
@@ -1701,7 +1707,18 @@ export async function performSmartMultiPagePdfOcr(
   const ocrMode = options.ocrMode || 'skip_text';
   const densityThreshold = options.ocrDensityThreshold || 15;
   const pageAnalyses = await inspectPdfPagesTextDensity(pdfBuffer, densityThreshold);
-  const { pageDecisions, pagesNeedingOcr } = evaluatePageOcrDecisions(pageAnalyses, ocrMode);
+  const evaluated = evaluatePageOcrDecisions(pageAnalyses, ocrMode);
+  let pagesNeedingOcr = evaluated.pagesNeedingOcr;
+  let pageDecisions = evaluated.pageDecisions;
+  if (ocrMode === 'redo' && pagesNeedingOcr.length > 0) {
+    pagesNeedingOcr = await filterRedoOcrPages(pdfBuffer, pagesNeedingOcr);
+    const keptSet = new Set(pagesNeedingOcr);
+    pageDecisions = pageDecisions.map((decision) =>
+      !decision.skipped && !keptSet.has(decision.pageNumber)
+        ? { ...decision, skipped: true, reason: 'has_text' as const }
+        : decision
+    );
+  }
 
   const pageOcrResults =
     pagesNeedingOcr.length > 0
@@ -1716,7 +1733,11 @@ export async function performSmartMultiPagePdfOcr(
 
   const finalPdfBuffer =
     pageOcrResults.size > 0
-      ? await createLosslessSandwichPdfFromPdf(pdfBuffer, pageOcrResults, { ocrMode, ocrDeskew: options.ocrDeskew })
+      ? await createLosslessSandwichPdfFromPdf(pdfBuffer, pageOcrResults, {
+          ocrMode,
+          ocrDeskew: options.ocrDeskew,
+          ocrDetectOrientation: options.ocrDetectOrientation,
+        })
       : pdfBuffer;
 
   const combinedOcrResult = assembleCombinedOcrResult(pageOcrResults, pageAnalyses);

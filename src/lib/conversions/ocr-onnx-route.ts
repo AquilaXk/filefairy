@@ -73,7 +73,7 @@ export function onnxPrimaryRecognizer(traineddata: readonly string[]): OnnxRecog
   if (matchesScriptFamily(traineddata, CJK_ONNX_LANGUAGES, true)) return 'cjk';
   if (matchesScriptFamily(traineddata, LATIN_ONNX_LANGUAGES, true)) return 'latin';
   if (matchesScriptFamily(traineddata, ARABIC_ONNX_LANGUAGES, false)) return 'arabic';
-  if (matchesScriptFamily(traineddata, ESLAV_ONNX_LANGUAGES, false)) return 'eslav';
+  if (matchesScriptFamily(traineddata, ESLAV_ONNX_LANGUAGES, true)) return 'eslav';
   return null;
 }
 
@@ -84,9 +84,19 @@ export function onnxRecognizerRecoverSpaces(recognizer: OnnxRecognizer): boolean
   return recognizer !== 'cjk';
 }
 
-/** The recognizer that gives the second reading of a page Tesseract read poorly, or null when the request has none (every language but English alone). */
+/**
+ * The recognizer that gives the second reading of a page Tesseract read poorly (ruled tables or heavy noise),
+ * or null when no compatible ONNX recognizer exists for the requested language set.
+ * Japanese (`jpn`) stays excluded because Chinese-first `rec-cjk.onnx` regressed degraded `ja_b` (`dpi72`: 14.8% CER, `skew3`: 3.1% CER).
+ */
 export function onnxSecondReadingRecognizer(traineddata: readonly string[]): OnnxRecognizer | null {
-  return traineddata.length === 1 && traineddata[0] === 'eng' ? 'eng' : null;
+  if (traineddata.length === 0) return null;
+  if (traineddata.length === 1 && traineddata[0] === 'eng') return 'eng';
+  if (matchesScriptFamily(traineddata, LATIN_ONNX_LANGUAGES, true)) return 'latin';
+  if (matchesScriptFamily(traineddata, ESLAV_ONNX_LANGUAGES, true)) return 'eslav';
+  if (matchesScriptFamily(traineddata, ARABIC_ONNX_LANGUAGES, true)) return 'arabic';
+  if (matchesScriptFamily(traineddata, CJK_ONNX_LANGUAGES, true)) return 'cjk';
+  return null;
 }
 
 /**

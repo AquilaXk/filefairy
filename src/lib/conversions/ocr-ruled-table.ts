@@ -707,3 +707,43 @@ export function detectBorderlessTablesFromLines(
 
   return tables;
 }
+
+/**
+ * Projects plain-text lines in visual row-wise reading order when `detectBorderlessTablesFromLines`
+ * finds one or more borderless tables on the page, keeping non-table header/footer lines in place.
+ * Returns `null` when no borderless table is detected (zero effect on prose or multi-column pages).
+ */
+export function projectBorderlessTableText(
+  lineBlocks: readonly OcrLineBlock[],
+  pageWidth?: number
+): { text: string; lines: string[] } | null {
+  if (lineBlocks.length === 0) return null;
+  const tables = detectBorderlessTablesFromLines(lineBlocks, pageWidth);
+  if (tables.length === 0) return null;
+
+  const consumed = new Set<number>();
+  for (const table of tables) {
+    for (const idx of table.lineIndices) consumed.add(idx);
+  }
+
+  const sections: Array<{ y: number; lines: string[] }> = [];
+  for (const table of tables) {
+    const rowLines = table.rows
+      .map((row) => row.map((cell) => cell.trim()).filter(Boolean).join(' '))
+      .filter((line) => line.length > 0);
+    if (rowLines.length > 0) {
+      sections.push({ y: table.bbox.y, lines: rowLines });
+    }
+  }
+  for (let i = 0; i < lineBlocks.length; i++) {
+    if (consumed.has(i)) continue;
+    const text = (lineBlocks[i].text || '').trim();
+    if (text.length > 0) {
+      sections.push({ y: lineBlocks[i].bbox.y, lines: [text] });
+    }
+  }
+  sections.sort((a, b) => a.y - b.y);
+  const lines = sections.flatMap((section) => section.lines);
+  if (lines.length === 0) return null;
+  return { text: lines.join('\n'), lines };
+}

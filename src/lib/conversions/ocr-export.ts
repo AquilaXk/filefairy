@@ -360,9 +360,14 @@ function metric(value: number, what: string): string {
 function hocrLineTitle(box: Box, line: OcrLineBlock): string {
   const parts: string[] = [`bbox ${box.x0} ${box.y0} ${box.x1} ${box.y1}`];
   const baseline = line.baseline;
-  if (baseline && baseline.x1 > baseline.x0) {
-    const slope = (baseline.y1 - baseline.y0) / (baseline.x1 - baseline.x0);
-    const offset = baseline.y0 + slope * (box.x0 - baseline.x0) - box.y1;
+  if (baseline && baseline.x1 !== baseline.x0 && Math.abs(baseline.x1 - baseline.x0) >= Math.abs(baseline.y1 - baseline.y0)) {
+    const forward = baseline.x1 > baseline.x0;
+    const x0 = forward ? baseline.x0 : baseline.x1;
+    const y0 = forward ? baseline.y0 : baseline.y1;
+    const x1 = forward ? baseline.x1 : baseline.x0;
+    const y1 = forward ? baseline.y1 : baseline.y0;
+    const slope = (y1 - y0) / (x1 - x0);
+    const offset = y0 + slope * (box.x0 - x0) - box.y1;
     parts.push(`baseline ${roundedSlope(slope)} ${wholeNumber(offset, 'a baseline')}`);
   }
   if (line.rowHeight !== undefined) parts.push(`x_size ${metric(line.rowHeight, 'x_size')}`);
@@ -481,7 +486,7 @@ export function exportHocr(
 
 function altoBaselineAttribute(line: OcrLineBlock): string {
   const baseline = line.baseline;
-  if (!baseline || baseline.x1 <= baseline.x0) return '';
+  if (!baseline || (baseline.x0 === baseline.x1 && baseline.y0 === baseline.y1)) return '';
   const points = [baseline.x0, baseline.y0, baseline.x1, baseline.y1].map((v) => wholeNumber(v, 'a baseline'));
   return ` BASELINE="${points[0]},${points[1]} ${points[2]},${points[3]}"`;
 }
@@ -508,10 +513,12 @@ function writeAltoLine(
     out.push(
       `${wordIndent}<String CONTENT="${escapeAttribute(w.text)}" HPOS="${wb.x0}" VPOS="${wb.y0}" WIDTH="${wb.x1 - wb.x0}" HEIGHT="${wb.y1 - wb.y0}"${wc} />`
     );
-    // Standard <SP> whitespace delimiter between consecutive words in a line
+    // Standard <SP> whitespace delimiter between consecutive words in a line (handles both LTR and RTL word order)
     if (wIdx < words.length - 1) {
-      const spX = wb.x1;
-      const spW = Math.max(1, fillBox(scratch.nextLine, words[wIdx + 1].bbox, 'a word box').x0 - spX);
+      const nextWb = fillBox(scratch.nextLine, words[wIdx + 1].bbox, 'a word box');
+      const isRtlStep = nextWb.x0 + nextWb.x1 < wb.x0 + wb.x1;
+      const spX = isRtlStep ? nextWb.x1 : wb.x1;
+      const spW = Math.max(1, isRtlStep ? wb.x0 - nextWb.x1 : nextWb.x0 - wb.x1);
       out.push(`${wordIndent}<SP HPOS="${spX}" VPOS="${wb.y0}" WIDTH="${spW}" />`);
     }
   }

@@ -2,6 +2,7 @@ import type { Metadata } from 'sharp';
 import { readConfigVar } from '../config';
 import { ConversionFailedError, OcrEngineUnavailableError } from '../types';
 import { assertEncodedImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit } from './image-input-limits';
+import { isDarkBackgroundRgb } from './ocr-config';
 import { mapOcrResultToSource, type OcrGeometry } from './ocr-geometry';
 import {
   ONNX_DETECTOR_MAX_SIDE,
@@ -31,14 +32,19 @@ export interface OnnxPrepareOptions {
   precheckedHeader?: Metadata;
 }
 
+interface FlattenedRgb {
+  rgb: Uint8Array;
+  flattenedLightOnTransparent: boolean;
+}
+
 /**
  * Composites RGBA (or greyscale+alpha) pixels onto white by default, or onto black when the image has transparency
  * and its opaque foreground strokes are predominantly light (white text on transparent background).
  */
-function flattenToRgb(data: Buffer, width: number, height: number, channels: number): Uint8Array {
+function flattenToRgb(data: Buffer, width: number, height: number, channels: number): FlattenedRgb {
   const pixelCount = width * height;
   if (channels === 3) {
-    return new Uint8Array(data.buffer, data.byteOffset, data.length);
+    return { rgb: new Uint8Array(data.buffer, data.byteOffset, data.length), flattenedLightOnTransparent: false };
   }
   const rgb = new Uint8Array(pixelCount * 3);
   if (channels === 1) {
@@ -48,7 +54,7 @@ function flattenToRgb(data: Buffer, width: number, height: number, channels: num
       rgb[i * 3 + 1] = v;
       rgb[i * 3 + 2] = v;
     }
-    return rgb;
+    return { rgb, flattenedLightOnTransparent: false };
   }
   const hasColor = channels >= 4;
   let hasTransparency = false;
@@ -63,7 +69,9 @@ function flattenToRgb(data: Buffer, width: number, height: number, channels: num
       luminanceSum += hasColor ? 0.299 * data[base] + 0.587 * data[base + 1] + 0.114 * data[base + 2] : data[base];
     }
   }
-  const bg = hasTransparency && opaqueCount > 0 && luminanceSum / opaqueCount > LIGHT_INK_LUMINANCE_THRESHOLD ? 0 : 255;
+  const flattenedLightOnTransparent =
+    hasTransparency && opaqueCount > 0 && luminanceSum / opaqueCount > LIGHT_INK_LUMINANCE_THRESHOLD;
+  const bg = flattenedLightOnTransparent ? 0 : 255;
   for (let i = 0; i < pixelCount; i++) {
     const base = i * channels;
     const alpha = hasColor ? data[base + 3] : data[base + 1];
@@ -75,7 +83,11 @@ function flattenToRgb(data: Buffer, width: number, height: number, channels: num
     rgb[i * 3 + 1] = Math.round((g * alpha + bg * invAlpha) / 255);
     rgb[i * 3 + 2] = Math.round((b * alpha + bg * invAlpha) / 255);
   }
-  return rgb;
+  return { rgb, flattenedLightOnTransparent };
+}
+
+function invertRgbInPlace(rgb: Uint8Array): void {
+  for (let i = 0; i < rgb.length; i++) rgb[i] = 255 - rgb[i];
 }
 
 /**
@@ -97,9 +109,14 @@ export async function prepareOnnxInput(imageBuffer: Buffer, options: OnnxPrepare
     const sideways = quarterTurnDegrees === 90 || quarterTurnDegrees === 270;
     const sourceWidth = sideways ? orientedHeight : orientedWidth;
     const sourceHeight = sideways ? orientedWidth : orientedHeight;
-    let rgb = flattenToRgb(data, orientedWidth, orientedHeight, info.channels);
+    const flattened = flattenToRgb(data, orientedWidth, orientedHeight, info.channels);
+    let rgb = flattened.rgb;
     let width = orientedWidth;
     let height = orientedHeight;
+    // Normalize opaque white-on-black dark-mode screenshots and negative scans to dark-on-light for ONNX det/rec.
+    if (!flattened.flattenedLightOnTransparent && isDarkBackgroundRgb(rgb, width, height)) {
+      invertRgbInPlace(rgb);
+    }
     const maxPixels = options.maxPixels ?? ONNX_MAX_PAGE_PIXELS;
     if (width * height > maxPixels) {
       const scale = Math.sqrt(maxPixels / (width * height));

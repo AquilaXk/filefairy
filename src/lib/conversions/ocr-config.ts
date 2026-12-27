@@ -90,6 +90,24 @@ function histogramMedian(histogram: Uint32Array, total: number): number {
   return GRAY_MAX_VALUE;
 }
 
+function isDarkBackgroundFromHistograms(
+  pageHist: Uint32Array,
+  borderHist: Uint32Array,
+  pageCount: number,
+  borderCount: number
+): boolean {
+  if (pageCount === 0 || borderCount === 0) return false;
+  const borderMedian = histogramMedian(borderHist, borderCount);
+  if (borderMedian >= OCR_DARK_BACKGROUND_MAX_MEDIAN) return false;
+  const pageMedian = histogramMedian(pageHist, pageCount);
+  if (pageMedian >= OCR_DARK_BACKGROUND_MAX_MEDIAN) return false;
+  const fgFloor = Math.min(GRAY_MAX_VALUE, borderMedian + OCR_DARK_BACKGROUND_MIN_CONTRAST);
+  let brightPixels = 0;
+  for (let level = fgFloor; level < GRAY_LEVEL_COUNT; level++) brightPixels += pageHist[level];
+  const minBright = Math.max(DARK_BACKGROUND_MIN_FG_PIXELS, Math.floor(pageCount * DARK_BACKGROUND_MIN_FG_SHARE));
+  return brightPixels >= minBright;
+}
+
 /**
  * Clean-room dark-background polarity detector modeled on Leptonica histogram polarity
  * (`DanBloomberg/leptonica`, BSD-2-Clause): returns true when both the border frame and the
@@ -119,16 +137,38 @@ export function isDarkBackgroundGray(gray: Uint8Array, width: number, height: nu
       }
     }
   }
-  if (pageCount === 0 || borderCount === 0) return false;
-  const borderMedian = histogramMedian(borderHist, borderCount);
-  if (borderMedian >= OCR_DARK_BACKGROUND_MAX_MEDIAN) return false;
-  const pageMedian = histogramMedian(pageHist, pageCount);
-  if (pageMedian >= OCR_DARK_BACKGROUND_MAX_MEDIAN) return false;
-  const fgFloor = Math.min(GRAY_MAX_VALUE, borderMedian + OCR_DARK_BACKGROUND_MIN_CONTRAST);
-  let brightPixels = 0;
-  for (let level = fgFloor; level < GRAY_LEVEL_COUNT; level++) brightPixels += pageHist[level];
-  const minBright = Math.max(DARK_BACKGROUND_MIN_FG_PIXELS, Math.floor(pageCount * DARK_BACKGROUND_MIN_FG_SHARE));
-  return brightPixels >= minBright;
+  return isDarkBackgroundFromHistograms(pageHist, borderHist, pageCount, borderCount);
+}
+
+/**
+ * Zero-allocation RGB variant of `isDarkBackgroundGray` using Rec. 601 integer luma
+ * (`(77*R + 150*G + 29*B) >> 8`) so ONNX dark-mode polarity normalization checks packed RGB
+ * pages directly without allocating a full-page grayscale buffer.
+ */
+export function isDarkBackgroundRgb(rgb: Uint8Array, width: number, height: number): boolean {
+  if (width <= 0 || height <= 0 || rgb.length < width * height * 3) return false;
+  const pageHist = new Uint32Array(GRAY_LEVEL_COUNT);
+  const borderHist = new Uint32Array(GRAY_LEVEL_COUNT);
+  const borderY = Math.max(1, Math.min(DARK_BACKGROUND_MAX_BORDER_PX, Math.floor(height * DARK_BACKGROUND_BORDER_SHARE)));
+  const borderX = Math.max(1, Math.min(DARK_BACKGROUND_MAX_BORDER_PX, Math.floor(width * DARK_BACKGROUND_BORDER_SHARE)));
+  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / DARK_BACKGROUND_SAMPLE_TARGET)));
+  let pageCount = 0;
+  let borderCount = 0;
+  for (let y = 0; y < height; y += step) {
+    const row = y * width;
+    const onBorderY = y < borderY || y >= height - borderY;
+    for (let x = 0; x < width; x += step) {
+      const base = (row + x) * 3;
+      const value = (77 * rgb[base] + 150 * rgb[base + 1] + 29 * rgb[base + 2]) >> 8;
+      pageHist[value]++;
+      pageCount++;
+      if (onBorderY || x < borderX || x >= width - borderX) {
+        borderHist[value]++;
+        borderCount++;
+      }
+    }
+  }
+  return isDarkBackgroundFromHistograms(pageHist, borderHist, pageCount, borderCount);
 }
 
 /**

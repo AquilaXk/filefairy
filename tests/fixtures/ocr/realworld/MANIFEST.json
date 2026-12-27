@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "description": "Curated permissive-licensed (Apache-2.0 and Public Domain) real-world multilingual and edge-case OCR fixtures.",
+  "samples": [
+    {
+      "file": "arabic.png",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/arabic.png",
+      "sha256": "f54d16838736158d182f0716c258552d82ebc93ef161cbcd97f70f65749893ab",
+      "bytes": 7781,
+      "license": "Apache-2.0",
+      "category": "arabic-rtl",
+      "expectedHighlights": ["امروز", "هوا"]
+    },
+    {
+      "file": "cyrillic.png",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/cyrillic.png",
+      "sha256": "922cfc9d6e674322ea341028ccfbe18eb71120e4f1cb9483a211bc8504603fa4",
+      "bytes": 6263,
+      "license": "Apache-2.0",
+      "category": "cyrillic",
+      "expectedHighlights": ["Време", "лепо", "данас"]
+    },
+    {
+      "file": "eslav.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/eslav.jpg",
+      "sha256": "bc0a0beeb0808619597d63823f12ea67cf36c9ff6f644c1a1e3c219d35f83a40",
+      "bytes": 47068,
+      "license": "Apache-2.0",
+      "category": "east-slavic",
+      "expectedHighlights": ["Славянские", "языки", "семья"]
+    },
+    {
+      "file": "ch_en_num.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/ch_en_num.jpg",
+      "sha256": "b94c1bf68af9ceb3c550b86931d7b48d4181c26c9f5ace2492e64042f36a02ca",
+      "bytes": 70680,
+      "license": "Apache-2.0",
+      "category": "cjk-mixed",
+      "expectedHighlights": ["大桶装更划算", "40", "10.0"]
+    },
+    {
+      "file": "chinese_cht_1.png",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/release/2.7/doc/imgs_words/chinese_traditional/chinese_cht_1.png",
+      "sha256": "8b66747bf74a32dd75ff9d7ef64b1e0b18bb07505313b053841f65c97ef2353d",
+      "bytes": 66915,
+      "license": "Apache-2.0",
+      "category": "cjk-traditional",
+      "expectedHighlights": ["始終如壹"]
+    },
+    {
+      "file": "korean.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/korean.jpg",
+      "sha256": "cee601a4f3a2894d57f792779df5601465ffe22a68bcfba9624d1de887e37b06",
+      "bytes": 35773,
+      "license": "Apache-2.0",
+      "category": "korean",
+      "expectedHighlights": ["베이징", "디지털", "농업"]
+    },
+    {
+      "file": "japan.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/japan.jpg",
+      "sha256": "9241192235e66e12302d16e804bee18281aba1eb22325e1d2a302b0d29dbad10",
+      "bytes": 132060,
+      "license": "Apache-2.0",
+      "category": "japanese",
+      "expectedHighlights": ["春分", "大阪", "万博"]
+    },
+    {
+      "file": "latin.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/latin.jpg",
+      "sha256": "657611ca3aca46420f9a14f1f3b34017989d734738a95ce55419a15961af2f3d",
+      "bytes": 53518,
+      "license": "Apache-2.0",
+      "category": "latin-multilingual",
+      "expectedHighlights": ["Alphabetum", "mundo", "Latinum"]
+    },
+    {
+      "file": "eurotext.tif",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/eurotext.tif",
+      "sha256": "7b9bd14aba7d5e30df686fbb6f71782a97f48f81b32dc201a1b75afe6de747d6",
+      "bytes": 102598,
+      "license": "Apache-2.0",
+      "category": "latin-accented-gt",
+      "expectedHighlights": ["$43,456.78", "aspammer@website.com", "über", "marrón"]
+    },
+    {
+      "file": "eurotext.txt",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/eurotext.txt",
+      "sha256": "26a43b5107b51054910b89f6fea67a03125b5737c0200e588121d4d132c7f3cb",
+      "bytes": 425,
+      "license": "Apache-2.0",
+      "category": "ground-truth",
+      "expectedHighlights": ["The (quick) [brown] {fox} jumps!", "cão preguiçoso"]
+    },
+    {
+      "file": "phototest-rotated-180.png",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/phototest-rotated-180.png",
+      "sha256": "9a2ceaab3685a36a2041ef49b5683db2bedb4ff82d87136be4b52afa030e8114",
+      "bytes": 5276,
+      "license": "Apache-2.0",
+      "category": "rotated-180",
+      "expectedHighlights": ["12 point text", "quick brown dog", "lazy fox"]
+    },
+    {
+      "file": "phototest-rotated-L.png",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/phototest-rotated-L.png",
+      "sha256": "f9c80afb481abc07fdc6ff013df3048ef31141e7b1b90ec90ccbee8c3eddbea7",
+      "bytes": 6793,
+      "license": "Apache-2.0",
+      "category": "rotated-90-ccw",
+      "expectedHighlights": ["12 point text", "quick brown dog", "lazy fox"]
+    },
+    {
+      "file": "phototest-rotated-R.png",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/phototest-rotated-R.png",
+      "sha256": "8b78f03821e57eec1c3ea3e15f1decb0cd1114322ffceaa1e27c4db91c3eb658",
+      "bytes": 6862,
+      "license": "Apache-2.0",
+      "category": "rotated-90-cw",
+      "expectedHighlights": ["12 point text", "quick brown dog", "lazy fox"]
+    },
+    {
+      "file": "phototest.txt",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/phototest.txt",
+      "sha256": "76ef157baeb6ab275b7d90f310477a8060d5822aea2b2e05d480f459b016a6ed",
+      "bytes": 286,
+      "license": "Apache-2.0",
+      "category": "ground-truth",
+      "expectedHighlights": ["This is a lot of 12 point text", "lazy fox."]
+    },
+    {
+      "file": "textline_rot180.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/tests/test_files/textline_rot180.jpg",
+      "sha256": "a642ee32c10f5660d34bd06212a8bfc46ce9f4ea0c09366a510db34f17642127",
+      "bytes": 11746,
+      "license": "Apache-2.0",
+      "category": "textline-rot180",
+      "expectedHighlights": ["ZHOUZHUJ"]
+    },
+    {
+      "file": "table.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/tests/test_files/table.jpg",
+      "sha256": "acd113bb3a89b488941ee0962776a28e45897fa2802cd306ec3bb68d9043115c",
+      "bytes": 16208,
+      "license": "Apache-2.0",
+      "category": "table-real",
+      "expectedHighlights": ["$709", "$744.78", "2.72"]
+    },
+    {
+      "file": "white_font_color_transparent.png",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/white_font_color_transparent.png",
+      "sha256": "f3c70c1af673c0e980ce1d9228317c4f664740d0ef396064c3da437f98c1ea63",
+      "bytes": 9446,
+      "license": "Apache-2.0",
+      "category": "transparent-light-ink",
+      "expectedHighlights": ["我是中国人"]
+    },
+    {
+      "file": "img_exif_orientation.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/img_exif_orientation.jpg",
+      "sha256": "e9d3769586ec24c676e4d5dc8be9feaa79fc0196bf84fe8c3af5b3ee0ac88aec",
+      "bytes": 9734,
+      "license": "Apache-2.0",
+      "category": "exif-orientation",
+      "expectedHighlights": ["我是中国人"]
+    },
+    {
+      "file": "c03-29.pdf",
+      "sourceUrl": "https://raw.githubusercontent.com/ocrmypdf/OCRmyPDF/main/tests/resources/c03-29.pdf",
+      "sha256": "c2ff83af7d028c95209cc7eebdf80fd5bb4cd292973ed6601e4bab7d1929f201",
+      "bytes": 167938,
+      "license": "Public Domain (OCRmyPDF REUSE.toml)",
+      "category": "scanned-pdf",
+      "expectedHighlights": ["192", "the"]
+    }
+  ]
+}

@@ -927,6 +927,7 @@
   "tests/ocr-preprocess-threads.test.ts": 0.1,
   "tests/ocr-preprocess.test.ts": 7.5,
   "tests/ocr-real-bordered-tables.test.ts": 165.6,
+  "tests/ocr-realworld-multilingual.test.ts": 15,
   "tests/ocr-rescue-gate.test.ts": 0,
   "tests/ocr-rescue-trigger.test.ts": 0.1,
   "tests/ocr-ruled-table-and-redo.test.ts": 11.3,

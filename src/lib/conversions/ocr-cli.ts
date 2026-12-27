@@ -13,6 +13,7 @@ import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { Semaphore, type SemaphoreQueue } from '../workers/semaphore';
 import { availableCpus } from '../workers/available-cpus';
 import { parseTesseractBlocks, type OcrResult } from './ocr-pdf-combiner';
+import { projectBorderlessTableText } from './ocr-ruled-table';
 import { groupAtBoundaries, wordBoundariesAfter, type OcrWordMerge } from './ocr-word-merge';
 import { fallbackReadsMore, ocrFallbackPageSegMode, ocrSegmentationFor } from './ocr-config';
 import {
@@ -300,13 +301,14 @@ export function parseTesseractTsv(tsv: string, language?: string, pageText?: str
 
   const text = textBlocks.join('\n\n');
   const { lines, lineBlocks } = parseTesseractBlocks(parsedBlocks, pageWidth, pageHeight, language);
+  const projectedTable = projectBorderlessTableText(lineBlocks, pageWidth);
   return {
     wordMerge: mergeOutcome,
-    text,
+    text: projectedTable ? projectedTable.text : text,
     confidence: confidenceCount > 0 ? confidenceSum / confidenceCount / CONFIDENCE_PERCENT_SCALE : null,
     unmergedEvidence,
     wordCount,
-    lines,
+    lines: projectedTable ? projectedTable.lines : lines,
     lineBlocks,
     imageWidth: pageWidth,
     imageHeight: pageHeight,

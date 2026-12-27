@@ -285,10 +285,11 @@ async function synthesizeSearchablePdf(
   pdf: Buffer,
   pageOcrResults: Map<number, OcrResult>,
   ocrMode?: string,
-  ocrDeskew?: boolean
+  ocrDeskew?: boolean,
+  ocrDetectOrientation?: boolean
 ): Promise<Buffer> {
   try {
-    return await createLosslessSandwichPdfFromPdf(pdf, pageOcrResults, { ocrMode, ocrDeskew });
+    return await createLosslessSandwichPdfFromPdf(pdf, pageOcrResults, { ocrMode, ocrDeskew, ocrDetectOrientation });
   } catch (pdfErr) {
     const reason = pdfErr instanceof Error && pdfErr.message ? pdfErr.message : 'Synthesis error';
     throw new ConversionFailedError(`PDF OCR failed: Failed to synthesize lossless searchable PDF: ${reason}`);
@@ -323,7 +324,13 @@ async function pdfTargetResult(sources: PdfTargetSources, options: ConversionOpt
       throw new ConversionFailedError('PDF OCR failed: Unsupported compression filter or no extractable raster image found in document.');
     }
     if (pageOcrResults.size > 0) {
-      const searchablePdf = await synthesizeSearchablePdf(await openPdfForRebuild(inputBuffer, sources.pdfBytes, options), pageOcrResults, sources.ocrMode, options.ocrDeskew);
+      const searchablePdf = await synthesizeSearchablePdf(
+        await openPdfForRebuild(inputBuffer, sources.pdfBytes, options),
+        pageOcrResults,
+        sources.ocrMode,
+        options.ocrDeskew,
+        options.ocrDetectOrientation
+      );
       return {
         buffer: searchablePdf,
         mimeType: 'application/pdf',

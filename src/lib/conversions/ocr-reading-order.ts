@@ -1,4 +1,5 @@
 import { rowTolerantHeight } from './ocr-geometry';
+import { detectBorderlessTablesFromLines } from './ocr-ruled-table';
 import type { OcrLineBlock, OcrWord } from './ocr-pdf-combiner';
 
 export interface ColumnGutter {
@@ -27,6 +28,8 @@ interface SpanningBandPair {
 const STRONG_RTL_CHAR =
   /[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 const STRONG_LTR_CHAR = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/;
+const DIGIT_TOKEN_CHAR = /[0-9\u0660-\u0669\u06F0-\u06F9]/;
+const BORDERLESS_TABLE_COVER_SHARE = 0.8;
 
 function isRtlText(text: string): boolean {
   let rtl = 0;
@@ -56,20 +59,27 @@ function reorderVisualRtlWords(words: OcrWord[]): OcrWord[] {
   // Already in logical right-to-left order when RTL words step right-to-left.
   if (rtlWords[0].bbox.x >= rtlWords[rtlWords.length - 1].bbox.x) return words;
   const descending = [...words].sort((a, b) => b.bbox.x - a.bbox.x);
-  // Keep contiguous embedded LTR runs in left-to-right order inside an RTL line.
+  // Keep contiguous embedded LTR+digit runs (containing at least one strong LTR char) in left-to-right order inside an RTL line.
   const ordered: OcrWord[] = [];
   let i = 0;
   while (i < descending.length) {
-    if (STRONG_RTL_CHAR.test(descending[i].text || '') || !STRONG_LTR_CHAR.test(descending[i].text || '')) {
+    const text = descending[i].text || '';
+    const isLtrOrDigit = !STRONG_RTL_CHAR.test(text) && (STRONG_LTR_CHAR.test(text) || DIGIT_TOKEN_CHAR.test(text));
+    if (!isLtrOrDigit) {
       ordered.push(descending[i]);
       i++;
       continue;
     }
     const start = i;
-    while (i < descending.length && !STRONG_RTL_CHAR.test(descending[i].text || '') && STRONG_LTR_CHAR.test(descending[i].text || '')) {
+    let hasStrongLtr = false;
+    while (i < descending.length) {
+      const t = descending[i].text || '';
+      if (STRONG_RTL_CHAR.test(t) || (!STRONG_LTR_CHAR.test(t) && !DIGIT_TOKEN_CHAR.test(t))) break;
+      if (STRONG_LTR_CHAR.test(t)) hasStrongLtr = true;
       i++;
     }
-    ordered.push(...descending.slice(start, i).reverse());
+    const slice = descending.slice(start, i);
+    ordered.push(...(hasStrongLtr && slice.length > 1 ? slice.reverse() : slice));
   }
   return ordered;
 }
@@ -519,14 +529,19 @@ function isFiniteBbox(b: OcrLineBlock): boolean {
 
 function sortStandardPairs(pairsToSort: BlockPair[], hasSkew: boolean, isRtl: boolean): OcrLineBlock[] {
   if (pairsToSort.length <= 1) return pairsToSort.map((p) => p.original);
-  const sorted = [...pairsToSort].sort((a, b) => a.geo.bbox.y - b.geo.bbox.y);
+  const midY = (pair: BlockPair): number => pair.geo.bbox.y + pair.geo.bbox.height * 0.5;
+  const sorted = [...pairsToSort].sort((a, b) => midY(a) - midY(b));
   const clusters: BlockPair[][] = [];
   for (const pair of sorted) {
     let placed = false;
+    const pairMid = midY(pair);
+    const pairH = rowTolerantHeight(pair.geo, hasSkew);
     for (const cluster of clusters) {
       const rep = cluster[0];
-      const lineTol = Math.max(3, Math.min(rowTolerantHeight(pair.geo, hasSkew), rowTolerantHeight(rep.geo, hasSkew)) * 0.45);
-      if (Math.abs(pair.geo.bbox.y - rep.geo.bbox.y) <= lineTol) {
+      const repMid = midY(rep);
+      const repH = rowTolerantHeight(rep.geo, hasSkew);
+      const lineTol = Math.max(3, Math.max(pairH, repH) * 0.45);
+      if (Math.abs(pairMid - repMid) <= lineTol) {
         cluster.push(pair);
         placed = true;
         break;
@@ -771,8 +786,8 @@ export function sortLineBlocksTopological(
   });
 
   const verticalCount = validBlocks.filter((b) => b.bbox.height > b.bbox.width * 1.3).length;
-  const isVerticalMode = verticalCount > validBlocks.length * 0.5;
   const isRtl = isRtlDocument(validBlocks);
+  const isVerticalMode = !isRtl && verticalCount > validBlocks.length * 0.5;
   const sortIntra = (items: BlockPair[]): OcrLineBlock[] => sortIntraColumnPairs(items, isVerticalMode, hasSkew, isRtl);
 
   const { minX, maxX, docWidth, docHeight } = computePairsEnvelope(pairs, pageWidth);
@@ -786,6 +801,24 @@ export function sortLineBlocksTopological(
   const { spanningPairs, columnPairs } = partitionPairsByColumns(pairs, gutters, docWidth);
   const allColPairs = columnPairs.flat();
   if (allColPairs.length === 0) return [...sortIntra(pairs), ...invalidBlocks];
+
+  // Borderless tables project vertical whitespace gutters like prose columns, yet must read row-wise rather than column-wise.
+  const borderlessTables = detectBorderlessTablesFromLines(pairs.map((p) => p.geo), docWidth);
+  if (borderlessTables.length > 0) {
+    const tablePairSet = new Set<BlockPair>();
+    for (const table of borderlessTables) {
+      for (const idx of table.lineIndices) {
+        if (idx >= 0 && idx < pairs.length) tablePairSet.add(pairs[idx]);
+      }
+    }
+    let coveredColPairs = 0;
+    for (const pair of allColPairs) {
+      if (tablePairSet.has(pair)) coveredColPairs++;
+    }
+    if (coveredColPairs >= allColPairs.length * BORDERLESS_TABLE_COVER_SHARE) {
+      return [...sortIntra(pairs), ...invalidBlocks];
+    }
+  }
 
   spanningPairs.sort((a, b) => a.geo.bbox.y - b.geo.bbox.y);
   const { headerPairs, footerPairs, middleSpanningPairs } = classifySpanningPairs(spanningPairs, allColPairs);

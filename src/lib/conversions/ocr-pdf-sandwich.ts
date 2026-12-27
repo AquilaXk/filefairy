@@ -26,6 +26,8 @@ export interface SandwichPdfOptions {
   ocrMode?: string;
   /** Level each page whose text layer is skewed (`ocrDeskew`); see ocr-output-deskew.ts. */
   ocrDeskew?: boolean;
+  /** Apply detected quarter-turn orientation delta (`90`/`180`/`270`) to page `/Rotate` (clean-room parity with `ocrmypdf --rotate-pages`). */
+  ocrDetectOrientation?: boolean;
 }
 
 export interface SandwichImagePageInput {
@@ -185,9 +187,21 @@ export async function createLosslessSandwichPdfFromPdf(
         continue;
       }
     }
+    const applyDetectedPageRotation = (): void => {
+      const appliedRotation = ocrResult.orientation?.rotationApplied;
+      if (
+        options.ocrDetectOrientation === true &&
+        (appliedRotation === 90 || appliedRotation === 180 || appliedRotation === 270)
+      ) {
+        const currentRotation = page.getRotation().angle;
+        const nextRotation = (((currentRotation + appliedRotation) % 360) + 360) % 360;
+        page.setRotation(degrees(nextRotation));
+      }
+    };
     if (ocrResult.pageRender) {
       const placed = injectRenderedPageTextLayer(page, ocrResult, ocrResult.pageRender);
       if (options.ocrDeskew === true) levelPageToText(page, placed);
+      applyDetectedPageRotation();
       continue;
     }
     const { width: pageWidth, height: pageHeight } = page.getSize();
@@ -200,6 +214,7 @@ export async function createLosslessSandwichPdfFromPdf(
 
     const placed = injectInvisibleTextLayer(page, ocrResult, scaleX, scaleY);
     if (options.ocrDeskew === true) levelPageToText(page, placed);
+    applyDetectedPageRotation();
   }
 
   const pdfBytes = await doc.save();

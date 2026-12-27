@@ -167,8 +167,12 @@ describe('where the ONNX engine is used', () => {
     expect(onnxSecondReadingRecognizer(['eng'])).toBe('eng');
     expect(koreanOnnxLanguages(['kor', 'jpn'])).toBe(false);
     expect(koreanOnnxLanguages(['kor', 'deu'])).toBe(false);
-    expect(onnxSecondReadingRecognizer(['deu'])).toBeNull();
-    expect(onnxSecondReadingRecognizer(['eng', 'deu'])).toBeNull();
+    expect(onnxSecondReadingRecognizer(['deu'])).toBe('latin');
+    expect(onnxSecondReadingRecognizer(['eng', 'deu'])).toBe('latin');
+    expect(onnxSecondReadingRecognizer(['rus', 'eng'])).toBe('eslav');
+    expect(onnxSecondReadingRecognizer(['ara', 'eng'])).toBe('arabic');
+    expect(onnxSecondReadingRecognizer(['jpn'])).toBeNull();
+    expect(onnxSecondReadingRecognizer(['kor', 'jpn'])).toBeNull();
     expect(onnxPrimaryRecognizer(['kor'])).toBe('kor');
     expect(onnxPrimaryRecognizer(['kor', 'eng'])).toBe('kor');
     expect(onnxPrimaryRecognizer(['chi_sim'])).toBe('cjk');
@@ -180,6 +184,8 @@ describe('where the ONNX engine is used', () => {
     expect(onnxPrimaryRecognizer(['ara'])).toBe('arabic');
     expect(onnxPrimaryRecognizer(['fas'])).toBe('arabic');
     expect(onnxPrimaryRecognizer(['rus'])).toBe('eslav');
+    expect(onnxPrimaryRecognizer(['rus', 'eng'])).toBe('eslav');
+    expect(onnxPrimaryRecognizer(['eng', 'rus'])).toBe('eslav');
     expect(onnxPrimaryRecognizer(['ukr'])).toBe('eslav');
     expect(onnxPrimaryRecognizer(['eng'])).toBeNull();
     expect(onnxPrimaryRecognizer(['kor', 'jpn'])).toBeNull();

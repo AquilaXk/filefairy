@@ -146,18 +146,62 @@ export interface DecodedLine {
 
 // --- detector input ---------------------------------------------------------------------------------------------
 
-/** Size of the detector input for a page: the page scaled into [minSide, maxSide], each side rounded to a multiple of 32. */
+/** Aspect ratio (`maxSide / minSide`) above which `planDetectorSize` preserves a legible short-side floor for tall receipts and banners. */
+export const ONNX_EXTREME_ASPECT_RATIO = 2.5;
+/** Short-side trigger threshold (in detector pixels): only boost extreme-aspect inputs whose default scaling collapses below this width. */
+const ONNX_EXTREME_ASPECT_TRIGGER_SHORT_SIDE = 320;
+/** Short-side floor (in detector pixels) preserved for extreme-aspect pages when pixel budget permits. */
+export const ONNX_EXTREME_ASPECT_SHORT_SIDE_FLOOR = 512;
+const ONNX_DETECTOR_MAX_PIXELS = 2048 * 2048;
+
+/**
+ * Size of the detector input for a page: the page scaled into `[minSide, maxSide]`, each side rounded to a multiple of 32.
+ * For extreme-aspect inputs such as tall receipts (`maxSide / minSide > 2.5`) whose default scaling would collapse the
+ * short side below `320 px`, preserves a legible short-side floor while keeping total detector pixels strictly bounded
+ * within `min(maxSide^2, 2048^2)`.
+ */
 export function planDetectorSize(
   width: number,
   height: number,
   minSide: number = ONNX_DETECTOR_MIN_SIDE,
   maxSide: number = ONNX_DETECTOR_MAX_SIDE
 ): { width: number; height: number } {
+  const shortSrc = Math.max(1, Math.min(width, height));
+  const longSrc = Math.max(width, height);
   let ratio = 1;
-  if (Math.min(width, height) < minSide) ratio = minSide / Math.min(width, height);
-  if (Math.max(width, height) * ratio > maxSide) ratio = maxSide / Math.max(width, height);
-  const round = (side: number): number => Math.max(DETECTOR_STRIDE, Math.round((side * ratio) / DETECTOR_STRIDE) * DETECTOR_STRIDE);
-  return { width: round(width), height: round(height) };
+  if (shortSrc < minSide) ratio = minSide / shortSrc;
+  if (longSrc * ratio > maxSide) ratio = maxSide / longSrc;
+
+  const round = (side: number, r: number): number =>
+    Math.max(DETECTOR_STRIDE, Math.round((side * r) / DETECTOR_STRIDE) * DETECTOR_STRIDE);
+
+  if (longSrc / shortSrc > ONNX_EXTREME_ASPECT_RATIO) {
+    const shortTrigger = Math.min(shortSrc, minSide, maxSide, ONNX_EXTREME_ASPECT_TRIGGER_SHORT_SIDE);
+    const shortFloor = Math.min(shortSrc, minSide, maxSide, ONNX_EXTREME_ASPECT_SHORT_SIDE_FLOOR);
+    if (shortSrc * ratio < shortTrigger) {
+      const pixelBudget = Math.min(maxSide * maxSide, ONNX_DETECTOR_MAX_PIXELS);
+      const maxLongSide = Math.max(
+        maxSide,
+        Math.floor((maxSide * ONNX_EXTREME_ASPECT_RATIO) / DETECTOR_STRIDE) * DETECTOR_STRIDE
+      );
+      const extremeRatio = Math.min(
+        shortFloor / shortSrc,
+        Math.sqrt(pixelBudget / (width * height)),
+        maxLongSide / longSrc
+      );
+      if (extremeRatio > ratio) {
+        let outW = round(width, extremeRatio);
+        let outH = round(height, extremeRatio);
+        while (outW * outH > pixelBudget && (outW > DETECTOR_STRIDE || outH > DETECTOR_STRIDE)) {
+          if (outH >= outW && outH > DETECTOR_STRIDE) outH -= DETECTOR_STRIDE;
+          else if (outW > DETECTOR_STRIDE) outW -= DETECTOR_STRIDE;
+          else break;
+        }
+        return { width: outW, height: outH };
+      }
+    }
+  }
+  return { width: round(width, ratio), height: round(height, ratio) };
 }
 
 function buildNormLut(mean: number, std: number): Float32Array {
@@ -270,18 +314,154 @@ export const ONNX_LINE_END_MARGIN_SHARE = 0.3;
 
 /** Aspect ratio above which a detected box is treated as vertical and rotated 90 degrees counterclockwise before recognition (PaddleOCR rule). */
 export const ONNX_VERTICAL_BOX_ASPECT_RATIO = 1.5;
+const VERTICAL_HORIZONTAL_HEIGHT_GUARD_FACTOR = 1.4;
+const FRAGMENT_MERGE_MAX_ANGLE_RAD = 0.15;
+const FRAGMENT_MERGE_MIN_Y_OVERLAP = 0.5;
+const FRAGMENT_MERGE_MAX_CY_DELTA = 0.4;
+const FRAGMENT_MERGE_MAX_HEIGHT_RATIO = 1.6;
+const FRAGMENT_MERGE_MAX_GROWN_HEIGHT = 1.5;
+
+function medianHorizontalBoxHeight(boxes: readonly RotatedBox[]): number | null {
+  const heights: number[] = [];
+  for (const b of boxes) {
+    if (b.width >= b.height && Math.abs(b.angle) <= FRAGMENT_MERGE_MAX_ANGLE_RAD) {
+      heights.push(b.height);
+    }
+  }
+  if (heights.length < 2) return null;
+  heights.sort((a, b) => a - b);
+  return heights[heights.length >> 1];
+}
+
+/**
+ * Decides whether a tall detected box (`height > 1.5 * width`) should be rotated 90 degrees counterclockwise
+ * before cropping. Disables 90-degree rotation for scripts with no vertical writing mode (`arabic`) and for
+ * short horizontal-height fragments (`height <= 1.4 * medianHorizontalHeight`) on horizontal scripts, while
+ * keeping vertical rotation active for CJK/Korean tategaki and genuinely sideways rotated pages.
+ */
+export function shouldRotateVerticalBox(
+  box: Omit<RotatedBox, 'score'>,
+  recognizerKind: OnnxRecognizer,
+  medianHorizontalHeight: number | null
+): boolean {
+  if (box.height <= box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) return false;
+  if (recognizerKind === 'arabic') return false;
+  if (recognizerKind === 'cjk' || recognizerKind === 'kor') return true;
+  if (medianHorizontalHeight !== null && box.height <= medianHorizontalHeight * VERTICAL_HORIZONTAL_HEIGHT_GUARD_FACTOR) {
+    return false;
+  }
+  return true;
+}
+
+function canMergeRowFragments(a: RotatedBox, b: RotatedBox, isArabic: boolean): boolean {
+  const minH = Math.min(a.height, b.height);
+  const maxH = Math.max(a.height, b.height);
+  if (minH <= 0 || maxH > minH * FRAGMENT_MERGE_MAX_HEIGHT_RATIO) return false;
+  const aTop = a.cy - a.height * 0.5;
+  const aBot = a.cy + a.height * 0.5;
+  const bTop = b.cy - b.height * 0.5;
+  const bBot = b.cy + b.height * 0.5;
+  const yOverlap = Math.min(aBot, bBot) - Math.max(aTop, bTop);
+  if (yOverlap < minH * FRAGMENT_MERGE_MIN_Y_OVERLAP) return false;
+  if (Math.abs(a.cy - b.cy) > minH * FRAGMENT_MERGE_MAX_CY_DELTA) return false;
+  const grownH = Math.max(aBot, bBot) - Math.min(aTop, bTop);
+  if (grownH > maxH * FRAGMENT_MERGE_MAX_GROWN_HEIGHT) return false;
+
+  const aRight = a.cx + a.width * 0.5;
+  const bLeft = b.cx - b.width * 0.5;
+  const gap = bLeft - aRight;
+  const maxGap = (isArabic ? 0.55 : 0.25) * minH;
+  const minGap = -0.5 * Math.min(a.width, b.width);
+  if (gap < minGap || gap > maxGap) return false;
+  const maxFragmentWidth = (isArabic ? 4.0 : 2.5) * maxH;
+  return Math.min(a.width, b.width) <= maxFragmentWidth;
+}
+
+function mergeTwoRotatedBoxes(a: RotatedBox, b: RotatedBox): RotatedBox {
+  const x0 = Math.min(a.cx - a.width * 0.5, b.cx - b.width * 0.5);
+  const x1 = Math.max(a.cx + a.width * 0.5, b.cx + b.width * 0.5);
+  const y0 = Math.min(a.cy - a.height * 0.5, b.cy - b.height * 0.5);
+  const y1 = Math.max(a.cy + a.height * 0.5, b.cy + b.height * 0.5);
+  const aArea = Math.max(1, a.width * a.height);
+  const bArea = Math.max(1, b.width * b.height);
+  return {
+    cx: (x0 + x1) * 0.5,
+    cy: (y0 + y1) * 0.5,
+    width: x1 - x0,
+    height: y1 - y0,
+    angle: (a.angle * aArea + b.angle * bArea) / (aArea + bArea),
+    score: Math.max(a.score, b.score),
+  };
+}
+
+/**
+ * Clean-room pre-crop horizontal fragment merge inspired by the Apache-2.0 EasyOCR `group_text_box`
+ * pattern: rejoins narrow same-row sub-word fragments (such as tight-leading Arabic cursive clusters)
+ * before cropping so the recognizer receives full word context without merging across column gutters.
+ */
+export function mergeHorizontalRowFragments(
+  boxes: readonly RotatedBox[],
+  recognizerKind: OnnxRecognizer,
+  pageWidth: number
+): RotatedBox[] {
+  if (boxes.length < 2) return boxes.slice();
+  if (setInColumns(boxes.slice(), pageWidth)) return boxes.slice();
+  const isArabic = recognizerKind === 'arabic';
+  const allowVerticalScript = recognizerKind === 'cjk' || recognizerKind === 'kor';
+  const keptAside: RotatedBox[] = [];
+  const candidates: RotatedBox[] = [];
+  for (const box of boxes) {
+    const isTallVertical = allowVerticalScript && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO;
+    if (isTallVertical || Math.abs(box.angle) > FRAGMENT_MERGE_MAX_ANGLE_RAD) {
+      keptAside.push(box);
+    } else {
+      candidates.push(box);
+    }
+  }
+  if (candidates.length < 2) return boxes.slice();
+  // Group into horizontal rows by y-center overlap, then sort left-to-right and merge tight fragments.
+  candidates.sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+  const rows: RotatedBox[][] = [];
+  for (const box of candidates) {
+    const row = rows.find((r) => {
+      const rep = r[0];
+      const minH = Math.min(rep.height, box.height);
+      const yOverlap =
+        Math.min(rep.cy + rep.height * 0.5, box.cy + box.height * 0.5) -
+        Math.max(rep.cy - rep.height * 0.5, box.cy - box.height * 0.5);
+      return yOverlap >= minH * FRAGMENT_MERGE_MIN_Y_OVERLAP && Math.abs(rep.cy - box.cy) <= minH * FRAGMENT_MERGE_MAX_CY_DELTA;
+    });
+    if (row) row.push(box);
+    else rows.push([box]);
+  }
+  const merged: RotatedBox[] = [...keptAside];
+  for (const row of rows) {
+    row.sort((a, b) => a.cx - a.width * 0.5 - (b.cx - b.width * 0.5));
+    let current = row[0];
+    for (let i = 1; i < row.length; i++) {
+      if (canMergeRowFragments(current, row[i], isArabic)) {
+        current = mergeTwoRotatedBoxes(current, row[i]);
+      } else {
+        merged.push(current);
+        current = row[i];
+      }
+    }
+    merged.push(current);
+  }
+  return merged;
+}
 
 /** Turns a tall vertical box (height > 1.5 * width) 90 degrees counterclockwise so its text runs horizontally for the recognizer. */
-function orientCropBox<T extends Omit<RotatedBox, 'score'>>(box: T): T {
-  if (box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
+function orientCropBox<T extends Omit<RotatedBox, 'score'>>(box: T, allowVertical: boolean = true): T {
+  if (allowVertical && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
     return { ...box, width: box.height, height: box.width, angle: box.angle + Math.PI / 2 };
   }
   return box;
 }
 
 /** The box with ONNX_LINE_END_MARGIN_SHARE of its cross-axis added at both ends of its length (the centre, angle and score stay). */
-export function widenLineEnds(box: RotatedBox): RotatedBox {
-  if (box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
+export function widenLineEnds(box: RotatedBox, allowVertical: boolean = true): RotatedBox {
+  if (allowVertical && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
     return { ...box, height: box.height + 2 * ONNX_LINE_END_MARGIN_SHARE * box.width };
   }
   return { ...box, width: box.width + 2 * ONNX_LINE_END_MARGIN_SHARE * box.height };
@@ -586,9 +766,10 @@ export function cropLine(
   rgb: Uint8Array,
   imageWidth: number,
   imageHeight: number,
-  box: Omit<RotatedBox, 'score'>
+  box: Omit<RotatedBox, 'score'>,
+  allowVertical: boolean = true
 ): { data: Float32Array; width: number } {
-  const oriented = orientCropBox(box);
+  const oriented = orientCropBox(box, allowVertical);
   const width = Math.min(RECOGNIZER_MAX_WIDTH, Math.max(RECOGNIZER_MIN_WIDTH, Math.ceil((RECOGNIZER_HEIGHT * oriented.width) / oriented.height)));
   const plane = RECOGNIZER_HEIGHT * width;
   const plane2 = plane * 2;
@@ -873,58 +1054,113 @@ function enclosing(points: [number, number][]): { x: number; y: number; width: n
 }
 
 const RTL_SCRIPT_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+const STRONG_LTR_WORD_CHAR = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/;
+const DIGIT_CHAR = /[0-9\u0660-\u0669\u06F0-\u06F9]/;
 const LTR_RUN_CHAR = /[0-9A-Za-z\u0660-\u0669\u06F0-\u06F9]/;
-const LTR_INNER_PUNCT = /[.,:/-]/;
+const LTR_INNER_PUNCT = /[.,:/\-@?=&_#~+]/;
+const CURRENCY_PREFIX_CHAR = /^[$€£¥₹₩]$/;
+const BIDI_MIRROR_PAIRS: Readonly<Record<string, string>> = {
+  '(': ')',
+  ')': '(',
+  '[': ']',
+  ']': '[',
+  '{': '}',
+  '}': '{',
+  '<': '>',
+  '>': '<',
+  '«': '»',
+  '»': '«',
+  '‹': '›',
+  '›': '‹',
+};
 
 /** Whether `recognizer` emits RTL script tokens in visual left-to-right order (PaddleOCR `pred_reverse`). */
 export function onnxRecognizerIsRtl(recognizer: OnnxRecognizer): boolean {
   return recognizer === 'arabic';
 }
 
+function advanceLtrRun(chars: readonly string[], start: number): number {
+  let end = start + 1;
+  while (end < chars.length) {
+    if (LTR_RUN_CHAR.test(chars[end])) {
+      end++;
+      continue;
+    }
+    if (LTR_INNER_PUNCT.test(chars[end])) {
+      let probe = end;
+      while (probe < chars.length && LTR_INNER_PUNCT.test(chars[probe])) probe++;
+      if (probe < chars.length && LTR_RUN_CHAR.test(chars[probe])) {
+        end = probe + 1;
+        continue;
+      }
+    }
+    break;
+  }
+  if (end < chars.length && chars[end] === '%' && /[0-9]/.test(chars[end - 1])) {
+    end++;
+  }
+  return end;
+}
+
 /**
  * Reverses a visual left-to-right token emitted by an RTL CTC recognizer into logical RTL order,
- * keeping contiguous Latin/digit runs (`0-9`, `A-Z`, `a-z`, Arabic-Indic digits, and internal numeric punctuation)
- * in forward LTR order. Follows PaddleOCR `CTCLabelDecode.pred_reverse` (Apache-2.0).
+ * keeping contiguous Latin/digit/email/URL/currency runs in forward LTR order and mirroring paired
+ * brackets per UAX #9. Follows PaddleOCR `CTCLabelDecode.pred_reverse` (Apache-2.0).
  */
 export function normalizeVisualRtlWord(token: string): string {
   const chars = [...token];
   const units: string[] = [];
   for (let i = 0; i < chars.length; ) {
-    if (LTR_RUN_CHAR.test(chars[i])) {
-      let end = i + 1;
-      while (end < chars.length) {
-        if (LTR_RUN_CHAR.test(chars[end])) {
-          end++;
-        } else if (LTR_INNER_PUNCT.test(chars[end]) && end + 1 < chars.length && LTR_RUN_CHAR.test(chars[end + 1])) {
-          end += 2;
-        } else {
-          break;
-        }
-      }
-      if (end < chars.length && chars[end] === '%' && /[0-9]/.test(chars[end - 1])) {
-        end++;
-      }
+    const startsCurrencyNumber =
+      CURRENCY_PREFIX_CHAR.test(chars[i]) && i + 1 < chars.length && DIGIT_CHAR.test(chars[i + 1]);
+    if (LTR_RUN_CHAR.test(chars[i]) || startsCurrencyNumber) {
+      const end = advanceLtrRun(chars, startsCurrencyNumber ? i + 1 : i);
       units.push(chars.slice(i, end).join(''));
       i = end;
     } else {
-      units.push(chars[i]);
+      units.push(BIDI_MIRROR_PAIRS[chars[i]] ?? chars[i]);
       i++;
     }
   }
   return units.reverse().join('');
 }
 
+function preserveEmbeddedLtrRuns(words: OcrWord[]): OcrWord[] {
+  const result: OcrWord[] = [];
+  for (let i = 0; i < words.length; ) {
+    const text = words[i].text;
+    const isLtrOrDigit = !RTL_SCRIPT_CHAR.test(text) && (STRONG_LTR_WORD_CHAR.test(text) || DIGIT_CHAR.test(text));
+    if (!isLtrOrDigit) {
+      result.push(words[i]);
+      i++;
+      continue;
+    }
+    const start = i;
+    let hasStrongLtr = false;
+    while (i < words.length) {
+      const t = words[i].text;
+      if (RTL_SCRIPT_CHAR.test(t) || (!STRONG_LTR_WORD_CHAR.test(t) && !DIGIT_CHAR.test(t))) break;
+      if (STRONG_LTR_WORD_CHAR.test(t)) hasStrongLtr = true;
+      i++;
+    }
+    const slice = words.slice(start, i);
+    result.push(...(hasStrongLtr && slice.length > 1 ? slice.reverse() : slice));
+  }
+  return result;
+}
+
 /**
  * Converts a line block emitted in visual left-to-right order by an RTL recognizer into logical RTL order:
  * each word keeps its visual `bbox`, its characters are reversed with LTR/digit runs preserved, `words` is
- * reversed so `words[0]` is the rightmost (first logical) word, and `text` is joined in logical order.
- * Purely LTR lines (containing no RTL code points) are returned unchanged.
+ * reversed so `words[0]` is the rightmost (first logical) word while embedded LTR+digit runs stay forward,
+ * and `text` is joined in logical order. Purely LTR lines (containing no RTL code points) are returned unchanged.
  */
 export function normalizeVisualRtlLineBlock(block: OcrLineBlock): OcrLineBlock {
   if (!RTL_SCRIPT_CHAR.test(block.text)) return block;
-  const words: OcrWord[] = block.words
+  const reversed: OcrWord[] = block.words
     .map((word) => ({ ...word, text: normalizeVisualRtlWord(word.text) }))
     .reverse();
+  const words = preserveEmbeddedLtrRuns(reversed);
   return {
     ...block,
     text: words.map((w) => w.text).join(' '),
@@ -971,12 +1207,13 @@ export function buildLineBlock(
   imageWidth: number,
   imageHeight: number,
   layoutBox: RotatedBox = box,
-  flipped180: boolean = false
+  flipped180: boolean = false,
+  allowVertical: boolean = true
 ): OcrLineBlock | null {
   const spans = wordSpans(line).filter((w) => w.text.length > 0);
   if (spans.length === 0) return null;
-  const baseOrientedBox = orientCropBox(box);
-  const baseOrientedLayout = orientCropBox(layoutBox);
+  const baseOrientedBox = orientCropBox(box, allowVertical);
+  const baseOrientedLayout = orientCropBox(layoutBox, allowVertical);
   const orientedBox = flipped180
     ? { ...baseOrientedBox, angle: normalizeAngleRadians(baseOrientedBox.angle + Math.PI) }
     : baseOrientedBox;
@@ -1399,7 +1636,9 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   let boxes = extractTextBoxes(map, plan.width, plan.height).map((box) => scaleBox(box, scaleX, scaleY));
   // A label or a cropped line (the same images that Tesseract reads as one block) is enlarged by the detector's minimum size until it is a
   // blur that finds no text: when nothing is found in such an image, the whole image is the line, which is how the recogniser is used on a crop.
-  if (boxes.length === 0 && height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) {
+  const isSmallLineCrop =
+    (height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) || (height <= 128 && width >= 2 * height);
+  if (boxes.length === 0 && isSmallLineCrop) {
     boxes = [{ cx: width / 2, cy: height / 2, width, height, angle: 0, score: 1 }];
   }
   // Zero text boxes on a full-size page: skip loading and running the recognizer session completely.
@@ -1420,10 +1659,15 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   const loadedRecognizer = await recognizerOf(models, recognizerKind);
   const recoverLineSpaces = options.recoverSpaces !== false;
 
+  // Clean-room pre-crop horizontal fragment merge + script-aware vertical rotation guard.
+  boxes = mergeHorizontalRowFragments(boxes, recognizerKind, width);
+  const medianHorizH = medianHorizontalBoxHeight(boxes);
+  const allowVerticals = boxes.map((box) => shouldRotateVerticalBox(box, recognizerKind, medianHorizH));
+
   // Recognizer Pass 1: lines grouped by width with bounded padding waste.
-  const reads = boxes.map(widenLineEnds);
-  const crops: OnnxCropStrip[] = reads.map((box) => {
-    const crop = cropLine(rgb, width, height, box);
+  const reads = boxes.map((box, index) => widenLineEnds(box, allowVerticals[index]));
+  const crops: OnnxCropStrip[] = reads.map((box, index) => {
+    const crop = cropLine(rgb, width, height, box, allowVerticals[index]);
     const columnInk = blankBeyondRulesAndMeasure(crop.data, crop.width);
     return { data: crop.data, width: crop.width, columnInk };
   });
@@ -1463,7 +1707,15 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
     const built: { block: OcrLineBlock; flipped: boolean }[] = [];
     for (const item of row) {
       const flipped = flipped180.has(item.index);
-      const block = buildLineBlock(reads[item.index], lines.get(item.index) as DecodedLine, width, height, item.box, flipped);
+      const block = buildLineBlock(
+        reads[item.index],
+        lines.get(item.index) as DecodedLine,
+        width,
+        height,
+        item.box,
+        flipped,
+        allowVerticals[item.index]
+      );
       const normalized = block && isRtlRecognizer ? normalizeVisualRtlLineBlock(block) : block;
       if (normalized) built.push({ block: normalized, flipped });
     }
