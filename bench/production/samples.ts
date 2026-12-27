@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { getAllFormats, getFormatByExtension } from '../../src/lib/registry';
+import { parseToml10 } from '../../src/lib/toml/codec';
 import { ensureSample, sha256 as remoteSha256, type PinnedFile, type RemoteManifest, type RemoteSample } from '../corpora';
 import type { DiversityAxis, DiversityExpectation, DiversityManifest } from '../corpus/diversity';
 import { ToolRunError } from '../errors';
@@ -278,9 +279,14 @@ function rank(candidate: SampleCandidate): number {
   return (candidate.remote.set === RAW_FIXTURE_SET ? RAW_FIXTURE_FALLBACK_OFFSET : REMOTE_FALLBACK_OFFSET) + base;
 }
 
-/** Registry formats whose sample is the bytes of another format: alias extensions and variant ids of one container. */
+/**
+ * Registry formats whose sample is the bytes of another format: alias extensions and variant ids of one container.
+ * `weba` (audio-only WebM) is excluded because `.webm` corpus files may be video-only; it uses its own Opus audio fixture.
+ */
+const { weba: _webaVideoAlias, ...PROBE_FORMAT_ALIASES } = FORMAT_ALIASES;
+void _webaVideoAlias;
 const SAMPLE_FORMAT_ALIASES: Readonly<Record<string, string>> = {
-  ...FORMAT_ALIASES,
+  ...PROBE_FORMAT_ALIASES,
   pdfa: 'pdf',
   presentation: 'pptx',
   keynotes: 'key',
@@ -314,9 +320,14 @@ export function indexCandidates(candidates: readonly SampleCandidate[], mode: Pr
       continue;
     }
     const seen = new Set(existing.map((candidate) => candidate.id));
-    const merged = [...existing, ...canonicalList.filter((candidate) => !seen.has(candidate.id))];
-    merged.sort(compareCandidates);
-    index.set(alias, merged);
+    const fallback = canonicalList.filter((candidate) => !seen.has(candidate.id));
+    if (existing.some((candidate) => candidate.origin === 'corpus')) {
+      index.set(alias, [...existing, ...fallback]);
+    } else {
+      const merged = [...existing, ...fallback];
+      merged.sort(compareCandidates);
+      index.set(alias, merged);
+    }
   }
   return index;
 }
@@ -555,6 +566,54 @@ export function needsJsonArrayRoot(): (file: string) => string | null {
     } catch (error) {
       return `unreadable as JSON: ${error instanceof Error ? error.message : String(error)}`;
     }
+  };
+}
+
+function isTomlTable(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isTomlScalar(value: unknown): boolean {
+  return !isTomlTable(value) && !Array.isArray(value);
+}
+
+function isFlatTomlTable(value: unknown): value is Record<string, unknown> {
+  if (!isTomlTable(value)) return false;
+  for (const cell of Object.values(value)) {
+    if (isTomlTable(cell)) return false;
+    if (Array.isArray(cell) && !cell.every(isTomlScalar)) return false;
+  }
+  return true;
+}
+
+const TOML_NESTED_REASON = 'TOML document has nested or multiple tables, which flat CSV cannot represent';
+
+/**
+ * A TOML document for flat tabular targets (CSV): mirrors `tomlRecordsForTable` in `src/lib/conversions/data.ts`,
+ * accepting a single top-level array of flat tables (`[[rows]]`), a single top-level scalar array, or one flat root table.
+ */
+export function needsTabularToml(): (file: string) => string | null {
+  return (file) => {
+    let value: unknown;
+    try {
+      value = parseToml10(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+      return `unreadable as TOML: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (!isTomlTable(value)) return 'TOML document root is not a table';
+    const keys = Object.keys(value);
+    if (keys.length === 0) return 'TOML document is empty, which flat CSV cannot represent';
+    if (keys.length === 1) {
+      const only = value[keys[0]!];
+      if (Array.isArray(only)) {
+        if (only.length === 0) return 'TOML array of tables is empty, which flat CSV cannot represent';
+        if (only.every(isTomlTable)) return only.every(isFlatTomlTable) ? null : TOML_NESTED_REASON;
+        if (only.every(isTomlScalar)) return null;
+        return TOML_NESTED_REASON;
+      }
+    }
+    if (isFlatTomlTable(value)) return null;
+    return TOML_NESTED_REASON;
   };
 }
 

@@ -13,6 +13,7 @@ import {
   loadSample,
   needsJsonArrayRoot,
   needsSoundCheck,
+  needsTabularToml,
   needsTomlRepresentable,
   needsVideoCheck,
   type DiversitySampleSpec,
@@ -80,6 +81,7 @@ const SOUND_SLOT = '+sound';
 const VIDEO_SLOT = '+video';
 const FONT_SLOT = '+font';
 const TOML_SLOT = '+toml';
+const TOML_TABLE_SLOT = '+table';
 const JSON_ARRAY_SLOT = '+array';
 const PHOTO_SLOT = '+photo';
 const FONT_TARGETS: ReadonlySet<string> = new Set(['eot', 'otf', 'ttf', 'woff', 'woff2']);
@@ -87,14 +89,15 @@ const TOML_SOURCES: ReadonlySet<string> = new Set(['json', 'yml', 'yaml']);
 const JPEG_FORMATS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'jpe', 'jif', 'jfif']);
 
 /**
- * Where a pair takes its sample from: its source format, or a content-checked slot. A video target needs a sound or
- * video stream; a same-format JPEG pair takes a colour photograph (the generic JPEG sample is a noisy grey scan whose
- * default quality-85 re-encode is below the photograph baseline); an SVG font target needs an SVG font document (the
- * `svgfont` samples); a data -> TOML pair needs an object-root sample without nulls; the other JSON pairs keep an
- * array-root sample because the tabular targets read rows.
+ * Where a pair takes its sample from: its source format, or a content-checked slot. A video target (or `weba`, which is
+ * WebM audio) needs a sound or video stream; a same-format JPEG pair takes a colour photograph (the generic JPEG sample is
+ * a noisy grey scan whose default quality-85 re-encode is below the photograph baseline); an SVG font target needs an SVG
+ * font document (the `svgfont` samples); a data -> TOML pair needs an object-root sample without nulls; `toml -> csv` needs
+ * a flat tabular TOML document; the other JSON pairs keep an array-root sample because the tabular targets read rows.
  */
 export function sampleSlot(source: string, target: string, categoryOf: (format: string) => string): string {
   if (JPEG_FORMATS.has(source) && JPEG_FORMATS.has(target)) return `${source}${PHOTO_SLOT}`;
+  if (source === 'weba') return `${source}${SOUND_SLOT}`;
   if (categoryOf(source) === 'video') {
     const targetCat = categoryOf(target);
     if (targetCat === 'audio') return `${source}${SOUND_SLOT}`;
@@ -103,12 +106,13 @@ export function sampleSlot(source: string, target: string, categoryOf: (format: 
   }
   if (source === 'svg' && FONT_TARGETS.has(target)) return `svg${FONT_SLOT}`;
   if (TOML_SOURCES.has(source) && target === 'toml') return `${source}${TOML_SLOT}`;
+  if (source === 'toml' && target === 'csv') return `${source}${TOML_TABLE_SLOT}`;
   if (source === 'json') return `${source}${JSON_ARRAY_SLOT}`;
   return source;
 }
 
 function sampleSlotSource(slot: string): string {
-  return slot.replace(/(?:\+sound|\+video|\+font|\+toml|\+array|\+photo)$/, '');
+  return slot.replace(/(?:\+sound|\+video|\+font|\+toml|\+table|\+array|\+photo)$/, '');
 }
 
 type SuitabilityCheck = (file: string) => string | null;
@@ -122,6 +126,7 @@ function slotSuitability(
   if (slot.endsWith(SOUND_SLOT)) return soundCheck;
   if (slot.endsWith(VIDEO_SLOT)) return videoCheck;
   if (slot.endsWith(TOML_SLOT)) return needsTomlRepresentable(source === 'json' ? 'json' : 'yaml');
+  if (slot.endsWith(TOML_TABLE_SLOT)) return needsTabularToml();
   if (slot.endsWith(JSON_ARRAY_SLOT)) return needsJsonArrayRoot();
   return undefined;
 }

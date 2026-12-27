@@ -12,7 +12,7 @@ import { readKnownRefusals } from '../bench/realworld/report';
 import { parseCommand } from '../bench/production/args';
 import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_RAW_SAMPLE_BYTES, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES, maxSampleBytes } from '../bench/production/config';
 import { DAILY_PAIRS, dailyPairList } from '../bench/production/pairs';
-import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, JPEG_PHOTO_FORMAT, loadSample, needsJsonArrayRoot, needsTomlRepresentable, rawFixtureCandidates, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, JPEG_PHOTO_FORMAT, loadSample, needsJsonArrayRoot, needsTabularToml, needsTomlRepresentable, rawFixtureCandidates, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
 import { sampleSlot } from '../bench/production/probe';
 import { advertisedPairs, CatalogueError, familyOf, parseCatalogue, parsePairList, selectPairs, splitPair } from '../bench/production/select';
 
@@ -233,17 +233,30 @@ describe('the choice of sample', () => {
     expect(ids.has('dgn-gdal-test_dgnv8.dgn')).toBe(true);
   });
 
-  it('routes content-specific pairs to samples that suit them: same-format JPEG photos, svg fonts, TOML objects and tabular JSON', () => {
-    const categoryOf = (id: string): string => (id === 'svg' || id === 'svgfont' ? 'vector' : id === 'json' || id === 'yml' || id === 'yaml' ? 'data' : id === 'mpg' ? 'video' : 'image');
+  it('routes content-specific pairs to samples that suit them: same-format JPEG photos, weba audio, svg fonts, TOML objects/tables and tabular JSON', () => {
+    const categoryOf = (id: string): string =>
+      id === 'svg' || id === 'svgfont'
+        ? 'vector'
+        : id === 'json' || id === 'yml' || id === 'yaml' || id === 'toml' || id === 'csv'
+          ? 'data'
+          : id === 'mpg'
+            ? 'video'
+            : id === 'weba' || id === 'mp3' || id === 'mid'
+              ? 'audio'
+              : 'image';
     expect(sampleSlot('jpeg', 'jpg', categoryOf)).toBe('jpeg+photo');
     expect(sampleSlot('jpg', 'jpg', categoryOf)).toBe('jpg+photo');
     expect(sampleSlot('jpeg', 'png', categoryOf)).toBe('jpeg');
+    expect(sampleSlot('weba', 'mp3', categoryOf)).toBe('weba+sound');
+    expect(sampleSlot('mid', 'mp3', categoryOf)).toBe('mid');
     expect(sampleSlot('svg', 'ttf', categoryOf)).toBe('svg+font');
     expect(sampleSlot('svg', 'png', categoryOf)).toBe('svg');
     expect(sampleSlot('json', 'toml', categoryOf)).toBe('json+toml');
     expect(sampleSlot('json', 'xlsx', categoryOf)).toBe('json+array');
     expect(sampleSlot('yml', 'toml', categoryOf)).toBe('yml+toml');
     expect(sampleSlot('yaml', 'xlsx', categoryOf)).toBe('yaml');
+    expect(sampleSlot('toml', 'csv', categoryOf)).toBe('toml+table');
+    expect(sampleSlot('toml', 'json', categoryOf)).toBe('toml');
   });
 
   it('reserves the colour photograph for same-format JPEG quality pairs without displacing the scan sample of the other JPEG pairs', () => {
@@ -369,6 +382,26 @@ describe('the choice of sample', () => {
       expect(needsTomlRepresentable('yaml')(nullYaml)).toMatch(/null/);
       expect(needsJsonArrayRoot()(arrayJson)).toBeNull();
       expect(needsJsonArrayRoot()(objectJson)).toMatch(/not an array/);
+
+      const tabularTomlFixture = path.resolve(__dirname, 'fixtures/golden/probe/data/sample-table.toml');
+      const flatRootToml = write('flat.toml', 'name = "alpha"\ncount = 10\ntags = ["a", "b"]\n');
+      const scalarArrayToml = write('scalars.toml', 'items = [1, 2, 3]\n');
+      const nestedPyprojectToml = write(
+        'rarfile-pyproject.toml',
+        '[build-system]\nrequires = ["setuptools"]\n\n[project]\nname = "demo"\nversion = "1.0.0"\n'
+      );
+      const nestedRowToml = write('nested-row.toml', '[[rows]]\nid = 1\n[rows.meta]\nsource = "test"\n');
+      const emptyToml = write('empty.toml', '# comment only\n');
+      const invalidToml = write('invalid.toml', '= broken\n');
+      const checkTabularToml = needsTabularToml();
+      expect(fs.statSync(tabularTomlFixture).size).toBeGreaterThanOrEqual(MIN_REPRESENTATIVE_BYTES);
+      expect(checkTabularToml(tabularTomlFixture)).toBeNull();
+      expect(checkTabularToml(flatRootToml)).toBeNull();
+      expect(checkTabularToml(scalarArrayToml)).toBeNull();
+      expect(checkTabularToml(nestedPyprojectToml)).toBe('TOML document has nested or multiple tables, which flat CSV cannot represent');
+      expect(checkTabularToml(nestedRowToml)).toBe('TOML document has nested or multiple tables, which flat CSV cannot represent');
+      expect(checkTabularToml(emptyToml)).toMatch(/empty/);
+      expect(checkTabularToml(invalidToml)).toMatch(/unreadable as TOML/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -421,6 +454,28 @@ describe('the choice of sample', () => {
     for (const format of ['ace', 'cbc', 'cbt', 'cb7', 'cbr', 'et', 'f4v', 'iso', 'kdc', 'mod', 'odd', 'oxps', 'pdfa', 'psb', 'rz', 'tcr', 'tzo', 'ultrahdr', 'webpvideo', 'xvid', 'z']) {
       expect(weekly.get(format)?.[0], format).toBeDefined();
     }
+
+    // `weba` is audio-only WebM and must never inherit video-only `.webm` corpus samples.
+    expect(weekly.get('weba')?.[0]?.id).toBe('tests/fixtures/golden/probe/media/sample.weba');
+    expect(weekly.get('weba')?.every((entry) => !entry.id.endsWith('.webm'))).toBe(true);
+
+    // Aliases with their own corpus files keep own corpus samples ahead of canonical fallback, while retaining canonical fallback after them.
+    const mpegList = weekly.get('mpeg') ?? [];
+    expect(mpegList[0]?.id).toBe('samples-eof.mpeg');
+    const ownMpegIndex = mpegList.findIndex((entry) => entry.id === 'samples-eof.mpeg');
+    const canonicalMpgIndex = mpegList.findIndex((entry) => entry.id === 'fate-pcm_aud.mpg');
+    expect(canonicalMpgIndex).toBeGreaterThan(ownMpegIndex);
+
+    // Aliases without own corpus files still inherit real canonical corpus samples ahead of committed fixtures.
+    expect(weekly.get('qt')?.[0]).toMatchObject({ id: weekly.get('mov')?.[0]?.id, origin: 'corpus' });
+    expect(weekly.get('alac')?.[0]).toMatchObject({ id: weekly.get('m4a')?.[0]?.id, origin: 'corpus' });
+    expect(weekly.get('pdfa')?.[0]).toMatchObject({ id: weekly.get('pdf')?.[0]?.id, origin: 'corpus' });
+    expect(weekly.get('webpvideo')?.[0]).toMatchObject({ id: weekly.get('webp')?.[0]?.id, origin: 'corpus' });
+
+    // Tabular TOML fixture is indexed for `toml -> csv` without displacing real-world `rarfile-pyproject.toml` on other TOML targets.
+    const tomlList = weekly.get('toml') ?? [];
+    expect(tomlList[0]?.id).toBe('rarfile-pyproject.toml');
+    expect(tomlList.some((entry) => entry.id === 'tests/fixtures/golden/probe/data/sample-table.toml')).toBe(true);
   });
 });
 
