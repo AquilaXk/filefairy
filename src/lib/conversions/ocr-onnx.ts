@@ -932,21 +932,22 @@ export function normalizeVisualRtlLineBlock(block: OcrLineBlock): OcrLineBlock {
   };
 }
 
-function joinRowLineBlocks(parts: readonly OcrLineBlock[], isRtlRecognizer: boolean): OcrLineBlock {
+function joinRowLineBlocks(parts: readonly OcrLineBlock[], isRtlRecognizer: boolean, allFlipped180: boolean = false): OcrLineBlock {
   if (parts.length === 1) return parts[0];
-  const logicalParts =
-    isRtlRecognizer && parts.some((p) => RTL_SCRIPT_CHAR.test(p.text))
-      ? parts.slice().reverse()
-      : parts;
+  const isRtlRow = isRtlRecognizer && parts.some((p) => RTL_SCRIPT_CHAR.test(p.text));
+  const logicalParts = isRtlRow !== allFlipped180 ? parts.slice().reverse() : parts;
+  const startBase = (allFlipped180 ? parts[parts.length - 1] : parts[0]).baseline as NonNullable<OcrLineBlock['baseline']>;
+  const endBase = (allFlipped180 ? parts[0] : parts[parts.length - 1]).baseline as NonNullable<OcrLineBlock['baseline']>;
   return {
     ...parts[0],
     text: logicalParts.map((p) => p.text).join(' '),
     words: logicalParts.flatMap((p) => p.words),
     bbox: unionBox(parts.map((p) => p.bbox)),
     baseline: {
-      ...(parts[0].baseline as NonNullable<OcrLineBlock['baseline']>),
-      x1: (parts[parts.length - 1].baseline as NonNullable<OcrLineBlock['baseline']>).x1,
-      y1: (parts[parts.length - 1].baseline as NonNullable<OcrLineBlock['baseline']>).y1,
+      x0: startBase.x0,
+      y0: startBase.y0,
+      x1: endBase.x1,
+      y1: endBase.y1,
     },
   };
 }
@@ -1459,14 +1460,16 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   // A page set in columns keeps every box a line of its own; the order of the columns is settled by sortLineBlocksTopological below.
   const rows = setInColumns(boxes, width) ? items.map((item) => [item]) : groupRows(items);
   for (const row of rows) {
-    const parts = row
-      .map((item) => {
-        const block = buildLineBlock(reads[item.index], lines.get(item.index) as DecodedLine, width, height, item.box, flipped180.has(item.index));
-        return block && isRtlRecognizer ? normalizeVisualRtlLineBlock(block) : block;
-      })
-      .filter((block): block is OcrLineBlock => block !== null);
-    if (parts.length === 0) continue;
-    lineBlocks.push(joinRowLineBlocks(parts, isRtlRecognizer));
+    const built: { block: OcrLineBlock; flipped: boolean }[] = [];
+    for (const item of row) {
+      const flipped = flipped180.has(item.index);
+      const block = buildLineBlock(reads[item.index], lines.get(item.index) as DecodedLine, width, height, item.box, flipped);
+      const normalized = block && isRtlRecognizer ? normalizeVisualRtlLineBlock(block) : block;
+      if (normalized) built.push({ block: normalized, flipped });
+    }
+    if (built.length === 0) continue;
+    const allFlipped180 = built.every((entry) => entry.flipped);
+    lineBlocks.push(joinRowLineBlocks(built.map((entry) => entry.block), isRtlRecognizer, allFlipped180));
   }
   const ordered = sortLineBlocksTopological(lineBlocks, width, height);
   const words = ordered.flatMap((b) => b.words);

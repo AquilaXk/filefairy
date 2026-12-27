@@ -24,6 +24,10 @@ export const CLS_INPUT_WIDTH = 160;
 export const CLS_MAX_CENTER_CROP_WIDTH = 192;
 /** Multi-character upright lines below this Pass-1 confidence trigger a 180-degree check. */
 export const CLS_SUSPECT_CONFIDENCE = 0.78;
+/** Fragmented isolated-uppercase-letter ASCII gibberish below this confidence also triggers a 180-degree check. */
+export const CLS_FRAGMENTED_SUSPECT_CONFIDENCE = 0.9;
+/** Inset from widened strip margins when sampling left/right flank windows on wide suspect strips. */
+export const CLS_FLANK_MARGIN_PX = 14;
 /** Tall vertical boxes (`height > 1.5 * width`) below this Pass-1 confidence trigger a 180-degree check (+90 CCW vs -90 CW ambiguity). */
 export const CLS_VERTICAL_SUSPECT_CONFIDENCE = 0.88;
 /** Minimum classifier probability for class `1` (180 degrees) required to attempt a flipped re-recognition. */
@@ -70,11 +74,35 @@ export function isVerticalLineBox(box: Omit<RotatedBox, 'score'>): boolean {
   return box.height > box.width * VERTICAL_BOX_ASPECT_RATIO;
 }
 
+const UPPERCASE_ASCII_TOKEN = /^[A-Z]+$/;
+const ISOLATED_NON_WORD_UPPERCASE = /^[B-HJ-Z]$/;
+
+/**
+ * Detects low-coherence fragmented uppercase ASCII gibberish (e.g. `"CU C T"` or `"SD N EC NCUGV U"`) produced when a
+ * recognizer reads an upside-down uppercase line with moderately inflated confidence above `CLS_SUSPECT_CONFIDENCE`.
+ */
+export function isFragmentedAsciiGibberish(line: DecodedLine): boolean {
+  if (line.confidence >= CLS_FRAGMENTED_SUSPECT_CONFIDENCE) return false;
+  const trimmed = line.text.trim();
+  if (trimmed.length === 0) return false;
+  const tokens = trimmed.split(/\s+/);
+  if (tokens.length < 3) return false;
+  let isolatedCount = 0;
+  let shortCount = 0;
+  for (const token of tokens) {
+    if (!UPPERCASE_ASCII_TOKEN.test(token) || token.length > 5) return false;
+    if (token.length <= 2) shortCount++;
+    if (ISOLATED_NON_WORD_UPPERCASE.test(token)) isolatedCount++;
+  }
+  return isolatedCount >= 2 && shortCount * 5 >= tokens.length * 3;
+}
+
 /** Whether a Pass-1 decoded line is suspect enough to warrant a 180-degree orientation check. */
 export function isSuspectLineForCls(line: DecodedLine, box: Omit<RotatedBox, 'score'>): boolean {
   if (line.chars.length === 0) return true;
   if (line.chars.length >= 2 && line.confidence < CLS_SUSPECT_CONFIDENCE) return true;
   if (isVerticalLineBox(box) && line.confidence < CLS_VERTICAL_SUSPECT_CONFIDENCE) return true;
+  if (isFragmentedAsciiGibberish(line)) return true;
   return false;
 }
 
@@ -93,19 +121,26 @@ export function collectClsSuspectIndices(
 }
 
 /**
- * Resamples one planar `3 x 48 x stripWidth` strip (values in `[-1, 1]`) into a `[3, 80, 160]` ImageNet-normalized slot
- * inside `target` starting at `targetOffset`. Wide strips are center-cropped to `CLS_MAX_CENTER_CROP_WIDTH` first.
+ * Resamples one horizontal window `[srcX0, srcX0 + srcW)` of a planar `3 x 48 x stripWidth` strip (values in `[-1, 1]`)
+ * into a `[3, 80, 160]` ImageNet-normalized slot inside `target` starting at `targetOffset`.
  */
-export function prepareClsStripInto(strip: Float32Array, stripWidth: number, target: Float32Array, targetOffset: number): void {
-  const srcW = Math.min(stripWidth, CLS_MAX_CENTER_CROP_WIDTH);
-  const srcX0 = (stripWidth - srcW) >> 1;
-  const srcMaxX = srcX0 + srcW - 1;
+export function prepareClsWindowInto(
+  strip: Float32Array,
+  stripWidth: number,
+  srcX0: number,
+  srcW: number,
+  target: Float32Array,
+  targetOffset: number
+): void {
+  const clampedW = Math.max(1, Math.min(stripWidth, srcW));
+  const clampedX0 = Math.max(0, Math.min(stripWidth - clampedW, srcX0));
+  const srcMaxX = clampedX0 + clampedW - 1;
   const x0Arr = new Int32Array(CLS_INPUT_WIDTH);
   const x1Arr = new Int32Array(CLS_INPUT_WIDTH);
   const fxArr = new Float32Array(CLS_INPUT_WIDTH);
   for (let dx = 0; dx < CLS_INPUT_WIDTH; dx++) {
-    let sx = srcX0 + ((dx + 0.5) * srcW) / CLS_INPUT_WIDTH - 0.5;
-    if (sx < srcX0) sx = srcX0;
+    let sx = clampedX0 + ((dx + 0.5) * clampedW) / CLS_INPUT_WIDTH - 0.5;
+    if (sx < clampedX0) sx = clampedX0;
     else if (sx > srcMaxX) sx = srcMaxX;
     const x0 = sx | 0;
     x0Arr[dx] = x0;
@@ -137,6 +172,28 @@ export function prepareClsStripInto(strip: Float32Array, stripWidth: number, tar
       }
     }
   }
+}
+
+/**
+ * Resamples the center window (at most `CLS_MAX_CENTER_CROP_WIDTH` columns) of a planar `3 x 48 x stripWidth` strip
+ * into a `[3, 80, 160]` ImageNet-normalized slot inside `target` starting at `targetOffset`.
+ */
+export function prepareClsStripInto(strip: Float32Array, stripWidth: number, target: Float32Array, targetOffset: number): void {
+  const srcW = Math.min(stripWidth, CLS_MAX_CENTER_CROP_WIDTH);
+  const srcX0 = (stripWidth - srcW) >> 1;
+  prepareClsWindowInto(strip, stripWidth, srcX0, srcW, target, targetOffset);
+}
+
+/**
+ * Returns left and right flank window start columns for strips wider than `CLS_MAX_CENTER_CROP_WIDTH`, inset past the
+ * line-end margin so symmetric middle glyphs (e.g. `DOWN ST` in `UPSIDE DOWN STAMP 2026`) cannot mask 180-degree flips.
+ */
+export function clsFlankWindowStarts(stripWidth: number): [number, number] | null {
+  if (stripWidth <= CLS_MAX_CENTER_CROP_WIDTH) return null;
+  const maxStart = stripWidth - CLS_MAX_CENTER_CROP_WIDTH;
+  const leftX0 = Math.min(CLS_FLANK_MARGIN_PX, maxStart);
+  const rightX0 = Math.max(0, maxStart - CLS_FLANK_MARGIN_PX);
+  return [leftX0, rightX0];
 }
 
 /** Convenience wrapper allocating a standalone `[1, 3, 80, 160]` classifier input buffer for one strip. */
@@ -213,29 +270,36 @@ export interface ClsReorientParams {
   signal?: AbortSignal;
 }
 
-async function classifyBatchForFlip(
+interface ClsWindowRequest {
+  lineIndex: number;
+  srcX0: number;
+  srcW: number;
+}
+
+async function classifyWindowBatchForFlip(
   ort: OnnxRuntime,
   classifier: OrtSession,
   crops: readonly OnnxCropStrip[],
-  batchIndices: readonly number[]
+  requests: readonly ClsWindowRequest[]
 ): Promise<number[]> {
   const slotSize = 3 * CLS_INPUT_HEIGHT * CLS_INPUT_WIDTH;
-  const batchData = new Float32Array(batchIndices.length * slotSize);
-  for (let slot = 0; slot < batchIndices.length; slot++) {
-    const crop = crops[batchIndices[slot]];
-    prepareClsStripInto(crop.data, crop.width, batchData, slot * slotSize);
+  const batchData = new Float32Array(requests.length * slotSize);
+  for (let slot = 0; slot < requests.length; slot++) {
+    const req = requests[slot];
+    const crop = crops[req.lineIndex];
+    prepareClsWindowInto(crop.data, crop.width, req.srcX0, req.srcW, batchData, slot * slotSize);
   }
   const inputName = classifier.inputNames[0];
   const output = await classifier.run({
-    [inputName]: new ort.Tensor('float32', batchData, [batchIndices.length, 3, CLS_INPUT_HEIGHT, CLS_INPUT_WIDTH]),
+    [inputName]: new ort.Tensor('float32', batchData, [requests.length, 3, CLS_INPUT_HEIGHT, CLS_INPUT_WIDTH]),
   });
   const probs = Object.values(output)[0];
   const cols = probs.dims[probs.dims.length - 1] ?? 2;
   if (cols < 2) return [];
   const toFlip: number[] = [];
-  for (let slot = 0; slot < batchIndices.length; slot++) {
+  for (let slot = 0; slot < requests.length; slot++) {
     const prob180 = parseClsProb180(probs.data, slot * cols);
-    if (prob180 >= CLS_FLIP_SCORE_THRESHOLD) toFlip.push(batchIndices[slot]);
+    if (prob180 >= CLS_FLIP_SCORE_THRESHOLD) toFlip.push(requests[slot].lineIndex);
   }
   return toFlip;
 }
@@ -245,10 +309,29 @@ function flipCropPair180(crop: OnnxCropStrip): void {
   reverseColumnInkInPlace(crop.columnInk);
 }
 
+async function collectFlaggedIndices(
+  ort: OnnxRuntime,
+  classifier: OrtSession,
+  crops: readonly OnnxCropStrip[],
+  requests: readonly ClsWindowRequest[],
+  signal?: AbortSignal
+): Promise<Set<number>> {
+  const flagged = new Set<number>();
+  for (let start = 0; start < requests.length; start += CLS_MAX_BATCH) {
+    signal?.throwIfAborted();
+    const batch = requests.slice(start, start + CLS_MAX_BATCH);
+    const hits = await classifyWindowBatchForFlip(ort, classifier, crops, batch);
+    for (const idx of hits) flagged.add(idx);
+  }
+  return flagged;
+}
+
 /**
  * Classifies suspect lines with `cls.onnx` in bounded batches, selectively re-recognizes those predicted as 180 degrees,
- * and replaces Pass-1 decodings only when `shouldAcceptRotatedLine` passes. Rejected flips are rotated back so `crops`
- * stay synchronized with `lines` for downstream stages. Returns the set of line indices accepted as 180-degree flipped.
+ * and replaces Pass-1 decodings only when `shouldAcceptRotatedLine` passes. For wide suspect lines where the center
+ * window is inconclusive, falls back to left/right flank windows so symmetric middle characters cannot hide a 180-degree
+ * line. Rejected flips are rotated back so `crops` stay synchronized with `lines` for downstream stages. Returns the set
+ * of line indices accepted as 180-degree flipped.
  */
 export async function classifyAndReorientSuspectLines(params: ClsReorientParams): Promise<Set<number>> {
   const { ort, loadClassifier, boxes, crops, lines, recognizeSubset, signal } = params;
@@ -259,13 +342,28 @@ export async function classifyAndReorientSuspectLines(params: ClsReorientParams)
   const classifier = await loadClassifier();
   if (!classifier) return flipped180;
 
-  const toFlip: number[] = [];
-  for (let start = 0; start < suspects.length; start += CLS_MAX_BATCH) {
-    signal?.throwIfAborted();
-    const batch = suspects.slice(start, start + CLS_MAX_BATCH);
-    const flagged = await classifyBatchForFlip(ort, classifier, crops, batch);
-    for (const idx of flagged) toFlip.push(idx);
+  const centerRequests: ClsWindowRequest[] = suspects.map((lineIndex) => {
+    const width = crops[lineIndex].width;
+    const srcW = Math.min(width, CLS_MAX_CENTER_CROP_WIDTH);
+    return { lineIndex, srcX0: (width - srcW) >> 1, srcW };
+  });
+  const toFlipSet = await collectFlaggedIndices(ort, classifier, crops, centerRequests, signal);
+
+  // Fallback flank pass ONLY for wide suspect strips whose center window was below threshold.
+  const flankRequests: ClsWindowRequest[] = [];
+  for (const lineIndex of suspects) {
+    if (toFlipSet.has(lineIndex)) continue;
+    const flanks = clsFlankWindowStarts(crops[lineIndex].width);
+    if (!flanks) continue;
+    flankRequests.push({ lineIndex, srcX0: flanks[0], srcW: CLS_MAX_CENTER_CROP_WIDTH });
+    flankRequests.push({ lineIndex, srcX0: flanks[1], srcW: CLS_MAX_CENTER_CROP_WIDTH });
   }
+  if (flankRequests.length > 0) {
+    const flankHits = await collectFlaggedIndices(ort, classifier, crops, flankRequests, signal);
+    for (const idx of flankHits) toFlipSet.add(idx);
+  }
+
+  const toFlip = suspects.filter((idx) => toFlipSet.has(idx));
   if (toFlip.length === 0) return flipped180;
 
   for (const idx of toFlip) flipCropPair180(crops[idx]);

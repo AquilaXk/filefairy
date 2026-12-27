@@ -37,16 +37,20 @@ import {
   type RotatedBox,
 } from '../src/lib/conversions/ocr-onnx';
 import {
+  CLS_FLANK_MARGIN_PX,
   CLS_INPUT_HEIGHT,
   CLS_INPUT_WIDTH,
   CLS_MAX_BATCH,
   CLS_MAX_CENTER_CROP_WIDTH,
   CLS_MAX_LINES_PER_PAGE,
+  clsFlankWindowStarts,
   collectClsSuspectIndices,
+  isFragmentedAsciiGibberish,
   isSuspectLineForCls,
   isVerticalLineBox,
   parseClsProb180,
   prepareClsInput,
+  prepareClsWindowInto,
   reverseColumnInkInPlace,
   rotateStrip180InPlace,
   shouldAcceptRotatedLine,
@@ -1015,6 +1019,37 @@ describe('ONNX suspect-line 180-degree orientation classifier (#5A)', () => {
     expect(collectClsSuspectIndices(manyLines, manyBoxes)).toHaveLength(CLS_MAX_LINES_PER_PAGE);
   });
 
+  it('flags fragmented uppercase ASCII gibberish below 0.90 confidence while leaving clean upright lines untouched', () => {
+    expect(isFragmentedAsciiGibberish(makeLine('CU C T', 0.84))).toBe(true);
+    expect(isFragmentedAsciiGibberish(makeLine('SD N EC NCUGV U', 0.85))).toBe(true);
+    expect(isSuspectLineForCls(makeLine('CU C T', 0.84), horizBox)).toBe(true);
+    expect(isSuspectLineForCls(makeLine('CU C T', 0.91), horizBox)).toBe(false);
+    // Real upright sentences, Korean lines, and short normal English words stay non-suspect (0 ms overhead).
+    expect(isSuspectLineForCls(makeLine('UPRIGHT DOCUMENT TITLE TEST', 0.85), horizBox)).toBe(false);
+    expect(isSuspectLineForCls(makeLine('I AM A CAT', 0.85), horizBox)).toBe(false);
+    expect(isSuspectLineForCls(makeLine('정방향 문서 제목 테스트', 0.85), horizBox)).toBe(false);
+    expect(isSuspectLineForCls(makeLine('PDF OCR API', 0.85), horizBox)).toBe(false);
+  });
+
+  it('computes inset flank windows only for wide strips and resamples the requested horizontal window', () => {
+    expect(clsFlankWindowStarts(160)).toBeNull();
+    expect(clsFlankWindowStarts(CLS_MAX_CENTER_CROP_WIDTH)).toBeNull();
+    expect(clsFlankWindowStarts(600)).toEqual([CLS_FLANK_MARGIN_PX, 600 - CLS_MAX_CENTER_CROP_WIDTH - CLS_FLANK_MARGIN_PX]);
+
+    const width = 420;
+    const plane = RECOGNIZER_HEIGHT * width;
+    const strip = new Float32Array(3 * plane).fill(-1);
+    const [leftX0] = clsFlankWindowStarts(width)!;
+    for (let c = 0; c < 3; c++) {
+      for (let y = 0; y < RECOGNIZER_HEIGHT; y++) {
+        for (let x = leftX0; x < leftX0 + CLS_MAX_CENTER_CROP_WIDTH; x++) strip[c * plane + y * width + x] = 1;
+      }
+    }
+    const target = new Float32Array(3 * CLS_INPUT_HEIGHT * CLS_INPUT_WIDTH);
+    prepareClsWindowInto(strip, width, leftX0, CLS_MAX_CENTER_CROP_WIDTH, target, 0);
+    expect(target[0]).toBeCloseTo((1 - 0.485) / 0.229, 4);
+  });
+
   it('center-crops wide 48 px strips to <= 192 cols and normalizes to [3, 80, 160] ImageNet values', () => {
     const width = 400;
     const plane = RECOGNIZER_HEIGHT * width;
@@ -1375,6 +1410,176 @@ describe('ONNX suspect-line 180-degree orientation classifier (#5A)', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('falls back to flank windows on wide upside-down lines when center cls is inconclusive and reverses multi-box flipped rows', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-onnx-cls-flank-'));
+    const alphabet = ['U', 'P', 'S', 'I', 'D', 'E', 'C', 'T', '2', '0', '6', ' '];
+    fs.writeFileSync(path.join(tmpDir, 'det.onnx'), 'stub');
+    fs.writeFileSync(path.join(tmpDir, 'rec.onnx'), 'stub');
+    fs.writeFileSync(path.join(tmpDir, 'dict.txt'), `${alphabet.slice(0, -1).join('\n')}\n`);
+    fs.writeFileSync(path.join(tmpDir, ONNX_OCR_CLS_FILE), 'stub');
+
+    let scenario: 'wide_flank' | 'split_row' = 'wide_flank';
+    const clsCalls: number[] = [];
+
+    class Tensor {
+      constructor(
+        readonly type: string,
+        readonly data: Float32Array,
+        readonly dims: number[]
+      ) {}
+    }
+
+    const emitText = (n: number, steps: number, fn: (b: number) => { text: string; prob: number }) => {
+      const classes = alphabet.length + 1;
+      const out = new Float32Array(n * steps * classes).fill(0.002);
+      for (let b = 0; b < n; b++) {
+        for (let t = 0; t < steps; t++) out[(b * steps + t) * classes] = 0.96;
+        const { text, prob } = fn(b);
+        [...text].forEach((ch, idx) => {
+          const step = Math.min(steps - 1, idx * 3 + 2);
+          const cls = alphabet.indexOf(ch) + 1;
+          out[(b * steps + step) * classes] = Math.min(0.3, 1 - prob);
+          out[(b * steps + step) * classes + cls] = prob;
+        });
+      }
+      return new Tensor('float32', out, [n, steps, classes]);
+    };
+
+    const runtime: OnnxRuntime = {
+      Tensor: Tensor as unknown as OnnxRuntime['Tensor'],
+      InferenceSession: {
+        async create(file: string) {
+          const base = path.basename(file);
+          return {
+            inputNames: ['x'],
+            async run(feeds: Record<string, { data: ArrayLike<number>; dims: readonly number[] }>) {
+              const { data, dims } = feeds.x;
+              if (base === 'det.onnx') {
+                const [, , h, w] = dims;
+                const map = new Float32Array(h * w);
+                const paint = (x0: number, y0: number, x1: number, y1: number) => {
+                  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) map[y * w + x] = 0.95;
+                };
+                if (scenario === 'wide_flank') {
+                  // Single wide strip (aspect ~12:1 -> stripWidth > 500 > CLS_MAX_CENTER_CROP_WIDTH).
+                  paint(16, 40, 304, 52);
+                } else {
+                  // Two boxes on the same row representing an upside-down line split by DBNet: left='2026', right='UPSIDE'.
+                  paint(16, 40, 120, 60);
+                  paint(180, 40, 296, 60);
+                }
+                return { out: new Tensor('float32', map, [1, 1, h, w]) };
+              }
+              if (base === ONNX_OCR_CLS_FILE) {
+                const [n] = dims;
+                clsCalls.push(n);
+                const probs = new Float32Array(n * 2);
+                const slotSize = 3 * CLS_INPUT_HEIGHT * CLS_INPUT_WIDTH;
+                for (let i = 0; i < n; i++) {
+                  if (scenario === 'wide_flank') {
+                    // Center window has bright pixels (mean > 0), flank windows have dark ink (mean < 0).
+                    let sum = 0;
+                    const off = i * slotSize;
+                    for (let k = 0; k < CLS_INPUT_HEIGHT * CLS_INPUT_WIDTH; k++) sum += data[off + k];
+                    const hasFlankInk = sum / (CLS_INPUT_HEIGHT * CLS_INPUT_WIDTH) < 1.5;
+                    probs[i * 2] = hasFlankInk ? 0.01 : 0.73;
+                    probs[i * 2 + 1] = hasFlankInk ? 0.99 : 0.27;
+                  } else {
+                    probs[i * 2] = 0.01;
+                    probs[i * 2 + 1] = 0.99;
+                  }
+                }
+                return { out: new Tensor('float32', probs, [n, 2]) };
+              }
+              const [n, , h, w] = dims;
+              const plane = h * w;
+              const steps = Math.max(30, Math.ceil(w / 8));
+              return {
+                out: emitText(n, steps, (b) => {
+                  const baseOff = b * 3 * plane;
+                  let topLeftDark = 0;
+                  let bottomRightDark = 0;
+                  let topLeftRed = 0;
+                  let topLeftBlue = 0;
+                  const halfH = h >> 1;
+                  const thirdW = Math.floor(w * 0.35);
+                  for (let y = 0; y < halfH; y++) {
+                    for (let x = 0; x < thirdW; x++) {
+                      const px = y * w + x;
+                      if (data[baseOff + plane + px] < 0) topLeftDark++;
+                      if (data[baseOff + px] > data[baseOff + 2 * plane + px] + 0.2) topLeftRed++;
+                      if (data[baseOff + 2 * plane + px] > data[baseOff + px] + 0.2) topLeftBlue++;
+                    }
+                  }
+                  for (let y = halfH; y < h; y++) {
+                    for (let x = w - thirdW; x < w; x++) if (data[baseOff + plane + y * w + x] < 0) bottomRightDark++;
+                  }
+                  if (scenario === 'wide_flank') {
+                    return topLeftDark > bottomRightDark
+                      ? { text: 'UPSIDE 2026', prob: 0.98 }
+                      : { text: 'CU C T', prob: 0.82 };
+                  }
+                  if (bottomRightDark > topLeftDark) {
+                    return { text: 'CT', prob: 0.45 };
+                  }
+                  return topLeftBlue > topLeftRed ? { text: 'UPSIDE', prob: 0.99 } : { text: '2026', prob: 0.99 };
+                }),
+              };
+            },
+          };
+        },
+      },
+    };
+
+    try {
+      await releaseOnnxOcr();
+      // 1. Wide strip with dark ink near right flank bottom -> center cls returns 0.27, flank cls returns 0.99 -> flips!
+      const widePage = await sharp({ create: { width: 320, height: 96, channels: 3, background: '#fff' } })
+        .composite([{ input: { create: { width: 60, height: 10, channels: 3, background: '#000' } }, left: 230, top: 48 }])
+        .png()
+        .toBuffer();
+      const wideRes = await recognizePageOnnx(widePage, {
+        modelDir: tmpDir,
+        runtime,
+        recognizer: 'kor',
+        threads: 1,
+        detectorMinSide: 32,
+        detectorMaxSide: 320,
+        recoverSpaces: false,
+      });
+      // Center batch (1) returned 0.27 -> flank fallback batch (2) returned 0.99 -> flipped!
+      expect(clsCalls).toEqual([1, 2]);
+      expect(wideRes.text).toBe('UPSIDE 2026');
+      expect(wideRes.lineBlocks![0].angleDegrees).toBeCloseTo(180, 1);
+
+      // 2. Multi-box upside-down row: DBNet splits into left '2026' + right 'UPSIDE', both flipped -> joined as 'UPSIDE 2026'!
+      scenario = 'split_row';
+      clsCalls.length = 0;
+      const splitPage = await sharp({ create: { width: 320, height: 96, channels: 3, background: '#fff' } })
+        .composite([
+          { input: { create: { width: 20, height: 10, channels: 3, background: '#800000' } }, left: 96, top: 52 },
+          { input: { create: { width: 20, height: 10, channels: 3, background: '#000080' } }, left: 268, top: 52 },
+        ])
+        .png()
+        .toBuffer();
+      const splitRes = await recognizePageOnnx(splitPage, {
+        modelDir: tmpDir,
+        runtime,
+        recognizer: 'kor',
+        threads: 1,
+        detectorMinSide: 32,
+        detectorMaxSide: 320,
+        recoverSpaces: false,
+      });
+      expect(splitRes.text).toBe('UPSIDE 2026');
+      expect(splitRes.lineBlocks![0].words.map((w) => w.text)).toEqual(['UPSIDE', '2026']);
+      expect(splitRes.lineBlocks![0].baseline!.x0).toBeGreaterThan(splitRes.lineBlocks![0].baseline!.x1);
+    } finally {
+      await releaseOnnxOcr();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
@@ -1391,9 +1596,9 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
   it('detects dense unconsumed ink islands while ignoring consumed Arabic columns, diacritics, and thin rules', () => {
     const width = 320;
     const columnInk = new Int32Array(width);
-    // Suppressed Western number island at columns 30..74 with a 6 px intra-number micro-gap (bridged <= 8 px).
+    // Suppressed Western number island at columns 30..78 with a 10 px intra-number micro-gap (e.g. '1' before ',', bridged <= 12 px).
     for (let x = 30; x < 50; x++) columnInk[x] = 18;
-    for (let x = 56; x < 74; x++) columnInk[x] = 20;
+    for (let x = 60; x < 78; x++) columnInk[x] = 20;
     // Small diacritic dot (width 10 < 21.6) at 110..120 -> ignored.
     for (let x = 110; x < 120; x++) columnInk[x] = 16;
     // Thin horizontal underline (max ink 6 < 12) at 140..180 -> ignored.
@@ -1403,7 +1608,7 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
 
     const line = makeDecoded('ابحرم', 64, [44, 47, 50, 53, 56]);
     const islands = detectUnconsumedInkIslands(line, columnInk, width);
-    expect(islands).toEqual([{ start: 30, end: 74 }]);
+    expect(islands).toEqual([{ start: 30, end: 78 }]);
 
     // Enforces MAX_ARABIC_DIGIT_ISLANDS_PER_LINE = 8 cap.
     const wideInk = new Int32Array(900);
@@ -1437,8 +1642,11 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
     expect(isAcceptedWesternNumericRescue(mk('12,500.50', Array(9).fill(0.92)))).toBe(true);
     expect(isAcceptedWesternNumericRescue(mk('2026-12-27', Array(10).fill(0.91)))).toBe(true);
     expect(isAcceptedWesternNumericRescue(mk('95%', [0.9, 0.9, 0.85]))).toBe(true);
+    expect(isAcceptedWesternNumericRescue(mk('%95', [0.95, 0.96, 0.97]))).toBe(true);
     expect(isAcceptedWesternNumericRescue(mk(' 2026 ', [0.9, 0.95, 0.95, 0.95, 0.95, 0.9]))).toBe(true);
-    // Reject letters, internal spaces, empty, >24 chars, low mean confidence, or low min char probability.
+    // Reject letters, internal spaces, double %, bare %, empty, >24 chars, low mean confidence, or low min char probability.
+    expect(isAcceptedWesternNumericRescue(mk('%95%', Array(4).fill(0.99)))).toBe(false);
+    expect(isAcceptedWesternNumericRescue(mk('%', [0.99]))).toBe(false);
     expect(isAcceptedWesternNumericRescue(mk('2026a', Array(5).fill(0.99)))).toBe(false);
     expect(isAcceptedWesternNumericRescue(mk('12 34', Array(5).fill(0.99)))).toBe(false);
     expect(isAcceptedWesternNumericRescue(mk('', []))).toBe(false);
@@ -1459,6 +1667,50 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
     expect(logical.words[0].bbox.x).toBeGreaterThan(logical.words[2].bbox.x);
     expect(normalizeVisualRtlWord('95%')).toBe('95%');
     expect(normalizeVisualRtlWord('%95')).toBe('95%');
+  });
+
+  it('drops leftover parent spaces inside rescued numeric spans so 12,500.50 never splits into 12,5 00.50 in OCR or searchable PDF', async () => {
+    // Reproduces the exact v0.16.3 bug: recoverSpaces inserted a synthetic space at step 21 right in the middle of the
+    // suppressed 12,500.50 island (steps 12..30) between visual Arabic words 'رالود' and 'غلبملا'.
+    const parent = makeDecoded('رالود غلبملا', 43, [3, 4, 5, 7, 9, 21, 33, 34, 36, 37, 38, 40]);
+    const islandDecoded = makeDecoded('12,500.50', 22, [2, 4, 6, 8, 10, 13, 15, 17, 19]);
+    const spliced = spliceRescuedDigitsIntoLine(parent, 348, [{ sliceStart: 88, sliceWidth: 171, decoded: islandDecoded }]);
+    expect(spliced.text).toBe('رالود 12,500.50 غلبملا');
+
+    const box: RotatedBox = { cx: 300, cy: 100, width: 500, height: 40, angle: 0, score: 0.95 };
+    const logical = normalizeVisualRtlLineBlock(buildLineBlock(box, spliced, 600, 200)!);
+    expect(logical.text).toBe('المبلغ 12,500.50 دولار');
+    expect(logical.words.map((w) => w.text)).toEqual(['المبلغ', '12,500.50', 'دولار']);
+
+    const ocrResult = {
+      text: logical.text,
+      confidence: 0.97,
+      wordCount: logical.words.length,
+      lines: [logical.text],
+      lineBlocks: [logical],
+      imageWidth: 600,
+      imageHeight: 200,
+      language: 'ara',
+    };
+    const placed = placeWords(ocrResult, 1, 1, 200);
+    expect(placed.map((w) => w.text)).toEqual(['المبلغ', '12,500.50', 'دولار']);
+
+    const scanPng = await sharp({ create: { width: 600, height: 200, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const searchablePdf = await createLosslessSandwichPdfFromImage(scanPng, ocrResult);
+    const extracted = await extractTextFromPdf(searchablePdf);
+    expect(extracted).toContain('12,500.50');
+    expect(extracted).not.toContain('12,5 00.50');
+
+    // Adjacent partial numeric continuation ('12,500.' + rescued '50') joins without space, while Arabic sentence period keeps space.
+    const partialParent = makeDecoded('رالود 12,500. غلبملا', 44, [3, 4, 5, 7, 9, 11, 13, 15, 17, 19, 21, 24, 25, 32, 33, 35, 36, 38, 39, 40]);
+    const fracDecoded = makeDecoded('50', 6, [1, 4]);
+    const joined = spliceRescuedDigitsIntoLine(partialParent, 355, [{ sliceStart: 206, sliceWidth: 53, decoded: fracDecoded }]);
+    expect(joined.text).toBe('رالود 12,500.50 غلبملا');
+
+    const sentencePeriodParent = makeDecoded('رالود. غلبملا', 44, [3, 4, 5, 7, 9, 11, 22, 33, 35, 36, 38, 39, 40]);
+    const yearDecoded = makeDecoded('2026', 10, [1, 3, 6, 8]);
+    const separated = spliceRescuedDigitsIntoLine(sentencePeriodParent, 355, [{ sliceStart: 105, sliceWidth: 80, decoded: yearDecoded }]);
+    expect(separated.text).toBe('رالود. 2026 غلبملا');
   });
 
   it('rescues embedded Western digits on Arabic pages while imposing zero overhead on pure Arabic and Arabic-Indic lines', async () => {

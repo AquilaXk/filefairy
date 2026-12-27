@@ -23,8 +23,8 @@ const STRIP_HEIGHT = 48;
 const LINE_END_MARGIN_SHARE = 0.3;
 const INK_COLUMN_MIN_PIXELS = 2;
 
-/** Maximum blank micro-gap (as a share of strip height) bridged inside a single numeric island (~8 px). */
-export const ARABIC_DIGIT_BRIDGE_GAP_SHARE = 0.18;
+/** Maximum blank micro-gap (as a share of strip height) bridged inside a single numeric island (~12 px). */
+export const ARABIC_DIGIT_BRIDGE_GAP_SHARE = 0.25;
 /** Minimum island width (as a share of strip height, ~21.6 px) to exclude lone diacritics and dots. */
 export const ARABIC_DIGIT_MIN_WIDTH_SHARE = 0.45;
 /** Minimum ink pixels in a column to count as a dense column inside an island. */
@@ -45,8 +45,8 @@ export const ARABIC_DIGIT_MAX_LENGTH = 24;
 export const MAX_ARABIC_DIGIT_ISLANDS_PER_LINE = 8;
 /** Upper bound on candidate ink islands batched across an entire page. */
 export const MAX_ARABIC_DIGIT_ISLANDS_PER_PAGE = 64;
-/** Strict Western numeric token grammar (integers, decimals, grouped thousands, dates, ratios, optional `%`). */
-export const STRICT_WESTERN_NUMERIC_PATTERN = /^[0-9]+(?:[.,:/-][0-9]+)*%?$/;
+/** Strict Western numeric token grammar (integers, decimals, grouped thousands, dates, ratios, optional trailing or visual-RTL leading `%`). */
+export const STRICT_WESTERN_NUMERIC_PATTERN = /^(?:%?[0-9]+(?:[.,:/-][0-9]+)*|[0-9]+(?:[.,:/-][0-9]+)*%?)$/;
 
 const MIN_PROTECT_RADIUS_PX = 4;
 const MAX_PROTECT_RADIUS_PX = 14;
@@ -201,21 +201,34 @@ export function isAcceptedWesternNumericRescue(decoded: DecodedLine): boolean {
   return probSum / nonSpace.length >= ARABIC_DIGIT_MIN_CONFIDENCE;
 }
 
-interface TaggedChar {
-  char: DecodedLine['chars'][number];
+const NUMERIC_SEPARATOR_CHAR = /^[.,:/-]$/;
+const WESTERN_DIGIT_CHAR = /^[0-9]$/;
+const MAX_NUMERIC_CONTINUATION_STEP_GAP = 6;
+
+interface AtomicSpliceUnit {
+  anchorStep: number;
   islandId: number;
   order: number;
+  chars: DecodedLine['chars'];
 }
 
-function buildIslandTaggedChars(
+interface IslandStepRange {
+  minStep: number;
+  maxStep: number;
+}
+
+function buildAtomicIslandUnits(
   parentSteps: number,
   stripWidth: number,
   rescuedIslands: readonly RescuedDigitIsland[]
-): TaggedChar[] {
-  const out: TaggedChar[] = [];
+): { units: AtomicSpliceUnit[]; ranges: IslandStepRange[] } {
+  const units: AtomicSpliceUnit[] = [];
+  const ranges: IslandStepRange[] = [];
   for (let islandIdx = 0; islandIdx < rescuedIslands.length; islandIdx++) {
     const { sliceStart, sliceWidth, decoded } = rescuedIslands[islandIdx];
     const nonSpace = decoded.chars.filter((c) => !/^\s*$/.test(c.char));
+    if (nonSpace.length === 0) continue;
+    const chars: DecodedLine['chars'] = [];
     let lastStep = -1;
     for (let i = 0; i < nonSpace.length; i++) {
       const ch = nonSpace[i];
@@ -223,24 +236,47 @@ function buildIslandTaggedChars(
       let parentStep = Math.max(0, Math.min(parentSteps - 1, Math.round((subCol / stripWidth) * parentSteps)));
       if (parentStep < lastStep) parentStep = lastStep;
       lastStep = parentStep;
-      out.push({
-        char: {
-          char: ch.char,
-          step: parentStep,
-          probability: ch.probability,
-          spaceBefore: i === 0 ? 1.0 : 0,
-        },
-        islandId: islandIdx + 1,
-        order: i,
+      chars.push({
+        char: ch.char,
+        step: parentStep,
+        probability: ch.probability,
+        spaceBefore: i === 0 ? 1.0 : 0,
       });
     }
+    const minStep = chars[0].step;
+    const maxStep = chars[chars.length - 1].step;
+    ranges.push({ minStep, maxStep });
+    units.push({
+      anchorStep: (minStep + maxStep) * 0.5,
+      islandId: islandIdx + 1,
+      order: islandIdx,
+      chars,
+    });
   }
-  return out;
+  return { units, ranges };
+}
+
+function stepInsideAnyRange(step: number, ranges: readonly IslandStepRange[]): boolean {
+  for (const r of ranges) {
+    if (step >= r.minStep && step <= r.maxStep) return true;
+  }
+  return false;
+}
+
+function isAdjacentNumericContinuation(
+  merged: readonly DecodedLine['chars'][number][],
+  prevChar: DecodedLine['chars'][number],
+  nextChar: DecodedLine['chars'][number]
+): boolean {
+  if (nextChar.step - prevChar.step > MAX_NUMERIC_CONTINUATION_STEP_GAP) return false;
+  if (!NUMERIC_SEPARATOR_CHAR.test(prevChar.char) || !WESTERN_DIGIT_CHAR.test(nextChar.char)) return false;
+  return merged.length >= 2 && WESTERN_DIGIT_CHAR.test(merged[merged.length - 2].char);
 }
 
 /**
- * Splices accepted numeric rescue tokens into `parent.chars` at their mapped strip steps, inserting explicit space
- * separators at island boundaries so `wordSpans` and `normalizeVisualRtlLineBlock` emit standalone LTR numeric words.
+ * Splices accepted numeric rescue tokens into `parent.chars` as atomic units at their mapped strip steps, dropping
+ * leftover parent spaces that fall inside any rescued island's span and inserting explicit single spaces at boundaries
+ * so `wordSpans` and `normalizeVisualRtlLineBlock` emit intact standalone LTR numeric words with zero internal spaces.
  */
 export function spliceRescuedDigitsIntoLine(
   parent: DecodedLine,
@@ -248,32 +284,53 @@ export function spliceRescuedDigitsIntoLine(
   rescuedIslands: readonly RescuedDigitIsland[]
 ): DecodedLine {
   if (rescuedIslands.length === 0 || parent.steps <= 0 || stripWidth <= 0) return parent;
-  const tagged: TaggedChar[] = parent.chars.map((char, order) => ({ char, islandId: 0, order }));
-  for (const item of buildIslandTaggedChars(parent.steps, stripWidth, rescuedIslands)) {
-    tagged.push(item);
+  const { units: islandUnits, ranges } = buildAtomicIslandUnits(parent.steps, stripWidth, rescuedIslands);
+  if (islandUnits.length === 0) return parent;
+
+  const units: AtomicSpliceUnit[] = [];
+  for (let order = 0; order < parent.chars.length; order++) {
+    const ch = parent.chars[order];
+    // Drop synthetic/emitted spaces that span the suppressed island so they never split the rescued number in half.
+    if (/^\s*$/.test(ch.char) && stepInsideAnyRange(ch.step, ranges)) continue;
+    units.push({ anchorStep: ch.step, islandId: 0, order, chars: [ch] });
   }
-  tagged.sort((a, b) => a.char.step - b.char.step || a.islandId - b.islandId || a.order - b.order);
+  for (const unit of islandUnits) units.push(unit);
+  units.sort((a, b) => a.anchorStep - b.anchorStep || a.islandId - b.islandId || a.order - b.order);
 
   const merged: DecodedLine['chars'] = [];
+  let lastIslandId = -1;
   let probSum = 0;
-  for (let i = 0; i < tagged.length; i++) {
-    const curr = tagged[i];
-    if (i > 0) {
-      const prev = tagged[i - 1];
-      const crossesIslandBoundary = prev.islandId !== curr.islandId;
-      if (crossesIslandBoundary && !/^\s*$/.test(prev.char.char) && !/^\s*$/.test(curr.char.char)) {
-        const spaceProb = Math.min(prev.char.probability, curr.char.probability);
+  for (const unit of units) {
+    const firstChar = unit.chars[0];
+    const firstIsSpace = /^\s*$/.test(firstChar.char);
+    if (merged.length > 0) {
+      const prevChar = merged[merged.length - 1];
+      const prevIsSpace = /^\s*$/.test(prevChar.char);
+      if (firstIsSpace && prevIsSpace) continue;
+      const crossesIslandBoundary = lastIslandId !== unit.islandId;
+      if (
+        crossesIslandBoundary &&
+        !prevIsSpace &&
+        !firstIsSpace &&
+        !isAdjacentNumericContinuation(merged, prevChar, firstChar)
+      ) {
+        const spaceProb = Math.min(prevChar.probability, firstChar.probability);
         merged.push({
           char: ' ',
-          step: Math.round((prev.char.step + curr.char.step) / 2),
+          step: Math.round((prevChar.step + firstChar.step) / 2),
           probability: spaceProb,
           spaceBefore: 0,
         });
         probSum += spaceProb;
       }
+    } else if (firstIsSpace) {
+      continue;
     }
-    merged.push(curr.char);
-    probSum += curr.char.probability;
+    for (const ch of unit.chars) {
+      merged.push(ch);
+      probSum += ch.probability;
+    }
+    lastIslandId = unit.islandId;
   }
   const confidence = merged.length === 0 ? 0 : probSum / merged.length;
   return {
