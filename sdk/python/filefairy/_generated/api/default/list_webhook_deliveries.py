@@ -6,6 +6,7 @@ import httpx2
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.error_response import ErrorResponse
 from ...models.list_webhook_deliveries_response_200 import (
     ListWebhookDeliveriesResponse200,
 )
@@ -41,7 +42,7 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> ListWebhookDeliveriesResponse200 | ProblemDetails | None:
+) -> ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails | None:
     if response.status_code == 200:
         response_200 = ListWebhookDeliveriesResponse200.from_dict(response.json())
 
@@ -53,12 +54,12 @@ def _parse_response(
         return response_400
 
     if response.status_code == 401:
-        response_401 = ProblemDetails.from_dict(response.json())
+        response_401 = ErrorResponse.from_dict(response.json())
 
         return response_401
 
     if response.status_code == 403:
-        response_403 = ProblemDetails.from_dict(response.json())
+        response_403 = ErrorResponse.from_dict(response.json())
 
         return response_403
 
@@ -70,7 +71,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Response[ListWebhookDeliveriesResponse200 | ProblemDetails]:
+) -> Response[ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -85,7 +86,7 @@ def sync_detailed(
     subscription_id: str | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
-) -> Response[ListWebhookDeliveriesResponse200 | ProblemDetails]:
+) -> Response[ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails]:
     """List Webhook Delivery Log
 
      Lists recent webhook delivery attempts of the signed-in account for the dashboard, newest first.
@@ -101,7 +102,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ListWebhookDeliveriesResponse200 | ProblemDetails]
+        Response[ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails]
     """
 
     kwargs = _get_kwargs(
@@ -123,7 +124,7 @@ def sync(
     subscription_id: str | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
-) -> ListWebhookDeliveriesResponse200 | ProblemDetails | None:
+) -> ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails | None:
     """List Webhook Delivery Log
 
      Lists recent webhook delivery attempts of the signed-in account for the dashboard, newest first.
@@ -139,7 +140,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ListWebhookDeliveriesResponse200 | ProblemDetails
+        ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails
     """
 
     return sync_detailed(
@@ -156,7 +157,7 @@ async def asyncio_detailed(
     subscription_id: str | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
-) -> Response[ListWebhookDeliveriesResponse200 | ProblemDetails]:
+) -> Response[ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails]:
     """List Webhook Delivery Log
 
      Lists recent webhook delivery attempts of the signed-in account for the dashboard, newest first.
@@ -172,7 +173,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ListWebhookDeliveriesResponse200 | ProblemDetails]
+        Response[ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails]
     """
 
     kwargs = _get_kwargs(
@@ -192,7 +193,7 @@ async def asyncio(
     subscription_id: str | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
-) -> ListWebhookDeliveriesResponse200 | ProblemDetails | None:
+) -> ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails | None:
     """List Webhook Delivery Log
 
      Lists recent webhook delivery attempts of the signed-in account for the dashboard, newest first.
@@ -208,7 +209,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ListWebhookDeliveriesResponse200 | ProblemDetails
+        ErrorResponse | ListWebhookDeliveriesResponse200 | ProblemDetails
     """
 
     return (

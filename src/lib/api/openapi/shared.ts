@@ -251,6 +251,24 @@ export const createErrorResponse = (description: string) => ({
   content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
 });
 
+/** 403 response for dashboard routes: JSON ErrorResponse for scope denial and RFC 9457 ProblemDetails for sandbox denial. */
+export const createDashboardForbiddenResponse = (description: string) => ({
+  description,
+  content: {
+    ...createErrorResponse(description).content,
+    'application/problem+json': createProblemResponse(description).content['application/problem+json'],
+  },
+});
+
+/** Binary response whose concrete MIME type varies with the target or stored file. */
+export const createDynamicBinaryResponse = (description: string) => ({
+  description,
+  content: {
+    'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
+    '*/*': { schema: { type: 'string', format: 'binary' } },
+  },
+});
+
 /**
  * A `{ success: false, code, error }` response of a route of the web application: the English `error` for API callers and one
  * stable `code` per cause (src/lib/refusal-codes.ts), which the interface words in the page's language.

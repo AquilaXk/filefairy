@@ -31,6 +31,7 @@ import {
   buildSafeBoundaryProbes,
   compileOpenApiContract,
   getActiveProbeSafetySkipReason,
+  matchDeclaredMediaType,
   matchOpenApiPath,
   validateResponseAgainstOpenApi,
   type OpenApiDocument,
@@ -842,5 +843,205 @@ describe('openapi-contract offline validator & passive observer', () => {
     );
     expect(dlqDeleteProbes.length).toBe(1);
     expect(dlqDeleteProbes.every((p) => p.auth === false)).toBe(true);
+  });
+
+  it('matchDeclaredMediaType enforces 3-tier RFC 9110 specificity (exact > type/* > */*) regardless of key order', () => {
+    const wildcardFirst = {
+      '*/*': { schema: { type: 'string', format: 'binary' } },
+      'image/*': { schema: { type: 'string', format: 'binary' } },
+      'image/png': { schema: { type: 'string', format: 'binary' } },
+      'application/json': { schema: { type: 'object', required: ['ok'] } },
+    };
+    const exactFirst = {
+      'image/png': { schema: { type: 'string', format: 'binary' } },
+      'image/*': { schema: { type: 'string', format: 'binary' } },
+      '*/*': { schema: { type: 'string', format: 'binary' } },
+    };
+
+    // Tier 1: exact wins over image/* and */* regardless of insertion order
+    expect(matchDeclaredMediaType(wildcardFirst, 'image/png')?.key).toBe('image/png');
+    expect(matchDeclaredMediaType(wildcardFirst, 'IMAGE/PNG; charset=utf-8')?.key).toBe('image/png');
+    expect(matchDeclaredMediaType(exactFirst, 'image/png')?.key).toBe('image/png');
+
+    // Tier 2: image/* wins over */* even when */* appears first
+    expect(matchDeclaredMediaType(wildcardFirst, 'image/webp')?.key).toBe('image/*');
+    expect(matchDeclaredMediaType(exactFirst, 'image/webp')?.key).toBe('image/*');
+
+    // Tier 3: */* matches other media types when no exact or type/* entry exists
+    expect(matchDeclaredMediaType(wildcardFirst, 'application/pdf')?.key).toBe('*/*');
+    expect(matchDeclaredMediaType(exactFirst, 'application/xml')?.key).toBe('*/*');
+
+    // Exact application/json beats */* even when */* is first
+    expect(matchDeclaredMediaType(wildcardFirst, 'application/json')?.key).toBe('application/json');
+
+    // Missing wildcard returns null for undeclared types; empty contentType returns null
+    expect(matchDeclaredMediaType({ 'application/json': {} }, 'image/jpeg')).toBeNull();
+    expect(matchDeclaredMediaType(wildcardFirst, '')).toBeNull();
+  });
+
+  it('accepts dynamic binary MIME types via */* while strictly validating exact application/json schemas and dashboard/OG contracts', () => {
+    // 1. Dynamic binary MIME types pass on POST /api/v1/convert, POST /api/convert, and GET /api/storage/file/{key} (200 & 206)
+    for (const mime of ['image/jpeg', 'image/webp', 'application/pdf', 'application/xml']) {
+      const v1Raw = validateResponseAgainstOpenApi(contract, {
+        method: 'POST',
+        path: '/api/v1/convert?raw=true',
+        status: 200,
+        contentType: mime,
+        body: Buffer.from([0x01, 0x02, 0x03]),
+      });
+      expect(v1Raw.valid, `v1 convert ${mime}: ${v1Raw.errors.join('; ')}`).toBe(true);
+
+      const webRaw = validateResponseAgainstOpenApi(contract, {
+        method: 'POST',
+        path: '/api/convert',
+        status: 200,
+        contentType: mime,
+        body: Buffer.from([0x01, 0x02, 0x03]),
+      });
+      expect(webRaw.valid, `web convert ${mime}: ${webRaw.errors.join('; ')}`).toBe(true);
+
+      for (const status of [200, 206] as const) {
+        const stored = validateResponseAgainstOpenApi(contract, {
+          method: 'GET',
+          path: '/api/storage/file/results/job_1/output.bin',
+          status,
+          contentType: mime,
+          body: Buffer.from([0x01, 0x02, 0x03]),
+        });
+        expect(stored.valid, `storage ${status} ${mime}: ${stored.errors.join('; ')}`).toBe(true);
+      }
+    }
+
+    // 2. Exact application/json on POST /api/v1/convert still wins over */* and validates ConversionResponse strictly
+    const badConvertJson = validateResponseAgainstOpenApi(contract, {
+      method: 'POST',
+      path: '/api/v1/convert',
+      status: 200,
+      contentType: 'application/json',
+      body: Buffer.from(JSON.stringify({ success: 'not-a-boolean', size: 'not-an-int' }), 'utf8'),
+    });
+    expect(badConvertJson.valid).toBe(false);
+    expect(badConvertJson.checks.responseSchemaConformance).toBe(false);
+
+    // Reverse verification with required JSON field alongside */*: missing required field MUST still fail
+    const strictContract = compileOpenApiContract({
+      openapi: '3.1.0',
+      paths: {
+        '/api/v1/test-mixed': {
+          post: {
+            responses: {
+              '200': {
+                content: {
+                  '*/*': { schema: { type: 'string', format: 'binary' } },
+                  'application/json': {
+                    schema: {
+                      type: 'object',
+                      required: ['success', 'fileId'],
+                      properties: { success: { type: 'boolean' }, fileId: { type: 'string' } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const missingRequiredField = validateResponseAgainstOpenApi(strictContract, {
+      method: 'POST',
+      path: '/api/v1/test-mixed',
+      status: 200,
+      contentType: 'application/json',
+      body: Buffer.from(JSON.stringify({ success: true }), 'utf8'),
+    });
+    expect(missingRequiredField.valid).toBe(false);
+    expect(missingRequiredField.checks.responseSchemaConformance).toBe(false);
+    expect(missingRequiredField.errors.some((e) => e.includes('fileId'))).toBe(true);
+
+    // 3. GET /api/og 400 passes with instance='/api/og' and fails if instance is omitted
+    const ogValid = validateResponseAgainstOpenApi(contract, {
+      method: 'GET',
+      path: '/api/og?locale=xx&path=%2F',
+      status: 400,
+      contentType: 'application/problem+json',
+      body: Buffer.from(
+        JSON.stringify({
+          type: 'https://convert.aquilaxk.site/api-docs/errors#bad-request',
+          title: 'Bad Request',
+          status: 400,
+          detail: 'Unsupported social preview locale.',
+          instance: '/api/og',
+        }),
+        'utf8'
+      ),
+    });
+    expect(ogValid.valid, ogValid.errors.join('; ')).toBe(true);
+
+    const ogMissingInstance = validateResponseAgainstOpenApi(contract, {
+      method: 'GET',
+      path: '/api/og?locale=xx&path=%2F',
+      status: 400,
+      contentType: 'application/problem+json',
+      body: Buffer.from(
+        JSON.stringify({
+          type: 'https://convert.aquilaxk.site/api-docs/errors#bad-request',
+          title: 'Bad Request',
+          status: 400,
+          detail: 'Unsupported social preview locale.',
+        }),
+        'utf8'
+      ),
+    });
+    expect(ogMissingInstance.valid).toBe(false);
+    expect(ogMissingInstance.checks.responseSchemaConformance).toBe(false);
+
+    // 4. Dashboard key and webhook DLQ routes validate 401/403 strictly against OpenAPI 3.1
+    const dashboardOps: Array<{ method: string; path: string }> = [
+      { method: 'GET', path: '/api/keys' },
+      { method: 'GET', path: '/api/keys/usage' },
+      { method: 'GET', path: '/api/webhooks/deliveries' },
+      { method: 'GET', path: '/api/webhooks/dlq' },
+      { method: 'DELETE', path: '/api/webhooks/dlq' },
+      { method: 'GET', path: '/api/webhooks/dlq/dlq_123' },
+      { method: 'DELETE', path: '/api/webhooks/dlq/dlq_123' },
+      { method: 'POST', path: '/api/webhooks/dlq/dlq_123/replay' },
+    ];
+    for (const op of dashboardOps) {
+      const check401 = validateResponseAgainstOpenApi(contract, {
+        method: op.method,
+        path: op.path,
+        status: 401,
+        contentType: 'application/json',
+        body: Buffer.from(JSON.stringify({ success: false, error: 'Unauthorized' }), 'utf8'),
+      });
+      expect(check401.valid, `${op.method} ${op.path} 401: ${check401.errors.join('; ')}`).toBe(true);
+
+      const check403Json = validateResponseAgainstOpenApi(contract, {
+        method: op.method,
+        path: op.path,
+        status: 403,
+        contentType: 'application/json',
+        body: Buffer.from(JSON.stringify({ success: false, code: 'admin_scope_required', error: 'Forbidden' }), 'utf8'),
+      });
+      expect(check403Json.valid, `${op.method} ${op.path} 403 json: ${check403Json.errors.join('; ')}`).toBe(true);
+
+      const check403Problem = validateResponseAgainstOpenApi(contract, {
+        method: op.method,
+        path: op.path,
+        status: 403,
+        contentType: 'application/problem+json',
+        body: Buffer.from(
+          JSON.stringify({
+            type: 'https://convert.aquilaxk.site/api-docs/errors#sandbox-route-not-allowed',
+            title: 'Forbidden',
+            status: 403,
+            detail: 'Sandbox keys cannot call this route.',
+            instance: op.path,
+          }),
+          'utf8'
+        ),
+      });
+      expect(check403Problem.valid, `${op.method} ${op.path} 403 problem: ${check403Problem.errors.join('; ')}`).toBe(true);
+    }
   });
 });

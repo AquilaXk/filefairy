@@ -1,9 +1,33 @@
 import {
+  createDashboardForbiddenResponse,
+  createErrorResponse,
   createJsonResponse,
   createPathParameter,
   createProblemResponse,
   requireScope,
 } from '../shared';
+
+const dlqReplayResponse = (description: string, withRetryAfter = false) => ({
+  description,
+  ...(withRetryAfter ? { headers: { 'Retry-After': { schema: { type: 'integer' } } } } : {}),
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: !withRetryAfter },
+          deliveryId: { type: 'string' },
+          url: { type: 'string' },
+          event: { type: 'string' },
+          statusCode: { type: 'integer' },
+          attempts: { type: 'integer' },
+          durationMs: { type: 'number' },
+          message: { type: 'string' },
+        },
+      },
+    },
+  },
+});
 
 function paginationParameters() {
   return [
@@ -202,8 +226,8 @@ export const webhookPaths = {
       responses: {
         '200': webhookLogResponse('Delivery log entries of the account.'),
         '400': createProblemResponse('Invalid pagination parameter.'),
-        '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "webhooks:read" scope.'),
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('Missing "webhooks:read" scope or sandbox key is not allowed on this endpoint.'),
       },
     },
   },
@@ -232,6 +256,9 @@ export const webhookPaths = {
             },
           },
         },
+        '400': createErrorResponse('Invalid pagination parameter.'),
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('Missing "webhooks:read" scope or sandbox key is not allowed on this endpoint.'),
       },
     },
     delete: {
@@ -254,6 +281,8 @@ export const webhookPaths = {
             },
           },
         },
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
       },
     },
   },
@@ -281,7 +310,9 @@ export const webhookPaths = {
             },
           },
         },
-        '404': { description: 'Entry not found.' },
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('Missing "webhooks:read" scope or sandbox key is not allowed on this endpoint.'),
+        '404': createErrorResponse('Entry not found.'),
       },
     },
     delete: {
@@ -294,7 +325,9 @@ export const webhookPaths = {
       ],
       responses: {
         '200': { description: 'Entry deleted.' },
-        '404': { description: 'Entry not found.' },
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
+        '404': createErrorResponse('Entry not found.'),
       },
     },
   },
@@ -308,27 +341,12 @@ export const webhookPaths = {
         createPathParameter('id', 'DLQ entry identifier.'),
       ],
       responses: {
-        '200': {
-          description: 'Replay attempt result.',
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  success: { type: 'boolean', example: true },
-                  deliveryId: { type: 'string' },
-                  url: { type: 'string' },
-                  event: { type: 'string' },
-                  statusCode: { type: 'integer' },
-                  attempts: { type: 'integer' },
-                  durationMs: { type: 'number' },
-                  message: { type: 'string' },
-                },
-              },
-            },
-          },
-        },
-        '404': { description: 'DLQ entry not found.' },
+        '200': dlqReplayResponse('Replay attempt result.'),
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
+        '404': createErrorResponse('DLQ entry not found.'),
+        '409': dlqReplayResponse('Webhook replay is already in progress or this entry has already been replayed.', true),
+        '503': dlqReplayResponse('Webhook replay lock service is temporarily unavailable.', true),
       },
     },
   },

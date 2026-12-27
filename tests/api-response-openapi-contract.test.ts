@@ -13,6 +13,14 @@ import { GET as getV1Jobs, POST as postV1Jobs } from '../src/app/api/v1/jobs/rou
 import { DELETE as deleteV1JobById, GET as getV1JobById } from '../src/app/api/v1/jobs/[id]/route';
 import { GET as getV1Credentials } from '../src/app/api/v1/storage/credentials/route';
 import { POST as postV1WebhookRotate } from '../src/app/api/v1/webhooks/secrets/rotate/route';
+import { GET as getOg } from '../src/app/api/og/route';
+import { GET as getKeys, POST as postKeys } from '../src/app/api/keys/route';
+import { DELETE as deleteKeyById } from '../src/app/api/keys/[id]/route';
+import { GET as getKeysUsage } from '../src/app/api/keys/usage/route';
+import { GET as getWebhookDeliveries } from '../src/app/api/webhooks/deliveries/route';
+import { DELETE as deleteWebhookDlq, GET as getWebhookDlq } from '../src/app/api/webhooks/dlq/route';
+import { DELETE as deleteWebhookDlqById, GET as getWebhookDlqById } from '../src/app/api/webhooks/dlq/[id]/route';
+import { POST as postWebhookDlqReplay } from '../src/app/api/webhooks/dlq/[id]/replay/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import { userStore } from '../src/lib/auth/user-store';
@@ -597,4 +605,197 @@ describe('Live API response contract validation against OpenAPI 3.1 schemas', ()
     const envelope = { id: 'evt_graph_1', event: 'graph.completed', timestamp: Math.floor(Date.now() / 1000), data: hookCall?.[2] };
     expect(validateWebhook(envelope), JSON.stringify(validateWebhook.errors)).toBe(true);
   }, 30_000);
+
+  it('validates live GET /api/og 400/404 RFC 9457 ProblemDetails with required instance against OpenAPI 3.1', async () => {
+    const badLocaleRes = await getOg(new NextRequest('https://convert.aquilaxk.site/api/og?locale=xx&path=%2F'));
+    expect(badLocaleRes.status).toBe(400);
+    expect(badLocaleRes.headers.get('content-type')).toContain('application/problem+json');
+    const badLocaleBody = (await badLocaleRes.json()) as Record<string, unknown>;
+    expect(badLocaleBody.instance).toBe('/api/og');
+    const badLocaleVerdict = validateAgainstOpenApiResponse(
+      validator,
+      spec,
+      '/api/og',
+      'get',
+      400,
+      'application/problem+json',
+      badLocaleBody
+    );
+    expect(badLocaleVerdict.valid, badLocaleVerdict.errors.join('; ')).toBe(true);
+
+    const notFoundRes = await getOg(new NextRequest('https://convert.aquilaxk.site/api/og?locale=en&path=%2Fno-such-page'));
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get('content-type')).toContain('application/problem+json');
+    const notFoundBody = (await notFoundRes.json()) as Record<string, unknown>;
+    expect(notFoundBody.instance).toBe('/api/og');
+    const notFoundVerdict = validateAgainstOpenApiResponse(
+      validator,
+      spec,
+      '/api/og',
+      'get',
+      404,
+      'application/problem+json',
+      notFoundBody
+    );
+    expect(notFoundVerdict.valid, notFoundVerdict.errors.join('; ')).toBe(true);
+  });
+
+  it('validates live dashboard key and webhook DLQ 401/403 responses against OpenAPI 3.1', async () => {
+    const user = await userStore.createUser({
+      email: `dashboard-contract-${Date.now()}-${Math.random()}@example.test`,
+      name: 'Dashboard Contract User',
+      tier: 'free',
+      emailVerified: true,
+    });
+    const scopedKey = (
+      await redisKeyStore.generateApiKey(user.id, 'v2-limited-key', {
+        scopes: ['convert:write'],
+        scopeVersion: 2,
+      })
+    ).secretKey;
+    const sandboxKey = (
+      await redisKeyStore.generateApiKey(user.id, 'sandbox-key', {
+        scopes: ['*'],
+        scopeVersion: 2,
+        sandbox: true,
+      })
+    ).secretKey;
+
+    const cases: Array<{
+      route: string;
+      method: 'get' | 'post' | 'delete';
+      call: (headers?: Record<string, string>) => Promise<Response>;
+      expect403WithLimitedKey: boolean;
+      expect403WithSandboxKey: boolean;
+    }> = [
+      {
+        route: '/api/keys',
+        method: 'get',
+        call: (headers) => getKeys(new NextRequest('http://127.0.0.1/api/keys', { headers })),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/keys',
+        method: 'post',
+        call: (headers) =>
+          postKeys(
+            new NextRequest('http://127.0.0.1/api/keys', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', ...headers },
+              body: JSON.stringify({ name: 'test' }),
+            })
+          ),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/keys/{id}',
+        method: 'delete',
+        call: (headers) =>
+          deleteKeyById(new NextRequest('http://127.0.0.1/api/keys/key_missing', { method: 'DELETE', headers }), {
+            params: Promise.resolve({ id: 'key_missing' }),
+          }),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/keys/usage',
+        method: 'get',
+        call: (headers) => getKeysUsage(new NextRequest('http://127.0.0.1/api/keys/usage', { headers })),
+        expect403WithLimitedKey: false,
+        expect403WithSandboxKey: false,
+      },
+      {
+        route: '/api/webhooks/deliveries',
+        method: 'get',
+        call: (headers) => getWebhookDeliveries(new NextRequest('http://127.0.0.1/api/webhooks/deliveries', { headers })),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/webhooks/dlq',
+        method: 'get',
+        call: (headers) => getWebhookDlq(new NextRequest('http://127.0.0.1/api/webhooks/dlq', { headers })),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/webhooks/dlq',
+        method: 'delete',
+        call: (headers) =>
+          deleteWebhookDlq(new NextRequest('http://127.0.0.1/api/webhooks/dlq', { method: 'DELETE', headers })),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/webhooks/dlq/{id}',
+        method: 'get',
+        call: (headers) =>
+          getWebhookDlqById(new NextRequest('http://127.0.0.1/api/webhooks/dlq/dlq_missing', { headers }), {
+            params: Promise.resolve({ id: 'dlq_missing' }),
+          }),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/webhooks/dlq/{id}',
+        method: 'delete',
+        call: (headers) =>
+          deleteWebhookDlqById(
+            new NextRequest('http://127.0.0.1/api/webhooks/dlq/dlq_missing', { method: 'DELETE', headers }),
+            { params: Promise.resolve({ id: 'dlq_missing' }) }
+          ),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+      {
+        route: '/api/webhooks/dlq/{id}/replay',
+        method: 'post',
+        call: (headers) =>
+          postWebhookDlqReplay(
+            new NextRequest('http://127.0.0.1/api/webhooks/dlq/dlq_missing/replay', { method: 'POST', headers }),
+            { params: Promise.resolve({ id: 'dlq_missing' }) }
+          ),
+        expect403WithLimitedKey: true,
+        expect403WithSandboxKey: true,
+      },
+    ];
+
+    for (const tc of cases) {
+      const label = `${tc.method.toUpperCase()} ${tc.route}`;
+      const res401 = await tc.call();
+      expect(res401.status, `${label} 401`).toBe(401);
+      const media401 = (res401.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+      expect(media401, `${label} 401 media`).toBe('application/json');
+      const v401 = validateAgainstOpenApiResponse(validator, spec, tc.route, tc.method, 401, media401, await res401.json());
+      expect(v401.valid, `${label} 401: ${v401.errors.join('; ')}`).toBe(true);
+
+      if (tc.expect403WithLimitedKey) {
+        const res403 = await tc.call({ authorization: `Bearer ${scopedKey}` });
+        expect(res403.status, `${label} 403 limited`).toBe(403);
+        const media403 = (res403.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+        expect(media403, `${label} 403 limited media`).toBe('application/json');
+        const v403 = validateAgainstOpenApiResponse(validator, spec, tc.route, tc.method, 403, media403, await res403.json());
+        expect(v403.valid, `${label} 403 limited: ${v403.errors.join('; ')}`).toBe(true);
+      }
+
+      if (tc.expect403WithSandboxKey) {
+        const resSandbox = await tc.call({ authorization: `Bearer ${sandboxKey}` });
+        expect(resSandbox.status, `${label} 403 sandbox`).toBe(403);
+        const mediaSandbox = (resSandbox.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+        expect(mediaSandbox, `${label} 403 sandbox media`).toBe('application/problem+json');
+        const vSandbox = validateAgainstOpenApiResponse(
+          validator,
+          spec,
+          tc.route,
+          tc.method,
+          403,
+          mediaSandbox,
+          await resSandbox.json()
+        );
+        expect(vSandbox.valid, `${label} 403 sandbox: ${vSandbox.errors.join('; ')}`).toBe(true);
+      }
+    }
+  });
 });

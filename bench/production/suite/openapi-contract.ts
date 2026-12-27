@@ -363,22 +363,36 @@ export function isJsonMediaType(mediaType: string): boolean {
   return base === 'application/json' || base === 'application/problem+json' || base.endsWith('+json');
 }
 
-function matchDeclaredMediaType(
+/**
+ * Matches a response base media type against declared OpenAPI Response `content` keys
+ * using RFC 9110 §12.5.1 / OpenAPI 3.1 §4.7.15 3-tier specificity regardless of key order:
+ *   1. Exact `type/subtype`
+ *   2. Type wildcard (`type` slash `*`)
+ *   3. Catch-all wildcard (`*` slash `*`)
+ */
+export function matchDeclaredMediaType(
   content: Readonly<Record<string, OpenApiMediaTypeObject>>,
   actualBase: string
 ): { readonly key: string; readonly media: OpenApiMediaTypeObject } | null {
-  if (!actualBase) return null;
+  const normalizedActual = normalizeMediaType(actualBase);
+  if (!normalizedActual) return null;
   const entries = Object.entries(content);
   for (const [key, media] of entries) {
-    if (normalizeMediaType(key) === actualBase) {
+    if (normalizeMediaType(key) === normalizedActual) {
       return { key, media };
     }
   }
-  const actualSlash = actualBase.indexOf('/');
-  const actualType = actualSlash >= 0 ? actualBase.slice(0, actualSlash) : actualBase;
+  const actualSlash = normalizedActual.indexOf('/');
+  if (actualSlash > 0) {
+    const typeWildcard = `${normalizedActual.slice(0, actualSlash)}/*`;
+    for (const [key, media] of entries) {
+      if (normalizeMediaType(key) === typeWildcard) {
+        return { key, media };
+      }
+    }
+  }
   for (const [key, media] of entries) {
-    const declared = normalizeMediaType(key);
-    if (declared === '*/*' || declared === `${actualType}/*`) {
+    if (normalizeMediaType(key) === '*/*') {
       return { key, media };
     }
   }

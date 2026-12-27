@@ -87,6 +87,7 @@ export const storagePaths = {
           },
           content: {
             'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
+            '*/*': { schema: { type: 'string', format: 'binary' } },
           },
         },
         '206': {
@@ -96,6 +97,7 @@ export const storagePaths = {
           },
           content: {
             'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
+            '*/*': { schema: { type: 'string', format: 'binary' } },
           },
         },
         '403': {

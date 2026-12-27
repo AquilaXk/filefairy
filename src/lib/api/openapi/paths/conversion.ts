@@ -175,6 +175,12 @@ export const conversionPaths = {
                 format: 'binary',
               },
             },
+            '*/*': {
+              schema: {
+                type: 'string',
+                format: 'binary',
+              },
+            },
           },
         },
         '202': {

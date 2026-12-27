@@ -8,11 +8,13 @@ import {
   PROCESSING_TIME_RESPONSE_HEADERS,
   WEB_SINGLE_REQUEST_LIMIT_DESCRIPTION,
   createCodedErrorResponse,
+  createDynamicBinaryResponse,
   createErrorResponse,
   createJsonResponse,
   createPathParameter,
   createProblemResponse,
   createTooManyRequestsResponse,
+  jsonBody,
   multipartBody,
   requireScope,
 } from '../shared';
@@ -31,16 +33,6 @@ import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 
 const INTERNAL = { 'x-internal': true };
 const ANONYMOUS_OR_SCOPE = (scope: string) => [...requireScope(scope), {}];
-
-const binaryResponse = (description: string, mediaType = 'application/octet-stream') => ({
-  description,
-  content: { [mediaType]: { schema: { type: 'string', format: 'binary' } } },
-});
-
-const jsonBody = (properties: Record<string, unknown>, required: string[]) => ({
-  required: true,
-  content: { 'application/json': { schema: { type: 'object', required, properties } } },
-});
 
 const TOOL_RUN_NOTE = `One run costs 1 credit whatever the number of files, plus 1 credit for every started minute of processing beyond the first, charged only when the run succeeds. Anonymous callers meet the same rate limit, concurrency limit and daily credits as \`POST /api/convert\`. The \`options\` field is at most ${MAX_TOOL_OPTIONS_CHARS} characters and only the keys named here are read; the file answered is at most ${formatBytes(MAX_TOOL_OUTPUT_BYTES)}. A run stopped by its deadline or a disconnect keeps its concurrency slot until the work has ended.`;
 
@@ -504,7 +496,7 @@ export const internalToolPaths = {
       ),
       responses: {
         '200': {
-          ...binaryResponse('Imported remote file bytes.'),
+          ...createDynamicBinaryResponse('Imported remote file bytes.'),
           headers: {
             'Content-Disposition': { schema: { type: 'string' } },
             'X-Filename': { schema: { type: 'string' } },

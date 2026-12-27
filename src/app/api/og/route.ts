@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { renderOgCardPng } from '@/lib/og/render-card';
 import { isValidOgLocale, resolveOgCardSpec, validateOgPathname } from '@/lib/og/resolve-card';
-import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 
 export const runtime = 'nodejs';
 
@@ -28,18 +28,12 @@ function putCachedCard(key: string, png: Uint8Array): void {
 }
 
 function errorResponse(status: 400 | 404, detail: string): NextResponse {
-  return NextResponse.json(
-    {
-      type:
-        status === 400
-          ? `${PROBLEM_TYPE_BASE}bad-request`
-          : `${PROBLEM_TYPE_BASE}not-found`,
-      title: status === 400 ? 'Bad Request' : 'Not Found',
-      status,
-      detail,
-    },
-    { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } }
-  );
+  return createProblemDetailsResponse({
+    status,
+    detail,
+    instance: '/api/og',
+    headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+  });
 }
 
 export async function GET(request: NextRequest): Promise<Response> {

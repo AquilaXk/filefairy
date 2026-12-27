@@ -10,12 +10,14 @@ import {
   createCodedErrorResponse,
   createCodedPdfaProblemResponse,
   createCodedProblemResponse,
+  createDynamicBinaryResponse,
   createTooManyRequestsResponse,
   V1_CONVERT_CODES,
   createErrorResponse,
   createJsonResponse,
   createPathParameter,
   createProblemResponse,
+  jsonBody,
   multipartBody,
   requireScope,
   FRAME_RESPONSE_HEADERS,
@@ -106,11 +108,6 @@ const healthResponse = (description: string) =>
 const binaryResponse = (description: string, mediaType = 'application/octet-stream') => ({
   description,
   content: { [mediaType]: { schema: { type: 'string', format: 'binary' } } },
-});
-
-const jsonBody = (properties: Record<string, unknown>, required: string[]) => ({
-  required: true,
-  content: { 'application/json': { schema: { type: 'object', required, properties } } },
 });
 
 const localeProperty = { type: 'string', enum: ['en', 'ko', 'es', 'de', 'fr'], description: 'Language of the mail.' };
@@ -721,7 +718,7 @@ export const internalPaths = {
       requestBody: multipartBody(CONVERT_FORM_PROPERTIES, ['file', 'targetFormat']),
       responses: {
         '200': {
-          ...binaryResponse('Converted file.'),
+          ...createDynamicBinaryResponse('Converted file.'),
           headers: {
             ...FRAME_RESPONSE_HEADERS,
             ...DROPPED_STREAMS_RESPONSE_HEADERS,
@@ -820,7 +817,7 @@ export const internalPaths = {
         },
       },
       responses: {
-        '200': binaryResponse('Remote file content; `X-Filename` holds the URI-encoded name.'),
+        '200': createDynamicBinaryResponse('Remote file content; `X-Filename` holds the URI-encoded name.'),
         '400': createCodedErrorResponse('A body that is not a JSON object, a missing or invalid URL, or the remote server returned 4xx (its status in `remoteStatus`).', URL_IMPORT_CODES[400]),
         '401': createProblemResponse('Authentication required.'),
         '403': createCodedErrorResponse('URL resolves to a private address.', ['address_blocked']),

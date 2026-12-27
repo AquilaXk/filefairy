@@ -1,10 +1,10 @@
 import {
   API_KEY_SCOPES,
   createCodedErrorResponse,
+  createDashboardForbiddenResponse,
   createErrorResponse,
   createJsonResponse,
   createPathParameter,
-  createProblemResponse,
   jsonBody,
   requireScope,
 } from '../shared';
@@ -19,6 +19,8 @@ export const keyPaths = {
       security: requireScope('*'),
       responses: {
         '200': { description: 'User API keys list.' },
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
       },
     },
     post: {
@@ -55,6 +57,8 @@ export const keyPaths = {
           'Terms of service not accepted (`terms_not_accepted`) or accepted in an earlier version (`terms_outdated`), or key settings out of range (`invalid_key_settings`).',
           ['terms_not_accepted', 'terms_outdated', 'invalid_key_settings']
         ),
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
         '409': createCodedErrorResponse(
           'The account holds the most active API keys it may (`key_limit_reached`); delete one and create the key again.',
           ['key_limit_reached']
@@ -74,7 +78,9 @@ export const keyPaths = {
       ],
       responses: {
         '200': { description: 'API key successfully deleted.' },
-        '404': { description: 'API key not found, already deleted, or not owned by the caller.' },
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
+        '404': createErrorResponse('API key not found, already deleted, or not owned by the caller.'),
       },
     },
     patch: {
@@ -99,7 +105,7 @@ export const keyPaths = {
         }),
         '400': createErrorResponse('Invalid field value.'),
         '401': createErrorResponse('Authentication required.'),
-        '403': createErrorResponse('API key lacks the admin wildcard (*) scope.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
         '404': createErrorResponse('API key not found, inactive, or owned by another user.'),
       },
     },
@@ -136,7 +142,7 @@ export const keyPaths = {
         }),
         '400': createErrorResponse('Invalid grace period.'),
         '401': createErrorResponse('Authentication required.'),
-        '403': createErrorResponse('API key lacks the admin wildcard (*) scope.'),
+        '403': createDashboardForbiddenResponse('API key lacks the admin wildcard (*) scope or sandbox key is not allowed on this endpoint.'),
         '404': createErrorResponse('API key not found or owned by another user.'),
       },
     },
@@ -181,6 +187,9 @@ export const keyPaths = {
             },
           },
         },
+        '401': createErrorResponse('Authentication required.'),
+        '403': createDashboardForbiddenResponse('Access denied.'),
+        '503': createErrorResponse('Account store temporarily unavailable.'),
       },
     },
   },
