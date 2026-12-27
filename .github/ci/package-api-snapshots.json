@@ -2348,7 +2348,7 @@
         ".": "./src/cli.mjs"
       },
       "binField": {
-        "filefairy": "./bin/filefairy.mjs"
+        "filefairy": "bin/filefairy.mjs"
       },
       "symbols": {
         "DEFAULT_BASE_URL": {

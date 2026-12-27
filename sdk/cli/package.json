@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "filefairy": "./bin/filefairy.mjs"
+    "filefairy": "bin/filefairy.mjs"
   },
   "exports": {
     ".": "./src/cli.mjs"

@@ -251,6 +251,12 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          pkg_name="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).name)")"
+          pkg_version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version)")"
+          if [ -n "$pkg_version" ] && [ "$(npm view "${pkg_name}@${pkg_version}" version --registry https://registry.npmjs.org/ 2>/dev/null || true)" = "$pkg_version" ]; then
+            echo "Skipping publish: ${pkg_name}@${pkg_version} is already published on npm."
+            exit 0
+          fi
           if [ -n "${NPM_TOKEN:-}" ]; then
             cfg="$(mktemp)"
             chmod 600 "$cfg"
@@ -303,6 +309,12 @@ jobs:
           # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          pkg_name="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).name)")"
+          pkg_version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version)")"
+          if [ -n "$pkg_version" ] && [ "$(npm view "${pkg_name}@${pkg_version}" version --registry https://registry.npmjs.org/ 2>/dev/null || true)" = "$pkg_version" ]; then
+            echo "Skipping publish: ${pkg_name}@${pkg_version} is already published on npm."
+            exit 0
+          fi
           if [ -n "${NPM_TOKEN:-}" ]; then
             cfg="$(mktemp)"
             chmod 600 "$cfg"
@@ -362,6 +374,12 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          pkg_name="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).name)")"
+          pkg_version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version)")"
+          if [ -n "$pkg_version" ] && [ "$(npm view "${pkg_name}@${pkg_version}" version --registry https://registry.npmjs.org/ 2>/dev/null || true)" = "$pkg_version" ]; then
+            echo "Skipping publish: ${pkg_name}@${pkg_version} is already published on npm."
+            exit 0
+          fi
           if [ -n "${NPM_TOKEN:-}" ]; then
             cfg="$(mktemp)"
             chmod 600 "$cfg"
@@ -421,6 +439,12 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          pkg_name="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).name)")"
+          pkg_version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version)")"
+          if [ -n "$pkg_version" ] && [ "$(npm view "${pkg_name}@${pkg_version}" version --registry https://registry.npmjs.org/ 2>/dev/null || true)" = "$pkg_version" ]; then
+            echo "Skipping publish: ${pkg_name}@${pkg_version} is already published on npm."
+            exit 0
+          fi
           if [ -n "${NPM_TOKEN:-}" ]; then
             cfg="$(mktemp)"
             chmod 600 "$cfg"
@@ -480,6 +504,12 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          pkg_name="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).name)")"
+          pkg_version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version)")"
+          if [ -n "$pkg_version" ] && [ "$(npm view "${pkg_name}@${pkg_version}" version --registry https://registry.npmjs.org/ 2>/dev/null || true)" = "$pkg_version" ]; then
+            echo "Skipping publish: ${pkg_name}@${pkg_version} is already published on npm."
+            exit 0
+          fi
           if [ -n "${NPM_TOKEN:-}" ]; then
             cfg="$(mktemp)"
             chmod 600 "$cfg"
@@ -539,6 +569,12 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          pkg_name="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).name)")"
+          pkg_version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version)")"
+          if [ -n "$pkg_version" ] && [ "$(npm view "${pkg_name}@${pkg_version}" version --registry https://registry.npmjs.org/ 2>/dev/null || true)" = "$pkg_version" ]; then
+            echo "Skipping publish: ${pkg_name}@${pkg_version} is already published on npm."
+            exit 0
+          fi
           if [ -n "${NPM_TOKEN:-}" ]; then
             cfg="$(mktemp)"
             chmod 600 "$cfg"

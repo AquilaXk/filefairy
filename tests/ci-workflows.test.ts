@@ -297,6 +297,7 @@ describe('the pull request workflow', () => {
     expect(sonarConfig).toContain('sonar.projectKey=AquilaXk_easyconvert');
     const sonarSources = sonarConfig.match(/^sonar\.sources=(.+)$/m)?.[1]?.split(',') ?? [];
     expect(sonarSources.length).toBeGreaterThan(0);
+    expect(sonarSources).toContain('packages/filefairy-mcp/src');
     for (const source of sonarSources) {
       expect(existsSync(path.join(ROOT, source)), `sonar.sources entry ${source} exists`).toBe(true);
     }
@@ -308,6 +309,10 @@ describe('the pull request workflow', () => {
     expect(sonarConfig).not.toContain(',app/**');
     expect(sonarConfig).toContain('sonar.qualitygate.wait=true');
     expect(sonarConfig).toContain('sonar.qualitygate.timeout=300');
+    expect(sonarConfig).toContain('sonar.scanner.connectTimeout=30');
+    expect(sonarConfig).toContain('sonar.scanner.socketTimeout=300');
+    expect(sonarConfig).toContain('sonar.scanner.responseTimeout=300');
+    expect(ci.jobs.coverage['timeout-minutes']).toBe(30);
     expect(sonarConfig).toContain('sonar.javascript.lcov.reportPaths=coverage/lcov.info');
     expect(sonarConfig).not.toContain('sonar.coverage.exclusions=**');
     expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria=e1,e2');
@@ -1630,8 +1635,70 @@ describe('the SDK publish workflow', () => {
       expect(job.permissions, jobName).toEqual({ contents: 'read', 'id-token': 'write' });
       const publishStep = job.steps.find((step) => (step.run ?? '').includes('npm publish'));
       expect(publishStep?.run, `${jobName}: npm publish command`).toContain('npm publish --provenance --access public');
+      expect(publishStep?.run, `${jobName}: idempotent npm view pre-check`).toContain('npm view "${pkg_name}@${pkg_version}" version --registry https://registry.npmjs.org/');
+      expect(publishStep!.run!.indexOf('npm view')).toBeLessThan(publishStep!.run!.indexOf('npm publish'));
     }
     const pushTags = (publishSdkWorkflow.on.push as { tags?: string[] } | undefined)?.tags ?? [];
     expect(pushTags).toEqual(expect.arrayContaining(['sdk-v*', 'packages-v*']));
+  });
+
+  it('skips npm publish cleanly when the package version is already published and publishes when absent', () => {
+    const cliJob = publishSdkWorkflow.jobs['publish-npm-cli'];
+    const publishStep = cliJob.steps.find((step) => (step.run ?? '').includes('npm publish'));
+    const script = publishStep?.run ?? '';
+    expect(script).not.toBe('');
+
+    const dir = mkdtempSync(path.join(tmpdir(), 'publish-sdk-idempotent-'));
+    try {
+      const binDir = path.join(dir, 'bin');
+      mkdirSync(binDir, { recursive: true });
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'filefairy-cli', version: '1.1.0' }));
+      const logFile = path.join(dir, 'npm.log');
+      const fakeNpm = path.join(binDir, 'npm');
+      writeFileSync(
+        fakeNpm,
+        [
+          '#!/bin/sh',
+          'printf "%s\\n" "$*" >> "$FAKE_NPM_LOG"',
+          'if [ "$1" = "view" ]; then',
+          '  if [ "$FAKE_PUBLISHED" = "match" ]; then printf "1.1.0\\n"; exit 0; fi',
+          '  if [ "$FAKE_PUBLISHED" = "empty" ]; then exit 0; fi',
+          '  exit 1',
+          'fi',
+          'exit 0',
+        ].join('\n'),
+        { mode: 0o755 }
+      );
+      const runCase = (mode: 'match' | 'empty' | 'missing') => {
+        writeFileSync(logFile, '');
+        const res = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${binDir}:${process.env.PATH ?? ''}`,
+            NPM_TOKEN: '',
+            FAKE_NPM_LOG: logFile,
+            FAKE_PUBLISHED: mode,
+          },
+        });
+        expect(res.status, res.stderr).toBe(0);
+        return { stdout: res.stdout, calls: readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean) };
+      };
+
+      const skipped = runCase('match');
+      expect(skipped.stdout).toContain('Skipping publish: filefairy-cli@1.1.0 is already published on npm.');
+      expect(skipped.calls).toEqual(['view filefairy-cli@1.1.0 version --registry https://registry.npmjs.org/']);
+
+      for (const mode of ['empty', 'missing'] as const) {
+        const published = runCase(mode);
+        expect(published.calls, mode).toEqual([
+          'view filefairy-cli@1.1.0 version --registry https://registry.npmjs.org/',
+          'publish --provenance --access public',
+        ]);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

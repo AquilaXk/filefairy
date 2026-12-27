@@ -98,13 +98,14 @@ const EXTRA_PROBE_FIXTURES: ReadonlyArray<{ id: string; format: string }> = [
   { id: 'tests/fixtures/ebooks/book-8bit.tcr', format: 'tcr' },
 ];
 
-/** The committed files that can stand in for a format, by registry id (excludes diversity/ negative & edge fixtures). */
+/** The committed files that can stand in for a format, by registry id (excludes diversity/ negative & edge fixtures and TypeScript scripts). */
 export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
   const found: SampleCandidate[] = [];
   for (const base of FIXTURE_ROOTS) {
     for (const file of walk(path.join(root, base))) {
       const rel = path.relative(root, file).split(path.sep).join('/');
       if (rel.startsWith('bench/corpus/diversity/')) continue;
+      if (rel.startsWith('bench/corpus/') && rel.toLowerCase().endsWith('.ts')) continue;
       const name = path.basename(file);
       const format = SLOT_FIXTURE_FORMATS[rel] ?? (NOT_A_SAMPLE.test(name) ? undefined : formatOfName(name));
       if (format === undefined) continue;
@@ -158,6 +159,18 @@ export const DAMAGED_PROBE_SAMPLES: ReadonlyMap<string, string> = new Map([
   ['fate-embedded-small.mp3', '0.54 s MP3 with an embedded cover picture; the duration gate uses the longer wc-chest-in-chak-language.mp3'],
   ['tika-testvorbis.ogg', '21.8 ms Vorbis metadata clip shorter than one MP3 frame (duration-ratio 0.6522); the probe uses wc-en-au-reach-around.ogg'],
   ['tika-testvorbis_coverart.ogg', '21.8 ms Vorbis cover-art metadata clip shorter than one MP3 frame (duration-ratio 0.6522); the probe uses wc-en-au-reach-around.ogg'],
+  ['tika-testwav.wav', '21.8 ms WAV metadata clip shorter than one MP3 frame (duration-ratio 0.4167); the probe uses wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav'],
+  ['cc-testaiff.aif', '21.8 ms AIFF metadata clip shorter than one MP3 frame (duration-ratio 0.4167)'],
+  ['tika-testau.au', '21.8 ms AU metadata clip shorter than one MP3 frame (duration-ratio 0.4167)'],
+  ['tika-testflac.oga', '21.8 ms Ogg FLAC metadata clip shorter than one MP3 frame (duration-ratio 0.4167)'],
+  ['tika-testopus.opus', '1 KB Opus metadata clip shorter than representative transcode framing (duration-ratio 0.4561 to 0.6081)'],
+  ['tika-testaacid3.aac', '2 KB AAC ID3 metadata clip shorter than representative transcode framing (duration-ratio 0.6900)'],
+  ['fate-wma-mega-weird-24bit.wma', 'broken 24-bit WMA test clip whose decoded duration collapses (duration-ratio 0.0025)'],
+  ['libsndfile-wav-ms-adpcm.wav', '0.425 s libsndfile MS-ADPCM test clip; the probe uses wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav'],
+  ['libsndfile-wav-ulaw.wav', '0.425 s libsndfile u-law test clip; the probe uses wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav'],
+  ['libsndfile-wav-pcm24.wav', '0.425 s libsndfile 24-bit PCM test clip; the probe uses wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav'],
+  ['libsndfile-wav-pcm32.wav', '0.425 s libsndfile 32-bit PCM test clip; the probe uses wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav'],
+  ['libsndfile-wav-float32.wav', '0.425 s libsndfile 32-bit float test clip; the probe uses wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav'],
 ]);
 
 export function corpusCandidates(manifest: CorpusManifest, excludeIds?: ReadonlySet<string>): SampleCandidate[] {

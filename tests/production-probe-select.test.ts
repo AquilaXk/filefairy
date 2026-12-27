@@ -286,6 +286,61 @@ describe('the choice of sample', () => {
     expect(index.get('vob')?.some((entry) => entry.id === 'ffs-title01-angle1.vob')).toBe(true);
   });
 
+  it('excludes ultra-short and broken audio clips, selects the clean WAV speech file, keeps healthy small clips, and skips bench/corpus TypeScript scripts', () => {
+    const excludedAudioClips = [
+      'tika-testwav.wav',
+      'cc-testaiff.aif',
+      'tika-testau.au',
+      'tika-testflac.oga',
+      'tika-testopus.opus',
+      'tika-testaacid3.aac',
+      'fate-wma-mega-weird-24bit.wma',
+      'libsndfile-wav-ms-adpcm.wav',
+      'libsndfile-wav-ulaw.wav',
+      'libsndfile-wav-pcm24.wav',
+      'libsndfile-wav-pcm32.wav',
+      'libsndfile-wav-float32.wav',
+    ] as const;
+    for (const id of excludedAudioClips) {
+      expect(DAMAGED_PROBE_SAMPLES.has(id), id).toBe(true);
+    }
+
+    const excluded = new Set(readKnownRefusals().filter((entry) => entry.target === undefined).map((entry) => entry.file));
+    const corpus = corpusCandidates(readManifest(), excluded);
+    const fixtures = fixtureCandidates();
+    const corpusIds = new Set(corpus.map((entry) => entry.id));
+    for (const id of excludedAudioClips) {
+      expect(corpusIds.has(id), `excluded clip ${id}`).toBe(false);
+    }
+
+    const all = [...corpus, ...fixtures];
+    const daily = indexCandidates(all, 'daily');
+    const weekly = indexCandidates(all, 'weekly');
+
+    expect(daily.get('wav')?.[0]?.id).toBe('wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav');
+    expect(weekly.get('wav')?.[0]?.id).toBe('wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav');
+    expect(weekly.get('wave')?.[0]?.id).toBe('wc-ll-q117707514-oci-whistled-univ-c64-mutilar.wav');
+
+    for (const format of ['aif', 'au', 'oga', 'opus', 'aac', 'wma'] as const) {
+      const top = weekly.get(format)?.[0];
+      expect(top, `${format} fallback sample`).toBeDefined();
+      expect(DAMAGED_PROBE_SAMPLES.has(top!.id), `${format} top must not be excluded`).toBe(false);
+    }
+
+    // Healthy small audio clips must stay selected.
+    expect(weekly.get('amr')?.[0]?.id).toBe('tika-testamr-wb.amr');
+    expect(weekly.get('mka')?.[0]?.id).toBe('fate-flac_channel_layouts.mka');
+    expect(weekly.get('m4a')?.[0]?.id).toBe('fate-102400samples_qt-lc-aac.m4a');
+    expect(weekly.get('ogg')?.[0]?.id).toBe('wc-en-au-reach-around.ogg');
+    expect(weekly.get('mp3')?.[0]?.id).toBe('wc-chest-in-chak-language.mp3');
+
+    // TypeScript source scripts under bench/corpus/ must never be indexed as MPEG-TS candidates.
+    const tsFixtures = fixtures.filter((entry) => entry.format === 'ts');
+    expect(tsFixtures.some((entry) => entry.id.startsWith('bench/corpus/'))).toBe(false);
+    expect(tsFixtures.map((entry) => entry.id)).toContain('tests/fixtures/golden/media/golden-clip.ts');
+    expect(weekly.get('ts')?.some((entry) => entry.id.startsWith('bench/corpus/'))).toBe(false);
+  });
+
   it('chooses a convertable sample for DWT and leaves the blank templates out of the probe', () => {
     const index = indexCandidates(corpusCandidates(readManifest()), 'weekly');
     for (const blank of ['autocad-mcp-ansi-b-mech.dwt', 'autocad-mcp-ansi-d-arch.dwt', 'autocad-mcp-iso-a1-arch.dwt']) {
