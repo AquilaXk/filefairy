@@ -7147,6 +7147,7 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": string;
+                    "*/*": string;
                 };
             };
             /** @description Cached or matching output has not changed (`If-None-Match` matched). */

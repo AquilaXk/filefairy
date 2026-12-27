@@ -910,6 +910,15 @@ describe('openapi-contract offline validator & passive observer', () => {
         });
         expect(stored.valid, `storage ${status} ${mime}: ${stored.errors.join('; ')}`).toBe(true);
       }
+
+      const signedRun = validateResponseAgainstOpenApi(contract, {
+        method: 'GET',
+        path: '/api/v1/signed-urls/surl_1/run?sig=abc',
+        status: 200,
+        contentType: mime,
+        body: Buffer.from([0x01, 0x02, 0x03]),
+      });
+      expect(signedRun.valid, `signed-urls run ${mime}: ${signedRun.errors.join('; ')}`).toBe(true);
     }
 
     // 2. Exact application/json on POST /api/v1/convert still wins over */* and validates ConversionResponse strictly
