@@ -1,0 +1,405 @@
+import type { DecodedLine, OnnxCropStrip, OnnxRuntime, OrtSession } from './ocr-onnx';
+
+/**
+ * Clean-room Arabic embedded Western digit rescue via the already-shipped English recognizer (`rec-eng.onnx`).
+ *
+ * The PP-OCRv5 mobile Arabic recognizer (`arabic_PP-OCRv5_rec_mobile.onnx`) suppresses Western ASCII digits (`0-9`) inside
+ * mixed Arabic RTL lines to CTC blank due to contextual sequence bias, while decoding standalone numbers cleanly.
+ *
+ * Algorithm:
+ * 1. Reuse each line's per-column ink profile (`columnInk`) to detect dense, contiguous unconsumed ink islands outside the
+ *    step coverage of emitted Arabic characters (pure Arabic and Arabic-Indic lines yield 0 islands -> 0 ms overhead and
+ *    never load `rec-eng.onnx`).
+ * 2. Slice each island `[start - 8, end + 8]` directly from the existing planar `Float32Array` strip (no RGB re-crop) and
+ *    run all page islands in batched inference through `rec-eng.onnx`.
+ * 3. Apply a strict fail-closed numeric accept guard (`/^[0-9]+(?:[.,:/-][0-9]+)*%?$/`, length 1..24, confidence >= 0.85,
+ *    minimum per-character probability >= 0.70) so diacritics, punctuation, Arabic-Indic numerals, or noise are silently
+ *    discarded with zero hallucinated insertions.
+ * 4. Map accepted sub-strip steps back to parent line steps and splice them with explicit word-boundary spaces BEFORE
+ *    `wordSpans` and `normalizeVisualRtlLineBlock`, preserving forward LTR digit order and pixel-accurate word bboxes.
+ */
+
+const STRIP_HEIGHT = 48;
+const LINE_END_MARGIN_SHARE = 0.3;
+const INK_COLUMN_MIN_PIXELS = 2;
+
+/** Maximum blank micro-gap (as a share of strip height) bridged inside a single numeric island (~8 px). */
+export const ARABIC_DIGIT_BRIDGE_GAP_SHARE = 0.18;
+/** Minimum island width (as a share of strip height, ~21.6 px) to exclude lone diacritics and dots. */
+export const ARABIC_DIGIT_MIN_WIDTH_SHARE = 0.45;
+/** Minimum ink pixels in a column to count as a dense column inside an island. */
+export const ARABIC_DIGIT_MIN_COLUMN_INK = 3;
+/** Minimum fraction of columns in an island that must satisfy `ARABIC_DIGIT_MIN_COLUMN_INK`. */
+export const ARABIC_DIGIT_MIN_DENSE_COLUMN_SHARE = 0.5;
+/** Minimum peak column ink height (as a share of strip height, 12 px) to exclude horizontal rules/underscores. */
+export const ARABIC_DIGIT_MIN_PEAK_INK_SHARE = 0.25;
+/** Horizontal context padding (in strip columns) added around each sliced island for `rec-eng.onnx`. */
+export const ARABIC_DIGIT_SLICE_PAD_PX = 8;
+/** Minimum mean confidence required to accept a rescued Western numeric token. */
+export const ARABIC_DIGIT_MIN_CONFIDENCE = 0.85;
+/** Minimum per-character CTC probability required for every non-space character in a rescued token. */
+export const ARABIC_DIGIT_MIN_CHAR_PROB = 0.7;
+/** Maximum character length of an accepted numeric rescue token. */
+export const ARABIC_DIGIT_MAX_LENGTH = 24;
+/** Upper bound on candidate ink islands inspected per line. */
+export const MAX_ARABIC_DIGIT_ISLANDS_PER_LINE = 8;
+/** Upper bound on candidate ink islands batched across an entire page. */
+export const MAX_ARABIC_DIGIT_ISLANDS_PER_PAGE = 64;
+/** Strict Western numeric token grammar (integers, decimals, grouped thousands, dates, ratios, optional `%`). */
+export const STRICT_WESTERN_NUMERIC_PATTERN = /^[0-9]+(?:[.,:/-][0-9]+)*%?$/;
+
+const MIN_PROTECT_RADIUS_PX = 4;
+const MAX_PROTECT_RADIUS_PX = 14;
+const PITCH_RADIUS_SHARE = 0.35;
+
+export interface InkIsland {
+  /** Inclusive left strip column of the unconsumed ink island. */
+  start: number;
+  /** Exclusive right strip column of the unconsumed ink island. */
+  end: number;
+}
+
+export interface SlicedStrip {
+  data: Float32Array;
+  width: number;
+  sliceStart: number;
+}
+
+export interface RescuedDigitIsland {
+  sliceStart: number;
+  sliceWidth: number;
+  decoded: DecodedLine;
+}
+
+function estimateProtectionRadiusPx(line: DecodedLine, stripWidth: number): number {
+  const pitches: number[] = [];
+  for (let i = 1; i < line.chars.length; i++) {
+    const prev = line.chars[i - 1];
+    const curr = line.chars[i];
+    if (prev.char !== ' ' && curr.char !== ' ') {
+      const gapPx = ((curr.step - prev.step) / line.steps) * stripWidth;
+      if (gapPx > 0 && gapPx <= STRIP_HEIGHT * 1.2) pitches.push(gapPx);
+    }
+  }
+  pitches.sort((a, b) => a - b);
+  const pitchPx = pitches.length > 0 ? pitches[(pitches.length - 1) >> 1] : STRIP_HEIGHT * 0.5;
+  return Math.min(MAX_PROTECT_RADIUS_PX, Math.max(MIN_PROTECT_RADIUS_PX, PITCH_RADIUS_SHARE * pitchPx));
+}
+
+function buildConsumedColumnMask(line: DecodedLine, stripWidth: number): Uint8Array {
+  const consumed = new Uint8Array(stripWidth);
+  if (line.chars.length === 0 || line.steps <= 0) return consumed;
+  const radius = estimateProtectionRadiusPx(line, stripWidth);
+  for (const ch of line.chars) {
+    if (/^\s*$/.test(ch.char)) continue;
+    const cx = ((ch.step + 0.5) / line.steps) * stripWidth;
+    const x0 = Math.max(0, Math.floor(cx - radius));
+    const x1 = Math.min(stripWidth - 1, Math.ceil(cx + radius));
+    for (let x = x0; x <= x1; x++) consumed[x] = 1;
+  }
+  return consumed;
+}
+
+function passesIslandDensityGate(columnInk: Int32Array, start: number, end: number): boolean {
+  const spanWidth = end - start;
+  if (spanWidth < ARABIC_DIGIT_MIN_WIDTH_SHARE * STRIP_HEIGHT) return false;
+  let denseCols = 0;
+  let maxInk = 0;
+  for (let x = start; x < end; x++) {
+    const ink = columnInk[x];
+    if (ink >= ARABIC_DIGIT_MIN_COLUMN_INK) denseCols++;
+    if (ink > maxInk) maxInk = ink;
+  }
+  return denseCols >= ARABIC_DIGIT_MIN_DENSE_COLUMN_SHARE * spanWidth && maxInk >= ARABIC_DIGIT_MIN_PEAK_INK_SHARE * STRIP_HEIGHT;
+}
+
+/**
+ * Scans unconsumed columns inside `[margin, stripWidth - margin)` for dense, contiguous ink islands that may represent
+ * Western digits suppressed to CTC blank by the Arabic recognizer.
+ */
+export function detectUnconsumedInkIslands(
+  line: DecodedLine,
+  columnInk: Int32Array,
+  stripWidth: number,
+  maxIslands: number = MAX_ARABIC_DIGIT_ISLANDS_PER_LINE
+): InkIsland[] {
+  if (stripWidth <= 0 || line.steps <= 0 || maxIslands <= 0) return [];
+  const margin = Math.round(LINE_END_MARGIN_SHARE * STRIP_HEIGHT);
+  const lo = Math.max(0, Math.min(stripWidth, margin));
+  const hi = Math.max(lo, stripWidth - margin);
+  if (hi - lo < ARABIC_DIGIT_MIN_WIDTH_SHARE * STRIP_HEIGHT) return [];
+
+  const consumed = buildConsumedColumnMask(line, stripWidth);
+  const bridgeGap = Math.floor(ARABIC_DIGIT_BRIDGE_GAP_SHARE * STRIP_HEIGHT);
+  const islands: InkIsland[] = [];
+
+  let x = lo;
+  while (x < hi && islands.length < maxIslands) {
+    if (consumed[x] !== 0 || columnInk[x] < INK_COLUMN_MIN_PIXELS) {
+      x++;
+      continue;
+    }
+    const start = x;
+    let end = x + 1;
+    let gap = 0;
+    x++;
+    while (x < hi && consumed[x] === 0) {
+      if (columnInk[x] >= INK_COLUMN_MIN_PIXELS) {
+        end = x + 1;
+        gap = 0;
+      } else {
+        gap++;
+        if (gap > bridgeGap) break;
+      }
+      x++;
+    }
+    if (passesIslandDensityGate(columnInk, start, end)) {
+      islands.push({ start, end });
+    }
+  }
+  return islands;
+}
+
+/** Slices columns `[start - pad, end + pad]` directly from an existing planar `3 x 48 x stripWidth` strip. */
+export function slicePlanarStrip(
+  strip: Float32Array,
+  stripWidth: number,
+  start: number,
+  end: number,
+  padPx: number = ARABIC_DIGIT_SLICE_PAD_PX
+): SlicedStrip {
+  const sliceStart = Math.max(0, start - padPx);
+  const sliceEnd = Math.min(stripWidth, end + padPx);
+  const width = Math.max(1, sliceEnd - sliceStart);
+  const srcPlane = STRIP_HEIGHT * stripWidth;
+  const dstPlane = STRIP_HEIGHT * width;
+  const data = new Float32Array(3 * dstPlane);
+  for (let c = 0; c < 3; c++) {
+    const srcCh = c * srcPlane;
+    const dstCh = c * dstPlane;
+    for (let y = 0; y < STRIP_HEIGHT; y++) {
+      const srcRow = srcCh + y * stripWidth + sliceStart;
+      data.set(strip.subarray(srcRow, srcRow + width), dstCh + y * width);
+    }
+  }
+  return { data, width, sliceStart };
+}
+
+/** Fail-closed numeric accept guard rejecting non-numeric tokens, Arabic bleed, or uncertain decodings. */
+export function isAcceptedWesternNumericRescue(decoded: DecodedLine): boolean {
+  const trimmed = decoded.text.trim();
+  if (trimmed.length === 0 || trimmed.length > ARABIC_DIGIT_MAX_LENGTH) return false;
+  if (!STRICT_WESTERN_NUMERIC_PATTERN.test(trimmed)) return false;
+  if (decoded.confidence < ARABIC_DIGIT_MIN_CONFIDENCE) return false;
+  const nonSpace = decoded.chars.filter((c) => !/^\s*$/.test(c.char));
+  if (nonSpace.length === 0) return false;
+  let probSum = 0;
+  for (const ch of nonSpace) {
+    if (ch.probability < ARABIC_DIGIT_MIN_CHAR_PROB) return false;
+    probSum += ch.probability;
+  }
+  return probSum / nonSpace.length >= ARABIC_DIGIT_MIN_CONFIDENCE;
+}
+
+interface TaggedChar {
+  char: DecodedLine['chars'][number];
+  islandId: number;
+  order: number;
+}
+
+function buildIslandTaggedChars(
+  parentSteps: number,
+  stripWidth: number,
+  rescuedIslands: readonly RescuedDigitIsland[]
+): TaggedChar[] {
+  const out: TaggedChar[] = [];
+  for (let islandIdx = 0; islandIdx < rescuedIslands.length; islandIdx++) {
+    const { sliceStart, sliceWidth, decoded } = rescuedIslands[islandIdx];
+    const nonSpace = decoded.chars.filter((c) => !/^\s*$/.test(c.char));
+    let lastStep = -1;
+    for (let i = 0; i < nonSpace.length; i++) {
+      const ch = nonSpace[i];
+      const subCol = sliceStart + ((ch.step + 0.5) / Math.max(1, decoded.steps)) * sliceWidth;
+      let parentStep = Math.max(0, Math.min(parentSteps - 1, Math.round((subCol / stripWidth) * parentSteps)));
+      if (parentStep < lastStep) parentStep = lastStep;
+      lastStep = parentStep;
+      out.push({
+        char: {
+          char: ch.char,
+          step: parentStep,
+          probability: ch.probability,
+          spaceBefore: i === 0 ? 1.0 : 0,
+        },
+        islandId: islandIdx + 1,
+        order: i,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Splices accepted numeric rescue tokens into `parent.chars` at their mapped strip steps, inserting explicit space
+ * separators at island boundaries so `wordSpans` and `normalizeVisualRtlLineBlock` emit standalone LTR numeric words.
+ */
+export function spliceRescuedDigitsIntoLine(
+  parent: DecodedLine,
+  stripWidth: number,
+  rescuedIslands: readonly RescuedDigitIsland[]
+): DecodedLine {
+  if (rescuedIslands.length === 0 || parent.steps <= 0 || stripWidth <= 0) return parent;
+  const tagged: TaggedChar[] = parent.chars.map((char, order) => ({ char, islandId: 0, order }));
+  for (const item of buildIslandTaggedChars(parent.steps, stripWidth, rescuedIslands)) {
+    tagged.push(item);
+  }
+  tagged.sort((a, b) => a.char.step - b.char.step || a.islandId - b.islandId || a.order - b.order);
+
+  const merged: DecodedLine['chars'] = [];
+  let probSum = 0;
+  for (let i = 0; i < tagged.length; i++) {
+    const curr = tagged[i];
+    if (i > 0) {
+      const prev = tagged[i - 1];
+      const crossesIslandBoundary = prev.islandId !== curr.islandId;
+      if (crossesIslandBoundary && !/^\s*$/.test(prev.char.char) && !/^\s*$/.test(curr.char.char)) {
+        const spaceProb = Math.min(prev.char.probability, curr.char.probability);
+        merged.push({
+          char: ' ',
+          step: Math.round((prev.char.step + curr.char.step) / 2),
+          probability: spaceProb,
+          spaceBefore: 0,
+        });
+        probSum += spaceProb;
+      }
+    }
+    merged.push(curr.char);
+    probSum += curr.char.probability;
+  }
+  const confidence = merged.length === 0 ? 0 : probSum / merged.length;
+  return {
+    text: merged.map((c) => c.char).join(''),
+    confidence,
+    chars: merged,
+    steps: parent.steps,
+  };
+}
+
+export interface ArabicDigitRescueRecognizer {
+  session: OrtSession;
+  characters: readonly string[];
+  spaceClass: number;
+}
+
+export interface ArabicDigitRescueParams {
+  ort: OnnxRuntime;
+  crops: readonly OnnxCropStrip[];
+  lines: Map<number, DecodedLine>;
+  measureColumnInk: (strip: Float32Array, width: number) => Int32Array;
+  groupBatches: (crops: readonly { width: number }[]) => number[][];
+  decodeCtc: (
+    probabilities: ArrayLike<number>,
+    offset: number,
+    steps: number,
+    classes: number,
+    characters: readonly string[],
+    precomputedSpaceClass?: number
+  ) => DecodedLine;
+  loadEngRecognizer: () => Promise<ArabicDigitRescueRecognizer | null>;
+  signal?: AbortSignal;
+}
+
+interface PendingIsland {
+  lineIndex: number;
+  slice: SlicedStrip;
+}
+
+function collectPendingPageIslands(
+  crops: readonly OnnxCropStrip[],
+  lines: ReadonlyMap<number, DecodedLine>,
+  measureColumnInk: (strip: Float32Array, width: number) => Int32Array
+): PendingIsland[] {
+  const pending: PendingIsland[] = [];
+  for (let lineIndex = 0; lineIndex < crops.length && pending.length < MAX_ARABIC_DIGIT_ISLANDS_PER_PAGE; lineIndex++) {
+    const line = lines.get(lineIndex);
+    if (!line) continue;
+    const crop = crops[lineIndex];
+    const columnInk = crop.columnInk ?? measureColumnInk(crop.data, crop.width);
+    const remaining = MAX_ARABIC_DIGIT_ISLANDS_PER_PAGE - pending.length;
+    const perLineCap = Math.min(MAX_ARABIC_DIGIT_ISLANDS_PER_LINE, remaining);
+    const islands = detectUnconsumedInkIslands(line, columnInk, crop.width, perLineCap);
+    for (const island of islands) {
+      pending.push({
+        lineIndex,
+        slice: slicePlanarStrip(crop.data, crop.width, island.start, island.end),
+      });
+    }
+  }
+  return pending;
+}
+
+function packIslandBatch(slices: readonly SlicedStrip[], batch: readonly number[], batchWidth: number): Float32Array {
+  if (batch.length === 1) return slices[batch[0]].data;
+  const plane = STRIP_HEIGHT * batchWidth;
+  const data = new Float32Array(batch.length * 3 * plane);
+  for (let slot = 0; slot < batch.length; slot++) {
+    const slice = slices[batch[slot]];
+    const cw = slice.width;
+    const cPlane = STRIP_HEIGHT * cw;
+    const slotBase = slot * 3 * plane;
+    for (let c = 0; c < 3; c++) {
+      const srcCh = c * cPlane;
+      const dstCh = slotBase + c * plane;
+      for (let v = 0; v < STRIP_HEIGHT; v++) {
+        data.set(slice.data.subarray(srcCh + v * cw, srcCh + (v + 1) * cw), dstCh + v * batchWidth);
+      }
+    }
+  }
+  return data;
+}
+
+/**
+ * Runs zero-overhead unconsumed-ink-island numeric rescue across all lines of an Arabic page.
+ * Pure Arabic and Arabic-Indic pages produce zero islands and never load `rec-eng.onnx`.
+ */
+export async function rescueArabicEmbeddedDigits(params: ArabicDigitRescueParams): Promise<void> {
+  const { ort, crops, lines, measureColumnInk, groupBatches, decodeCtc, loadEngRecognizer, signal } = params;
+  const pending = collectPendingPageIslands(crops, lines, measureColumnInk);
+  if (pending.length === 0) return;
+
+  const engRecognizer = await loadEngRecognizer();
+  if (!engRecognizer) return;
+
+  const slices = pending.map((p) => p.slice);
+  const batches = groupBatches(slices);
+  const acceptedByLine = new Map<number, RescuedDigitIsland[]>();
+
+  for (const batch of batches) {
+    signal?.throwIfAborted();
+    const batchWidth = slices[batch[batch.length - 1]].width;
+    const data = packIslandBatch(slices, batch, batchWidth);
+    const output = await engRecognizer.session.run({
+      [engRecognizer.session.inputNames[0]]: new ort.Tensor('float32', data, [batch.length, 3, STRIP_HEIGHT, batchWidth]),
+    });
+    const logits = Object.values(output)[0];
+    const [, steps, classes] = logits.dims;
+    for (let slot = 0; slot < batch.length; slot++) {
+      const pendingIndex = batch[slot];
+      const item = pending[pendingIndex];
+      const ownSteps = Math.max(1, Math.min(steps, Math.ceil((item.slice.width / batchWidth) * steps)));
+      const decoded = decodeCtc(logits.data, slot * steps * classes, ownSteps, classes, engRecognizer.characters, engRecognizer.spaceClass);
+      if (!isAcceptedWesternNumericRescue(decoded)) continue;
+      let list = acceptedByLine.get(item.lineIndex);
+      if (!list) {
+        list = [];
+        acceptedByLine.set(item.lineIndex, list);
+      }
+      list.push({ sliceStart: item.slice.sliceStart, sliceWidth: item.slice.width, decoded });
+    }
+  }
+
+  for (const [lineIndex, rescued] of acceptedByLine) {
+    const parent = lines.get(lineIndex);
+    if (!parent) continue;
+    lines.set(lineIndex, spliceRescuedDigitsIntoLine(parent, crops[lineIndex].width, rescued));
+  }
+}

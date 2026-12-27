@@ -5,6 +5,11 @@ import { availableCpus } from '../workers/available-cpus';
 import { OcrEngineUnavailableError } from '../types';
 import { OCR_SMALL_CROP_MAX_HEIGHT_PX } from './ocr-config';
 import type { OcrGeometry } from './ocr-geometry';
+import {
+  classifyAndReorientSuspectLines,
+  ONNX_OCR_CLS_FILE,
+} from './ocr-onnx-cls';
+import { rescueArabicEmbeddedDigits } from './ocr-onnx-arabic-digits';
 import { sortLineBlocksTopological, type OcrLineBlock, type OcrResult, type OcrWord } from './ocr-pdf-combiner';
 
 /**
@@ -73,12 +78,14 @@ const SPACE_PROBABILITY_WITH_GAP = 0.003;
 /** A run of ink-free columns at least this share of the strip height wide is a gap between words. */
 const GAP_MIN_HEIGHT_SHARE = 0.25;
 
+export { ONNX_OCR_CLS_FILE };
+
 /** The part of onnxruntime this module uses; the package is loaded by name so that its absence is a typed error. */
-interface OrtTensor {
+export interface OrtTensor {
   readonly data: ArrayLike<number>;
   readonly dims: readonly number[];
 }
-interface OrtSession {
+export interface OrtSession {
   readonly inputNames: readonly string[];
   run(feeds: Record<string, OrtTensor>): Promise<Record<string, OrtTensor>>;
   release?(): Promise<void>;
@@ -86,6 +93,13 @@ interface OrtSession {
 export interface OnnxRuntime {
   InferenceSession: { create(file: string, options: Record<string, unknown>): Promise<OrtSession> };
   Tensor: new (type: 'float32', data: Float32Array, dims: number[]) => OrtTensor;
+}
+
+/** One cropped recognizer strip (`3 x 48 x width` planar floats in `[-1, 1]`) and its optional cached column ink counts. */
+export interface OnnxCropStrip {
+  data: Float32Array;
+  width: number;
+  columnInk: Int32Array | null;
 }
 
 const ONNX_RUNTIME_PACKAGE: string = 'onnxruntime-node';
@@ -676,7 +690,7 @@ export function decodeCtc(
 }
 
 /** Number of ink pixels in each column of a planar strip, adapting automatically to dark-on-light and light-on-dark polarity. */
-function darkPixelsPerColumn(strip: Float32Array, width: number): Int32Array {
+export function darkPixelsPerColumn(strip: Float32Array, width: number): Int32Array {
   const plane = RECOGNIZER_HEIGHT * width;
   const plane2 = plane * 2;
   const grey = new Float32Array(plane);
@@ -887,6 +901,9 @@ export function normalizeVisualRtlWord(token: string): string {
           break;
         }
       }
+      if (end < chars.length && chars[end] === '%' && /[0-9]/.test(chars[end - 1])) {
+        end++;
+      }
       units.push(chars.slice(i, end).join(''));
       i = end;
     } else {
@@ -934,16 +951,37 @@ function joinRowLineBlocks(parts: readonly OcrLineBlock[], isRtlRecognizer: bool
   };
 }
 
+function normalizeAngleRadians(angle: number): number {
+  let normalized = angle;
+  while (normalized > Math.PI) normalized -= 2 * Math.PI;
+  while (normalized <= -Math.PI) normalized += 2 * Math.PI;
+  return normalized;
+}
+
 /**
  * Builds the line block of one recognized box: words with their own boxes, the baseline along the box's lower edge. `box` is the strip the
  * line was read from, which `widenLineEnds` made longer than the detector's box; the line's own box, baseline and row height are those of
- * `layoutBox` (the detector's), so that the reading order does not depend on the margin.
+ * `layoutBox` (the detector's), so that the reading order does not depend on the margin. When `flipped180` is true, the strip was rotated
+ * 180 degrees before recognition so word spans, baseline, and angle rotate by `Math.PI` to stay pixel-accurate on the page.
  */
-export function buildLineBlock(box: RotatedBox, line: DecodedLine, imageWidth: number, imageHeight: number, layoutBox: RotatedBox = box): OcrLineBlock | null {
+export function buildLineBlock(
+  box: RotatedBox,
+  line: DecodedLine,
+  imageWidth: number,
+  imageHeight: number,
+  layoutBox: RotatedBox = box,
+  flipped180: boolean = false
+): OcrLineBlock | null {
   const spans = wordSpans(line).filter((w) => w.text.length > 0);
   if (spans.length === 0) return null;
-  const orientedBox = orientCropBox(box);
-  const orientedLayout = orientCropBox(layoutBox);
+  const baseOrientedBox = orientCropBox(box);
+  const baseOrientedLayout = orientCropBox(layoutBox);
+  const orientedBox = flipped180
+    ? { ...baseOrientedBox, angle: normalizeAngleRadians(baseOrientedBox.angle + Math.PI) }
+    : baseOrientedBox;
+  const orientedLayout = flipped180
+    ? { ...baseOrientedLayout, angle: normalizeAngleRadians(baseOrientedLayout.angle + Math.PI) }
+    : baseOrientedLayout;
   const clampBox = (b: { x: number; y: number; width: number; height: number }) => {
     const x = Math.max(0, Math.min(imageWidth, b.x));
     const y = Math.max(0, Math.min(imageHeight, b.y));
@@ -1059,6 +1097,8 @@ interface LoadedRecognizer {
 interface LoadedModels {
   ort: OnnxRuntime;
   detector: OrtSession;
+  /** Optional 180-degree line orientation classifier (`cls.onnx`), loaded lazily only when a page has suspect lines. */
+  classifier: Promise<OrtSession | null> | null;
   /** Recognizers are loaded when a page first asks for one: a helper that reads Korean never pays for the English model. */
   recognizers: Map<OnnxRecognizer, Promise<LoadedRecognizer>>;
   recognizerOptions: Record<string, unknown>;
@@ -1128,6 +1168,32 @@ async function recognizerOf(models: LoadedModels, kind: OnnxRecognizer): Promise
   }
 }
 
+/** Optional 180-degree classifier (`cls.onnx`), loaded lazily on first suspect line; returns null when absent. */
+function classifierOf(models: LoadedModels): Promise<OrtSession | null> {
+  if (models.classifier) return models.classifier;
+  const file = path.join(models.modelDir, ONNX_OCR_CLS_FILE);
+  if (!fs.existsSync(file)) return Promise.resolve(null);
+  const entry = models.ort.InferenceSession.create(file, models.recognizerOptions).catch(() => null);
+  models.classifier = entry;
+  void entry.then((session) => {
+    if (session === null && models.classifier === entry) models.classifier = null;
+  });
+  return entry;
+}
+
+/** Optional English recognizer loader for Arabic embedded Western digit rescue; returns null if `rec-eng.onnx` is absent. */
+async function optionalEngRecognizerOf(models: LoadedModels): Promise<LoadedRecognizer | null> {
+  const files = ONNX_RECOGNIZER_FILES.eng;
+  if (!fs.existsSync(path.join(models.modelDir, files.model)) || !fs.existsSync(path.join(models.modelDir, files.dictionary))) {
+    return null;
+  }
+  try {
+    return await recognizerOf(models, 'eng');
+  } catch {
+    return null;
+  }
+}
+
 async function loadDetector(modelDir: string, threads: number, runtime?: OnnxRuntime): Promise<LoadedModels> {
   const key = `${modelDir}|${threads}`;
   if (loaded) {
@@ -1150,7 +1216,7 @@ async function loadDetector(modelDir: string, threads: number, runtime?: OnnxRun
   const recognizerOptions = { ...baseOptions, enableCpuMemArena: true, enableMemPattern: false };
   const promise = (async (): Promise<LoadedModels> => {
     const detector = await ort.InferenceSession.create(detectorFile, detectorOptions);
-    return { ort, detector, recognizers: new Map(), recognizerOptions, modelDir, key };
+    return { ort, detector, classifier: null, recognizers: new Map(), recognizerOptions, modelDir, key };
   })();
   loaded = promise;
   try {
@@ -1174,9 +1240,14 @@ export async function releaseOnnxOcr(): Promise<void> {
   loaded = null;
   if (!current) return;
   try {
-    const { detector, recognizers } = await current;
-    const sessions = await Promise.allSettled([...recognizers.values()]);
-    await Promise.all([detector.release?.(), ...sessions.flatMap((r) => (r.status === 'fulfilled' ? [r.value.session.release?.()] : []))]);
+    const { detector, classifier, recognizers } = await current;
+    const [clsSettled, ...sessions] = await Promise.allSettled([classifier ?? Promise.resolve(null), ...recognizers.values()]);
+    const clsRelease = clsSettled.status === 'fulfilled' && clsSettled.value ? [clsSettled.value.release?.()] : [];
+    await Promise.all([
+      detector.release?.(),
+      ...clsRelease,
+      ...sessions.flatMap((r) => (r.status === 'fulfilled' ? [r.value.session.release?.()] : [])),
+    ]);
   } catch {
     // a load that failed holds nothing to release
   }
@@ -1245,6 +1316,62 @@ export interface OnnxPageInput {
   geometry?: OcrGeometry;
 }
 
+interface RecognizeCropsParams {
+  ort: OnnxRuntime;
+  recognizer: LoadedRecognizer;
+  crops: readonly OnnxCropStrip[];
+  indices: readonly number[];
+  recoverLineSpaces: boolean;
+  signal?: AbortSignal;
+}
+
+function packCropBatch(crops: readonly OnnxCropStrip[], batchIndices: readonly number[], batchWidth: number): Float32Array {
+  if (batchIndices.length === 1) return crops[batchIndices[0]].data;
+  const plane = RECOGNIZER_HEIGHT * batchWidth;
+  const data = new Float32Array(batchIndices.length * 3 * plane);
+  batchIndices.forEach((index, slot) => {
+    const crop = crops[index];
+    const cw = crop.width;
+    const cPlane = RECOGNIZER_HEIGHT * cw;
+    const slotBase = slot * 3 * plane;
+    for (let c = 0; c < 3; c++) {
+      const srcCh = c * cPlane;
+      const dstCh = slotBase + c * plane;
+      for (let v = 0; v < RECOGNIZER_HEIGHT; v++) {
+        data.set(crop.data.subarray(srcCh + v * cw, srcCh + (v + 1) * cw), dstCh + v * batchWidth);
+      }
+    }
+  });
+  return data;
+}
+
+async function recognizeCropIndices(params: RecognizeCropsParams): Promise<Map<number, DecodedLine>> {
+  const { ort, recognizer, crops, indices, recoverLineSpaces, signal } = params;
+  const lines = new Map<number, DecodedLine>();
+  if (indices.length === 0) return lines;
+  const subCrops = indices.map((i) => crops[i]);
+  const batches = groupRecognizerBatches(subCrops);
+  for (const localBatch of batches) {
+    signal?.throwIfAborted();
+    const batch = localBatch.map((pos) => indices[pos]);
+    const batchWidth = crops[batch[batch.length - 1]].width;
+    const data = packCropBatch(crops, batch, batchWidth);
+    const output = await recognizer.session.run({
+      [recognizer.session.inputNames[0]]: new ort.Tensor('float32', data, [batch.length, 3, RECOGNIZER_HEIGHT, batchWidth]),
+    });
+    const logits = Object.values(output)[0];
+    const [, steps, classes] = logits.dims;
+    batch.forEach((index, slot) => {
+      // Only the steps of the line's own width are read; the zero padding after it would decode to blanks anyway.
+      const crop = crops[index];
+      const own = Math.max(1, Math.min(steps, Math.ceil((crop.width / batchWidth) * steps)));
+      const decoded = decodeCtc(logits.data, slot * steps * classes, own, classes, recognizer.characters, recognizer.spaceClass);
+      lines.set(index, recoverLineSpaces ? recoverSpaces(decoded, crop.data, crop.width, crop.columnInk) : decoded);
+    });
+  }
+  return lines;
+}
+
 /** Recognizes a page that `prepareOnnxInput` (ocr-onnx-input.ts) made; this is what the helper process runs. */
 export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrOptions = {}): Promise<OcrResult> {
   const modelDir = options.modelDir ?? readConfigVar(ONNX_OCR_MODEL_DIR_ENV);
@@ -1289,51 +1416,41 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
     };
   }
 
-  const { session: recognizerSession, characters: alphabet, spaceClass } = await recognizerOf(models, recognizerKind);
+  const loadedRecognizer = await recognizerOf(models, recognizerKind);
+  const recoverLineSpaces = options.recoverSpaces !== false;
 
-  // Recognizer: lines grouped by width with bounded padding waste.
+  // Recognizer Pass 1: lines grouped by width with bounded padding waste.
   const reads = boxes.map(widenLineEnds);
-  const crops = reads.map((box) => {
+  const crops: OnnxCropStrip[] = reads.map((box) => {
     const crop = cropLine(rgb, width, height, box);
     const columnInk = blankBeyondRulesAndMeasure(crop.data, crop.width);
     return { data: crop.data, width: crop.width, columnInk };
   });
-  const batches = groupRecognizerBatches(crops);
-  const lines = new Map<number, DecodedLine>();
-  for (const batch of batches) {
-    signal?.throwIfAborted();
-    const batchWidth = crops[batch[batch.length - 1]].width;
-    let data: Float32Array;
-    if (batch.length === 1) {
-      data = crops[batch[0]].data;
-    } else {
-      const plane = RECOGNIZER_HEIGHT * batchWidth;
-      data = new Float32Array(batch.length * 3 * plane);
-      batch.forEach((index, slot) => {
-        const crop = crops[index];
-        const cw = crop.width;
-        const cPlane = RECOGNIZER_HEIGHT * cw;
-        const slotBase = slot * 3 * plane;
-        for (let c = 0; c < 3; c++) {
-          const srcCh = c * cPlane;
-          const dstCh = slotBase + c * plane;
-          for (let v = 0; v < RECOGNIZER_HEIGHT; v++) {
-            data.set(crop.data.subarray(srcCh + v * cw, srcCh + (v + 1) * cw), dstCh + v * batchWidth);
-          }
-        }
-      });
-    }
-    const output = await recognizerSession.run({
-      [recognizerSession.inputNames[0]]: new ort.Tensor('float32', data, [batch.length, 3, RECOGNIZER_HEIGHT, batchWidth]),
-    });
-    const logits = Object.values(output)[0];
-    const [, steps, classes] = logits.dims;
-    batch.forEach((index, slot) => {
-      // Only the steps of the line's own width are read; the zero padding after it would decode to blanks anyway.
-      const crop = crops[index];
-      const own = Math.max(1, Math.min(steps, Math.ceil((crop.width / batchWidth) * steps)));
-      const decoded = decodeCtc(logits.data, slot * steps * classes, own, classes, alphabet, spaceClass);
-      lines.set(index, options.recoverSpaces === false ? decoded : recoverSpaces(decoded, crop.data, crop.width, crop.columnInk));
+  const allIndices = crops.map((_, i) => i);
+  const lines = await recognizeCropIndices({ ort, recognizer: loadedRecognizer, crops, indices: allIndices, recoverLineSpaces, signal });
+
+  // Item #5A: zero-overhead suspect-line 180-degree orientation check (only runs when suspect lines exist and `cls.onnx` is present).
+  const flipped180 = await classifyAndReorientSuspectLines({
+    ort,
+    loadClassifier: () => classifierOf(models),
+    boxes: reads,
+    crops,
+    lines,
+    recognizeSubset: (indices) => recognizeCropIndices({ ort, recognizer: loadedRecognizer, crops, indices, recoverLineSpaces, signal }),
+    signal,
+  });
+
+  // Item #5B: clean-room Arabic embedded Western digit rescue via `rec-eng.onnx` (only runs when unconsumed ink islands exist).
+  if (recognizerKind === 'arabic') {
+    await rescueArabicEmbeddedDigits({
+      ort,
+      crops,
+      lines,
+      measureColumnInk: darkPixelsPerColumn,
+      groupBatches: groupRecognizerBatches,
+      decodeCtc,
+      loadEngRecognizer: () => optionalEngRecognizerOf(models),
+      signal,
     });
   }
 
@@ -1344,7 +1461,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   for (const row of rows) {
     const parts = row
       .map((item) => {
-        const block = buildLineBlock(reads[item.index], lines.get(item.index) as DecodedLine, width, height, item.box);
+        const block = buildLineBlock(reads[item.index], lines.get(item.index) as DecodedLine, width, height, item.box, flipped180.has(item.index));
         return block && isRtlRecognizer ? normalizeVisualRtlLineBlock(block) : block;
       })
       .filter((block): block is OcrLineBlock => block !== null);
