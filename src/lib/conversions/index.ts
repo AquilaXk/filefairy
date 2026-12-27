@@ -1,6 +1,16 @@
 // First import on purpose: the flag must be set before any WebAssembly instance exists (docs/policy-decisions.md, entry 115).
 import './wasm-import-wrappers';
-import { ConversionOptions, ConversionResult, ConversionFailedError, UnsupportedOptionError, UnsupportedTargetError, type FormatDefinition } from '../types';
+import {
+  ConversionOptions,
+  ConversionResult,
+  ConversionFailedError,
+  EngineUnavailableError,
+  PayloadLimitError,
+  PdfAValidationError,
+  UnsupportedOptionError,
+  UnsupportedTargetError,
+  type FormatDefinition,
+} from '../types';
 import { assertNotSubtitlePair } from './subtitle';
 import { isArchiveRoutePair, isMediaRoutePair, isTaskDrivenMediaTarget } from './route-formats';
 import { engineSourceFormat } from '../format-aliases';
@@ -62,7 +72,19 @@ import {
   extractPdfPages,
   PDF_OPTIMIZE_PROFILES,
   protectPdf,
+  verifyPdfA,
 } from './pdf-postprocess';
+import { requireVerapdf } from './pdf-postprocess/pdfa';
+import { loadPdfLibDocument } from './pdf-lib-load';
+import { rethrowSandboxUnavailable } from '../security/process-sandbox';
+import {
+  applyPdfADirectEnvelope,
+  canSpeculativePdfADirect,
+  convertOcrPdfToPdfAWithGhostscript,
+  docHasTransparency,
+  getPdfADirectExported,
+  type DirectPdfAConformance,
+} from './pdfa-direct-envelope';
 import { pageSelectionSpec } from './page-range';
 import { validatePdfProtectOptions } from './pdf-postprocess/protect';
 import { remainingJobMs } from './job-time';
@@ -592,7 +614,7 @@ async function convertFileInScope(
 
   // 8. PDF Post-Processing: Watermark, Compression, PDF/A, and Protection
   if (tgt === 'pdf' || res.filename?.endsWith('.pdf')) {
-    await applyPdfPostProcessing(res, options);
+    await applyPdfPostProcessing(res, options, { ocrPdfSource: isPdfInputFormat(src) && Boolean(options.ocrEnabled) });
   }
 
   return res;
@@ -618,6 +640,50 @@ export function assertPdfPostProcessOptions(options: ConversionOptions): void {
   }
 }
 
+async function trySpeculativePdfADirect(
+  pdf: Buffer,
+  conformance: DirectPdfAConformance
+): Promise<{ buffer: Buffer; pdfaValidated: true; conformanceLevel: DirectPdfAConformance } | null> {
+  try {
+    const doc = await loadPdfLibDocument(pdf, { updateMetadata: false });
+    if (!canSpeculativePdfADirect(doc)) return null;
+    applyPdfADirectEnvelope(doc, { conformance, hasTransparency: docHasTransparency(doc) });
+    const candidate = Buffer.from(await doc.save({ useObjectStreams: false }));
+    const verdict = await verifyPdfA(candidate, conformance);
+    return { buffer: candidate, pdfaValidated: verdict.pdfaValidated, conformanceLevel: conformance };
+  } catch (err: unknown) {
+    rethrowSandboxUnavailable(err);
+    if (err instanceof EngineUnavailableError || err instanceof PayloadLimitError) throw err;
+    if (err instanceof PdfAValidationError) return null;
+    return null;
+  }
+}
+
+async function applyOcrPdfToPdfA(
+  pdf: Buffer,
+  conformance: DirectPdfAConformance,
+  options: ConversionOptions
+): Promise<{ buffer: Buffer; pdfaValidated: boolean; conformanceLevel: string }> {
+  // Policy #151: fail closed before doing conversion work if veraPDF is unavailable.
+  requireVerapdf();
+  const speculative = await trySpeculativePdfADirect(pdf, conformance);
+  if (speculative !== null) return speculative;
+
+  try {
+    const gsPdf = await convertOcrPdfToPdfAWithGhostscript(pdf, conformance, {
+      signal: options.signal,
+      timeoutMs: remainingJobMs(options),
+    });
+    const verdict = await verifyPdfA(gsPdf, conformance);
+    return { buffer: gsPdf, pdfaValidated: verdict.pdfaValidated, conformanceLevel: verdict.conformanceLevel };
+  } catch (err: unknown) {
+    if (err instanceof EngineUnavailableError && err.engineName === 'ghostscript') {
+      return convertToPdfA(pdf, { ...options.pdfa, conformance });
+    }
+    throw err;
+  }
+}
+
 /**
  * PDF post-processing shared by every conversion route: watermark, compression, PDF/A, then protection.
  * Updates `result.buffer` and `result.size` in place; a result without a buffer is left untouched.
@@ -625,8 +691,11 @@ export function assertPdfPostProcessOptions(options: ConversionOptions): void {
 export async function applyPdfPostProcessing(
   result: ConversionResult,
   options: ConversionOptions,
-  /** `pdfaExported`: the PDF is already a PDF/A export of the requested level, so it is not converted again. */
-  state: { pdfaExported?: boolean } = {}
+  /**
+   * `pdfaExported`: the PDF is already a PDF/A export of the requested level, so it is not converted again.
+   * `ocrPdfSource`: the PDF originated from `pdf -> pdf` OCR, enabling Phase 2 speculative/GS PDF/A-2b/3b.
+   */
+  state: { pdfaExported?: boolean; ocrPdfSource?: boolean } = {}
 ): Promise<void> {
   if (!Buffer.isBuffer(result.buffer)) return;
   assertPdfPostProcessOptions(options);
@@ -653,9 +722,24 @@ export async function applyPdfPostProcessing(
     accessApplied = true;
   }
   if (pdfaLevel) {
-    const pdfaRes = await convertToPdfA(pdf, { ...options.pdfa, conformance: pdfaLevel });
-    pdf = pdfaRes.buffer;
-    result.metadata = { ...result.metadata, ...pdfaMetadata(pdfaRes.pdfaValidated, pdfaRes.conformanceLevel) };
+    const directExported = getPdfADirectExported(result);
+    const noPriorMutatingStep = !options.watermark && options.optimize === undefined;
+    if (noPriorMutatingStep && directExported === pdfaLevel) {
+      const verdict = await verifyPdfA(pdf, pdfaLevel);
+      result.metadata = { ...result.metadata, ...pdfaMetadata(verdict.pdfaValidated, verdict.conformanceLevel) };
+    } else if (
+      noPriorMutatingStep &&
+      state.ocrPdfSource === true &&
+      (pdfaLevel === 'pdfa-2b' || pdfaLevel === 'pdfa-3b')
+    ) {
+      const pdfaRes = await applyOcrPdfToPdfA(pdf, pdfaLevel, options);
+      pdf = pdfaRes.buffer;
+      result.metadata = { ...result.metadata, ...pdfaMetadata(pdfaRes.pdfaValidated, pdfaRes.conformanceLevel) };
+    } else {
+      const pdfaRes = await convertToPdfA(pdf, { ...options.pdfa, conformance: pdfaLevel });
+      pdf = pdfaRes.buffer;
+      result.metadata = { ...result.metadata, ...pdfaMetadata(pdfaRes.pdfaValidated, pdfaRes.conformanceLevel) };
+    }
   }
   if (options.protect) {
     pdf = await protectPdf(pdf, options.protect, accessApplied ? {} : access);

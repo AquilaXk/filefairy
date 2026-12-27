@@ -1,5 +1,5 @@
 import type { DlaLayoutRegion } from './dla-engine';
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, PDFNumber, PDFHexString, PDFName, PDFArray, PDFDict, PDFString, type PDFRef, concatTransformationMatrix, degrees, drawObject, popGraphicsState,
+import { PDFDocument, PDFFont, PDFPage, StandardFonts, PDFNumber, PDFHexString, PDFName, PDFArray, PDFDict, PDFString, PDFStream, PDFRef, concatTransformationMatrix, degrees, drawObject, popGraphicsState,
   pushGraphicsState,
 } from 'pdf-lib';
 import { ConversionOptions } from '../types';
@@ -8,11 +8,15 @@ import {
   GLYPHLESS_DESCENT,
   LazyCidToGidMapStream,
   LazyToUnicodeStream,
+  NARROW_GLYPH_ADVANCE,
+  TEXT_LAYER_FONT_GLYPH_COUNT,
   TextLayerCidMap,
   WIDE_GLYPH_ADVANCE,
   buildToUnicodeCMapFromCids,
   glyphAdvanceForCodePoint,
 } from './ocr-text-layer-font';
+import { resolvePdfAConformance } from './pdf-export-options';
+import { getPdfASrgbIccProfile, PDFA_SRGB_OUTPUT_CONDITION, PDFA_SRGB_REGISTRY_NAME } from './pdfa-srgb-icc';
 import { combineWordMerge, mergeWordsWithPageText, type OcrWordMerge } from './ocr-word-merge';
 import type { OcrOrientation } from './ocr-osd';
 import { resolveImageDpi, type ImageDpi } from './ocr-dpi';
@@ -428,12 +432,12 @@ export function buildMinimalTrueTypeFont(): Buffer {
   hhea.writeInt16BE(0, 20); // caretSlopeRun
   hhea.writeInt16BE(0, 22); // caretOffset
   hhea.writeInt16BE(0, 32); // metricDataFormat
-  hhea.writeUInt16BE(1, 34); // numberOfHMetrics
+  hhea.writeUInt16BE(TEXT_LAYER_FONT_GLYPH_COUNT, 34); // numberOfHMetrics (GID 0=1000, GID 1=500, GID 2=0)
 
   // 3. Table 'maxp' (32 bytes)
   const maxp = Buffer.alloc(32);
   maxp.writeUInt32BE(0x00010000, 0); // version 1.0
-  maxp.writeUInt16BE(1, 4); // numGlyphs = 1 (.notdef)
+  maxp.writeUInt16BE(TEXT_LAYER_FONT_GLYPH_COUNT, 4); // numGlyphs = 3 (wide, narrow, zero-width)
 
   // 4. Table 'OS/2' (86 bytes)
   const os2 = Buffer.alloc(86);
@@ -463,15 +467,21 @@ export function buildMinimalTrueTypeFont(): Buffer {
   os2.writeUInt16BE(GLYPHLESS_ASCENT, 74); // usWinAscent
   os2.writeUInt16BE(GLYPHLESS_DESCENT, 76); // usWinDescent
 
-  // 5. Table 'hmtx' (4 bytes)
-  const hmtx = Buffer.alloc(4);
-  hmtx.writeUInt16BE(1000, 0); // advanceWidth = 1000
-  hmtx.writeInt16BE(0, 2); // leftSideBearing = 0
+  // 5. Table 'hmtx' (3 glyphs * 4 bytes = 12 bytes: GID 0=1000, GID 1=500, GID 2=0)
+  const hmtx = Buffer.alloc(TEXT_LAYER_FONT_GLYPH_COUNT * 4);
+  hmtx.writeUInt16BE(WIDE_GLYPH_ADVANCE, 0); // GID 0 (.notdef / wide) advanceWidth = 1000
+  hmtx.writeInt16BE(0, 2); // GID 0 leftSideBearing = 0
+  hmtx.writeUInt16BE(NARROW_GLYPH_ADVANCE, 4); // GID 1 (Latin-1 narrow) advanceWidth = 500
+  hmtx.writeInt16BE(0, 6); // GID 1 leftSideBearing = 0
+  hmtx.writeUInt16BE(0, 8); // GID 2 (combining mark) advanceWidth = 0
+  hmtx.writeInt16BE(0, 10); // GID 2 leftSideBearing = 0
 
-  // 6. Table 'loca' (4 bytes)
-  const loca = Buffer.alloc(4);
-  loca.writeUInt16BE(0, 0); // glyph 0 offset: 0 / 2 = 0
-  loca.writeUInt16BE(5, 2); // glyph 1 offset: 10 / 2 = 5
+  // 6. Table 'loca' (numGlyphs + 1 = 4 uint16 entries = 8 bytes; short format = byte offset / 2)
+  const loca = Buffer.alloc((TEXT_LAYER_FONT_GLYPH_COUNT + 1) * 2);
+  loca.writeUInt16BE(0, 0); // GID 0 offset: 0 / 2 = 0 (10-byte empty glyph header)
+  loca.writeUInt16BE(5, 2); // GID 1 offset: 10 / 2 = 5 (0-byte empty glyph)
+  loca.writeUInt16BE(5, 4); // GID 2 offset: 10 / 2 = 5 (0-byte empty glyph)
+  loca.writeUInt16BE(5, 6); // end offset: 10 / 2 = 5
 
   // 7. Table 'glyf' (10 bytes -> padded to 12)
   const glyf = Buffer.alloc(10);
@@ -524,7 +534,7 @@ export function buildMinimalTrueTypeFont(): Buffer {
   post.writeUInt32BE(0, 4); // italicAngle
   post.writeInt16BE(-100, 8); // underlinePosition
   post.writeInt16BE(50, 10); // underlineThickness
-  post.writeUInt32BE(1, 12); // isFixedPitch = 1
+  post.writeUInt32BE(0, 12); // isFixedPitch = 0 (proportional: 1000 / 500 / 0 advances)
 
   // 10. Table 'cmap' (44 bytes)
   const cmap = Buffer.alloc(44);
@@ -548,7 +558,7 @@ export function buildMinimalTrueTypeFont(): Buffer {
   sub.writeUInt16BE(0, 18); // reservedPad
   sub.writeUInt16BE(0x0020, 20); // startCode seg 0
   sub.writeUInt16BE(0xffff, 22); // startCode seg 1
-  sub.writeInt16BE(-0x0020, 24); // idDelta seg 0
+  sub.writeInt16BE(-0x001f, 24); // idDelta seg 0 (U+0020 -> GID 1, advance 500)
   sub.writeInt16BE(1, 26); // idDelta seg 1
   sub.writeUInt16BE(0, 28); // idRangeOffset seg 0
   sub.writeUInt16BE(0, 30); // idRangeOffset seg 1
@@ -878,6 +888,237 @@ export function injectRenderedPageTextLayer(page: PDFPage, ocrResult: OcrResult,
 
 /** PDF user space unit: 1/72 inch. */
 const POINTS_PER_INCH = 72;
+const DEFAULT_PDFA_CREATOR = 'FileFairy Lossless Sandwich PDF Engine';
+const DEFAULT_PDFA_PRODUCER = 'FileFairy PDF/A Engine';
+const CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
+
+export type DirectPdfAConformance = 'pdfa-2b' | 'pdfa-3b';
+
+export interface PdfADirectEnvelopeDocParams {
+  conformance: DirectPdfAConformance;
+  title?: string;
+  creator?: string;
+  producer?: string;
+  hasTransparency?: boolean;
+  pdfDate?: string;
+  xmpDate?: string;
+}
+
+/**
+ * Returns `'pdfa-2b'` or `'pdfa-3b'` when the request qualifies for single-pass direct PDF/A
+ * emission; returns `null` for PDF/A-1b, non-PDF/A requests, or requests with watermark/optimize.
+ */
+export function directPdfAConformanceForOcr(options: ConversionOptions): DirectPdfAConformance | null {
+  if (options.watermark || options.optimize !== undefined) return null;
+  const conformance = resolvePdfAConformance(options);
+  return conformance === 'pdfa-2b' || conformance === 'pdfa-3b' ? conformance : null;
+}
+
+function stripXmlControlChars(text: string): string {
+  return text.replace(CONTROL_CHARS_RE, '');
+}
+
+function escapeXmlText(text: string): string {
+  return stripXmlControlChars(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function formatUtcDatesBrowserSafe(date: Date): { pdfDate: string; xmpDate: string } {
+  const safe = Number.isFinite(date.getTime()) ? date : new Date(0);
+  const y = String(Math.min(9999, Math.max(1, safe.getUTCFullYear()))).padStart(4, '0');
+  const mo = String(safe.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(safe.getUTCDate()).padStart(2, '0');
+  const h = String(safe.getUTCHours()).padStart(2, '0');
+  const mi = String(safe.getUTCMinutes()).padStart(2, '0');
+  const s = String(safe.getUTCSeconds()).padStart(2, '0');
+  return {
+    pdfDate: `D:${y}${mo}${d}${h}${mi}${s}Z`,
+    xmpDate: `${y}-${mo}-${d}T${h}:${mi}:${s}Z`,
+  };
+}
+
+function randomTrailerIdHex(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = (Date.now() + i * 37) & 0xff;
+    }
+  }
+  let hex = '';
+  for (const byte of bytes) {
+    hex += byte.toString(16).padStart(2, '0').toUpperCase();
+  }
+  return hex;
+}
+
+function decodeOptionalInfoString(info: PDFDict, key: string): string | undefined {
+  const raw = info.lookup(PDFName.of(key));
+  if (raw instanceof PDFString || raw instanceof PDFHexString) {
+    const text = stripXmlControlChars(raw.decodeText());
+    return text.length > 0 ? text : undefined;
+  }
+  return undefined;
+}
+
+interface SyncedPdfAMetadata {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
+  creator: string;
+  producer: string;
+  pdfDate: string;
+  xmpDate: string;
+}
+
+function syncPdfAInfoDict(doc: PDFDocument, params: PdfADirectEnvelopeDocParams): SyncedPdfAMetadata {
+  const infoRef = doc.context.trailerInfo.Info;
+  let infoDict = infoRef ? doc.context.lookupMaybe(infoRef, PDFDict) : undefined;
+  if (!infoDict) {
+    infoDict = doc.context.obj({});
+    doc.context.trailerInfo.Info = doc.context.register(infoDict);
+  }
+
+  const existingTitle = decodeOptionalInfoString(infoDict, 'Title');
+  const existingAuthor = decodeOptionalInfoString(infoDict, 'Author');
+  const existingSubject = decodeOptionalInfoString(infoDict, 'Subject');
+  const existingKeywords = decodeOptionalInfoString(infoDict, 'Keywords');
+  const existingCreator = decodeOptionalInfoString(infoDict, 'Creator');
+
+  const rawTitle = params.title !== undefined ? stripXmlControlChars(params.title) : existingTitle;
+  const title = rawTitle && rawTitle.length > 0 ? rawTitle : undefined;
+  const creator = stripXmlControlChars(params.creator ?? existingCreator ?? DEFAULT_PDFA_CREATOR);
+  const producer = stripXmlControlChars(params.producer ?? DEFAULT_PDFA_PRODUCER);
+  const fallbackDates = formatUtcDatesBrowserSafe(new Date());
+  const pdfDate = params.pdfDate ?? fallbackDates.pdfDate;
+  const xmpDate = params.xmpDate ?? fallbackDates.xmpDate;
+
+  // Remove any unsynchronized or non-standard keys so /Info matches XMP 1:1 (ISO 19005-2 §6.6.4).
+  for (const key of [...infoDict.keys()]) {
+    infoDict.delete(key);
+  }
+  if (title !== undefined) infoDict.set(PDFName.of('Title'), PDFHexString.fromText(title));
+  if (existingAuthor !== undefined) infoDict.set(PDFName.of('Author'), PDFHexString.fromText(existingAuthor));
+  if (existingSubject !== undefined) infoDict.set(PDFName.of('Subject'), PDFHexString.fromText(existingSubject));
+  if (existingKeywords !== undefined) infoDict.set(PDFName.of('Keywords'), PDFHexString.fromText(existingKeywords));
+  infoDict.set(PDFName.of('Creator'), PDFHexString.fromText(creator));
+  infoDict.set(PDFName.of('Producer'), PDFHexString.fromText(producer));
+  infoDict.set(PDFName.of('CreationDate'), PDFString.of(pdfDate));
+  infoDict.set(PDFName.of('ModDate'), PDFString.of(pdfDate));
+
+  return { title, author: existingAuthor, subject: existingSubject, keywords: existingKeywords, creator, producer, pdfDate, xmpDate };
+}
+
+function buildPdfAXmpPacket(conformance: DirectPdfAConformance, meta: SyncedPdfAMetadata): string {
+  const part = conformance === 'pdfa-3b' ? '3' : '2';
+  const dcLines: string[] = [];
+  if (meta.title !== undefined) {
+    dcLines.push(`   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">${escapeXmlText(meta.title)}</rdf:li></rdf:Alt></dc:title>`);
+  }
+  if (meta.author !== undefined) {
+    dcLines.push(`   <dc:creator><rdf:Seq><rdf:li>${escapeXmlText(meta.author)}</rdf:li></rdf:Seq></dc:creator>`);
+  }
+  if (meta.subject !== undefined) {
+    dcLines.push(`   <dc:description><rdf:Alt><rdf:li xml:lang="x-default">${escapeXmlText(meta.subject)}</rdf:li></rdf:Alt></dc:description>`);
+  }
+  const dcBlock =
+    dcLines.length > 0
+      ? `  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">\n${dcLines.join('\n')}\n  </rdf:Description>\n`
+      : '';
+  const keywordsLine = meta.keywords !== undefined ? `   <pdf:Keywords>${escapeXmlText(meta.keywords)}</pdf:Keywords>\n` : '';
+
+  return (
+    '<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>\n' +
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n' +
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n' +
+    '  <rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">\n' +
+    `   <pdfaid:part>${part}</pdfaid:part>\n` +
+    '   <pdfaid:conformance>B</pdfaid:conformance>\n' +
+    '  </rdf:Description>\n' +
+    dcBlock +
+    '  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/">\n' +
+    `   <xmp:CreatorTool>${escapeXmlText(meta.creator)}</xmp:CreatorTool>\n` +
+    `   <xmp:CreateDate>${meta.xmpDate}</xmp:CreateDate>\n` +
+    `   <xmp:ModifyDate>${meta.xmpDate}</xmp:ModifyDate>\n` +
+    `   <xmp:MetadataDate>${meta.xmpDate}</xmp:MetadataDate>\n` +
+    '  </rdf:Description>\n' +
+    '  <rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">\n' +
+    `   <pdf:Producer>${escapeXmlText(meta.producer)}</pdf:Producer>\n` +
+    keywordsLine +
+    '  </rdf:Description>\n' +
+    ' </rdf:RDF>\n' +
+    '</x:xmpmeta>\n' +
+    '<?xpacket end="w"?>'
+  );
+}
+
+/**
+ * Browser-safe PDF/A-2b/3b envelope attachment shared by `createLosslessSandwichPdfFromImage` and
+ * `pdfa-direct-envelope.ts`: attaches `/OutputIntents` (GTS_PDFA1 + sRGB v2 ICC), uncompressed XMP
+ * `/Metadata`, synchronized `/Info`, trailer `/ID`, and page transparency `/Group` when needed.
+ */
+export function applyPdfADirectEnvelopeToDoc(doc: PDFDocument, params: PdfADirectEnvelopeDocParams): void {
+  const synced = syncPdfAInfoDict(doc, params);
+
+  const iccStream = doc.context.flateStream(getPdfASrgbIccProfile(), { N: 3 });
+  const iccRef = doc.context.register(iccStream);
+  const outputIntent = doc.context.obj({
+    Type: 'OutputIntent',
+    S: 'GTS_PDFA1',
+    OutputConditionIdentifier: PDFString.of(PDFA_SRGB_OUTPUT_CONDITION),
+    RegistryName: PDFString.of(PDFA_SRGB_REGISTRY_NAME),
+    Info: PDFString.of(PDFA_SRGB_OUTPUT_CONDITION),
+    DestOutputProfile: iccRef,
+  });
+  const outputIntentRef = doc.context.register(outputIntent);
+  doc.catalog.set(PDFName.of('OutputIntents'), doc.context.obj([outputIntentRef]));
+
+  const xmpBytes = new TextEncoder().encode(buildPdfAXmpPacket(params.conformance, synced));
+  const xmpStream = doc.context.stream(xmpBytes, { Type: 'Metadata', Subtype: 'XML' });
+  const existingMetadataRef = doc.catalog.get(PDFName.of('Metadata'));
+  if (existingMetadataRef instanceof PDFRef) {
+    doc.context.assign(existingMetadataRef, xmpStream);
+  } else {
+    doc.catalog.set(PDFName.of('Metadata'), doc.context.register(xmpStream));
+  }
+
+  if (!doc.context.trailerInfo.ID) {
+    const idHex = randomTrailerIdHex();
+    doc.context.trailerInfo.ID = doc.context.obj([PDFHexString.of(idHex), PDFHexString.of(idHex)]);
+  }
+
+  if (params.hasTransparency === true) {
+    for (const page of doc.getPages()) {
+      if (!page.node.get(PDFName.of('Group'))) {
+        page.node.set(
+          PDFName.of('Group'),
+          doc.context.obj({ Type: 'Group', S: 'Transparency', CS: 'DeviceRGB' })
+        );
+      }
+    }
+  }
+}
+
+/** Inspects a materialized image XObject for `/SMask` transparency and unprofiled `/DeviceCMYK`. */
+export function embeddedImageColorFlags(
+  doc: PDFDocument,
+  imageRef: PDFRef
+): { hasTransparency: boolean; hasUnprofiledCmyk: boolean } {
+  const obj = doc.context.lookup(imageRef);
+  if (!(obj instanceof PDFStream)) {
+    return { hasTransparency: false, hasUnprofiledCmyk: false };
+  }
+  const hasTransparency = obj.dict.has(PDFName.of('SMask'));
+  const cs = obj.dict.lookup(PDFName.of('ColorSpace'));
+  const hasUnprofiledCmyk = cs instanceof PDFName && cs.asString() === '/DeviceCMYK';
+  return { hasTransparency, hasUnprofiledCmyk };
+}
 
 /**
  * Generates a Lossless Sandwich PDF from a single scanned bitmap image.
@@ -893,9 +1134,10 @@ export async function createLosslessSandwichPdfFromImage(
   title: string = 'Searchable Document',
   imagePlan: PdfImagePlan | null = null
 ): Promise<Buffer> {
-  const doc = await PDFDocument.create();
+  const directConformance = directPdfAConformanceForOcr(options);
+  const doc = await PDFDocument.create({ updateMetadata: directConformance === null });
   doc.setTitle(title);
-  doc.setCreator('FileFairy Lossless Sandwich PDF Engine');
+  doc.setCreator(DEFAULT_PDFA_CREATOR);
 
   // Embed image: try PNG or JPG based on magic bytes
   const isJpg =
@@ -910,14 +1152,27 @@ export async function createLosslessSandwichPdfFromImage(
   let imageRef: PDFRef;
   let imgWidth: number;
   let imgHeight: number;
+  let hasTransparency = false;
+  let hasUnprofiledCmyk = false;
   if (imagePlan !== null) {
     imageRef = embedImagePlan(doc, imagePlan);
     imgWidth = imagePlan.width;
     imgHeight = imagePlan.height;
   } else {
-    const embedBytes = scannedImageBuffer.byteOffset === 0 && scannedImageBuffer.byteLength === scannedImageBuffer.buffer.byteLength ? scannedImageBuffer : Uint8Array.from(scannedImageBuffer);
+    const embedBytes =
+      scannedImageBuffer.byteOffset === 0 && scannedImageBuffer.byteLength === scannedImageBuffer.buffer.byteLength
+        ? scannedImageBuffer
+        : Uint8Array.from(scannedImageBuffer);
     const embeddedImage = isJpg ? await doc.embedJpg(embedBytes) : await doc.embedPng(embedBytes);
-    imageRef = embeddedImage.ref; imgWidth = embeddedImage.width; imgHeight = embeddedImage.height;
+    if (directConformance !== null) {
+      await embeddedImage.embed();
+      const flags = embeddedImageColorFlags(doc, embeddedImage.ref);
+      hasTransparency = flags.hasTransparency;
+      hasUnprofiledCmyk = flags.hasUnprofiledCmyk;
+    }
+    imageRef = embeddedImage.ref;
+    imgWidth = embeddedImage.width;
+    imgHeight = embeddedImage.height;
   }
   const { dpi } = ocrResult.imageDpi ?? resolveImageDpi(scannedImageBuffer);
   const pointsPerPixel = POINTS_PER_INCH / dpi;
@@ -939,6 +1194,16 @@ export async function createLosslessSandwichPdfFromImage(
   const rotation = ocrResult.orientation?.rotationApplied ?? 0;
   if (options.ocrDetectOrientation === true && (rotation === 90 || rotation === 180 || rotation === 270)) {
     page.setRotation(degrees(rotation));
+  }
+
+  if (directConformance !== null && !hasUnprofiledCmyk) {
+    applyPdfADirectEnvelopeToDoc(doc, {
+      conformance: directConformance,
+      title,
+      creator: DEFAULT_PDFA_CREATOR,
+      hasTransparency,
+    });
+    return Buffer.from(await doc.save({ useObjectStreams: false }));
   }
 
   const pdfBytes = await doc.save();

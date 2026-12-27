@@ -8,7 +8,7 @@ import {
   type PDFRef,
 } from 'pdf-lib';
 import type { ConversionOptions } from '../types';
-import { type OcrResult, injectInvisibleTextLayer, injectRenderedPageTextLayer } from './ocr-pdf-combiner';
+import { type OcrResult, embeddedImageColorFlags, injectInvisibleTextLayer, injectRenderedPageTextLayer } from './ocr-pdf-combiner';
 import { resolveImageDpi } from './ocr-dpi';
 import { levelPageToText } from './ocr-output-deskew';
 import { inspectPageTextRenderModes, stripPageInvisibleOcrText } from './ocr-strip-invisible-text';
@@ -16,6 +16,9 @@ import { normaliseLeafPageCatalog } from './pdf-page-geometry';
 import { loadPdfLibDocument } from './pdf-lib-load';
 import { hasPngSignature, planPngPassthrough } from './pdf-image-passthrough';
 import { embedImagePlan } from './pdf-image-xobject';
+import { refineBitonalPlanWithJbig2 } from './jbig2-encode';
+import { resolvePdfAConformance } from './pdf-export-options';
+import { applyPdfADirectEnvelope, directPdfAConformanceForOcr } from './pdfa-direct-envelope';
 
 const POINTS_PER_INCH = 72;
 
@@ -70,16 +73,22 @@ export async function createLosslessSandwichPdfFromImages(
   options: ConversionOptions = {},
   title = 'Searchable Document'
 ): Promise<Buffer> {
-  const doc = await PDFDocument.create();
+  const directConformance = directPdfAConformanceForOcr(options);
+  const allowJbig2 = resolvePdfAConformance(options) !== 'pdfa-1b';
+  const doc = await PDFDocument.create({ updateMetadata: directConformance === null });
   doc.setTitle(title);
   doc.setCreator('FileFairy Lossless Sandwich PDF Engine');
+
+  let hasTransparency = false;
+  let hasUnprofiledCmyk = false;
 
   for (const entry of pages) {
     const imageBytes = entry.image;
     let imageRef: PDFRef;
     let imgWidth: number;
     let imgHeight: number;
-    const pngPlan = hasPngSignature(imageBytes) ? planPngPassthrough(imageBytes) : null;
+    const rawPlan = hasPngSignature(imageBytes) ? planPngPassthrough(imageBytes) : null;
+    const pngPlan = await refineBitonalPlanWithJbig2(rawPlan, { allowJbig2, signal: options.signal });
     if (pngPlan !== null) {
       imageRef = embedImagePlan(doc, pngPlan);
       imgWidth = pngPlan.width;
@@ -90,6 +99,12 @@ export async function createLosslessSandwichPdfFromImages(
           ? imageBytes
           : Uint8Array.from(imageBytes);
       const embedded = looksLikeJpegBytes(imageBytes) ? await doc.embedJpg(embedBytes) : await doc.embedPng(embedBytes);
+      if (directConformance !== null) {
+        await embedded.embed();
+        const flags = embeddedImageColorFlags(doc, embedded.ref);
+        if (flags.hasTransparency) hasTransparency = true;
+        if (flags.hasUnprofiledCmyk) hasUnprofiledCmyk = true;
+      }
       imageRef = embedded.ref;
       imgWidth = embedded.width;
       imgHeight = embedded.height;
@@ -121,6 +136,16 @@ export async function createLosslessSandwichPdfFromImages(
         page.setRotation(degrees(appliedRotation));
       }
     }
+  }
+
+  if (directConformance !== null && !hasUnprofiledCmyk) {
+    applyPdfADirectEnvelope(doc, {
+      conformance: directConformance,
+      title,
+      creator: 'FileFairy Lossless Sandwich PDF Engine',
+      hasTransparency,
+    });
+    return Buffer.from(await doc.save({ useObjectStreams: false }));
   }
 
   return Buffer.from(await doc.save());
