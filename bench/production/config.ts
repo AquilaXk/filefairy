@@ -52,11 +52,32 @@ export function parseDotEnv(content: string): Record<string, string> {
   return entries;
 }
 
+function primaryCheckoutEnvFile(repoRoot: string): string | null {
+  const gitMarker = path.join(repoRoot, '.git');
+  try {
+    if (!fs.existsSync(gitMarker) || !fs.statSync(gitMarker).isFile()) return null;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(gitMarker, 'utf8'));
+    if (!match?.[1]) return null;
+    const gitDir = path.resolve(repoRoot, match[1].trim());
+    if (path.basename(path.dirname(gitDir)) !== 'worktrees') return null;
+    const commonGitDir = path.dirname(path.dirname(gitDir));
+    return path.join(path.dirname(commonGitDir), '.env');
+  } catch {
+    return null;
+  }
+}
+
 function candidateEnvFiles(explicitFile?: string): string[] {
   if (explicitFile !== undefined) return [explicitFile];
-  const repoEnv = path.resolve(__dirname, '..', '..', '.env');
-  const cwdEnv = path.resolve(process.cwd(), '.env');
-  return repoEnv === cwdEnv ? [repoEnv] : [repoEnv, cwdEnv];
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  const candidates: string[] = [];
+  const add = (file: string | null): void => {
+    if (file !== null && !candidates.includes(file)) candidates.push(file);
+  };
+  add(path.join(repoRoot, '.env'));
+  add(path.resolve(process.cwd(), '.env'));
+  add(primaryCheckoutEnvFile(repoRoot));
+  return candidates;
 }
 
 /**

@@ -20,7 +20,7 @@ import { readRemoteManifest } from '../corpora';
 import { readDiversityManifest } from '../corpus/diversity';
 import { readManifest } from '../realworld/manifest';
 import { readKnownRefusals } from '../realworld/report';
-import { REPORT_SCHEMA } from './config';
+import { REPORT_SCHEMA, resolveProductionApiKey } from './config';
 import { DEFAULT_BASELINE, parseCommand } from './args';
 import { classifyFailures, renderClassificationMarkdown } from './classify';
 import { ProbeClient, readApiKey } from './client';
@@ -51,8 +51,8 @@ function runBaselineFromReport(args: string[]): number {
 
 async function runCommand(args: string[]): Promise<number> {
   if (args.includes('--baseline-from-report')) return runBaselineFromReport(args);
-  const { options, baseUrl, out, baselineFile, update, strict } = parseCommand(args);
-  const apiKey = readApiKey(process.env);
+  const { options, baseUrl, out, baselineFile, update, strict, apiKeyEnv } = parseCommand(args);
+  const apiKey = apiKeyEnv !== undefined ? resolveProductionApiKey(apiKeyEnv).apiKey : readApiKey(process.env);
   const tools = resolveTools();
   const missing = missingTools(tools);
   if (missing.length > 0) {
