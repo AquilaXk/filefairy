@@ -129,7 +129,7 @@ export async function createLosslessSandwichPdfFromImages(
       const scaleX = pageWidth / (entry.ocrResult.imageWidth || imgWidth);
       const scaleY = pageHeight / (entry.ocrResult.imageHeight || imgHeight);
       const placed = injectInvisibleTextLayer(page, entry.ocrResult, scaleX, scaleY);
-      if (options.ocrDeskew === true) levelPageToText(page, placed);
+      if (options.ocrDeskew !== false) levelPageToText(page, placed);
       const appliedRotation = entry.ocrResult.orientation?.rotationApplied;
       if (
         options.ocrDetectOrientation === true &&

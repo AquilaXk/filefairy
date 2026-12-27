@@ -8,9 +8,11 @@ import {
   buildLineBlock,
   cropLine,
   decodeCtc,
+  detectProseRowGutters,
   extractTextBoxes,
   groupRecognizerBatches,
   groupRows,
+  mergeHorizontalRowFragments,
   minAreaBox,
   normalizeVisualRtlLineBlock,
   normalizeVisualRtlWord,
@@ -115,6 +117,94 @@ describe('pages set in columns', () => {
   it('needs a gutter, not just two columns that touch', () => {
     const touching = rows(10).flatMap((y) => [lineBox(140, 1190, y), lineBox(1200, 2340, y)]);
     expect(setInColumns(touching, 2480)).toBe(false);
+  });
+
+  it('stays robust to tiny noise specks via area weighting and guards groupRows across detected prose gutters (policy 647)', () => {
+    const cleanCols = rows(10).flatMap((y) => [lineBox(140, 1150, y), lineBox(1260, 2340, y)]);
+    // Add 35 tiny noise boxes (15x14 px) that would drop raw box count below 60% yet carry <1% of text area.
+    const specks: RotatedBox[] = Array.from({ length: 35 }, (_, i) => ({
+      cx: 180 + (i % 7) * 300,
+      cy: 150 + Math.floor(i / 7) * 140,
+      width: 15,
+      height: 14,
+      angle: 0,
+      score: 0.65,
+    }));
+    expect(setInColumns([...cleanCols, ...specks], 2480)).toBe(true);
+
+    // Fragmented two-column prose where each line is split into shorter pieces still keeps a clean middle gutter in groupRows.
+    const fragmentedCols = rows(8).flatMap((y) => [
+      lineBox(120, 480, y),
+      lineBox(520, 1080, y),
+      lineBox(1320, 1740, y),
+      lineBox(1780, 2320, y),
+    ]);
+    const proseGutters = detectProseRowGutters(fragmentedCols, 2480);
+    expect(proseGutters).toHaveLength(1);
+    expect(proseGutters[0].mid).toBeGreaterThan(1080);
+    expect(proseGutters[0].mid).toBeLessThan(1320);
+
+    const grouped = groupRows(fragmentedCols.map((box, idx) => ({ box, idx })), proseGutters);
+    expect(grouped).toHaveLength(16);
+    for (const row of grouped) {
+      expect(row).toHaveLength(2);
+      const allLeft = row.every((entry) => entry.box.cx < proseGutters[0].mid);
+      const allRight = row.every((entry) => entry.box.cx > proseGutters[0].mid);
+      expect(allLeft || allRight).toBe(true);
+    }
+
+    // Multi-column data table (4 columns, 3 gutters) must stay unguarded so cells on the same row still group together.
+    const tableCells = rows(6).flatMap((y) => [
+      lineBox(100, 320, y),
+      lineBox(480, 620, y),
+      lineBox(820, 1020, y),
+      lineBox(1220, 1420, y),
+    ]);
+    expect(detectProseRowGutters(tableCells, 1600)).toEqual([]);
+  });
+
+  it('bridges Arabic inter-box gaps only when raw RGB ink occupies the gap, never across empty gutters or thin rules (policy 647)', () => {
+    const imgW = 900;
+    const imgH = 160;
+    const leftBox: RotatedBox = { cx: 140, cy: 80, width: 160, height: 48, angle: 0, score: 0.95 };
+    const rightBox: RotatedBox = { cx: 520, cy: 80, width: 160, height: 48, angle: 0, score: 0.95 };
+    // Gap is [220, 440] (220 px = 4.58 * 48 px, inside (0.55..6.0] * minH).
+
+    // 1. Empty white gutter -> must NOT bridge.
+    const emptyRgb = new Uint8Array(imgW * imgH * 3).fill(255);
+    expect(mergeHorizontalRowFragments([leftBox, rightBox], 'arabic', imgW, { rgb: emptyRgb, width: imgW, height: imgH })).toHaveLength(2);
+
+    // 2. Single 2 px vertical table border line in gap -> <25% ink columns -> must NOT bridge.
+    const ruledRgb = new Uint8Array(imgW * imgH * 3).fill(255);
+    for (let y = 56; y < 104; y++) {
+      for (let x = 330; x < 332; x++) {
+        const p = (y * imgW + x) * 3;
+        ruledRgb[p] = 0;
+        ruledRgb[p + 1] = 0;
+        ruledRgb[p + 2] = 0;
+      }
+    }
+    expect(mergeHorizontalRowFragments([leftBox, rightBox], 'arabic', imgW, { rgb: ruledRgb, width: imgW, height: imgH })).toHaveLength(2);
+
+    // 3. Dense date-like ink (`2026-12-27`) occupying ~55% of gap width and ~58% of height -> MUST bridge into 1 strip.
+    const dateRgb = new Uint8Array(imgW * imgH * 3).fill(255);
+    for (let digit = 0; digit < 8; digit++) {
+      const xStart = 235 + digit * 24;
+      for (let y = 66; y < 94; y++) {
+        for (let x = xStart; x < xStart + 15; x++) {
+          const p = (y * imgW + x) * 3;
+          dateRgb[p] = 15;
+          dateRgb[p + 1] = 15;
+          dateRgb[p + 2] = 15;
+        }
+      }
+    }
+    const bridged = mergeHorizontalRowFragments([leftBox, rightBox], 'arabic', imgW, { rgb: dateRgb, width: imgW, height: imgH });
+    expect(bridged).toHaveLength(1);
+    expect(bridged[0].width).toBeCloseTo(540, 1);
+
+    // 4. Non-Arabic recognizer ignores the Arabic inter-box bridge even when ink sits in the gap.
+    expect(mergeHorizontalRowFragments([leftBox, rightBox], 'eng', imgW, { rgb: dateRgb, width: imgW, height: imgH })).toHaveLength(2);
   });
 });
 

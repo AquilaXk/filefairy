@@ -511,12 +511,12 @@ describe('Dockerfile.web', () => {
     }
   });
 
-  it('installs the exact 36 Tesseract language packs plus osd in webslim without installing the tesseract binary', () => {
+  it('installs the exact 40 Tesseract language packs plus osd in webslim without installing the tesseract binary', () => {
     const extractLangPacks = (source: string): string[] =>
       [...new Set([...source.matchAll(/\btesseract-ocr-([a-z0-9-]+)\b/g)].map((m) => m[1]))].sort();
     const workerLangs = extractLangPacks(worker).filter((code) => code !== 'osd');
     const webslimAll = extractLangPacks(webslimStage);
-    expect(workerLangs).toHaveLength(36);
+    expect(workerLangs).toHaveLength(40);
     expect(webslimAll).toContain('osd');
     expect(webslimAll.filter((code) => code !== 'osd')).toEqual(workerLangs);
     // Pure Architecture: all data packages only; never pull the native tesseract-ocr binary package.

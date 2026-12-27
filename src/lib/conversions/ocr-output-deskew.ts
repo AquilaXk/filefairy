@@ -34,8 +34,10 @@ export const OCR_OUTPUT_DESKEW_MAX_DEGREES = 20;
 export const OCR_OUTPUT_DESKEW_AGREEMENT_DEGREES = 1.5;
 /** The share of the text (by length) that must agree with the median skew; a curved page does not. */
 export const OCR_OUTPUT_DESKEW_AGREEMENT_SHARE = 0.8;
-/** Fewer words than this do not say what the page's skew is. */
+/** Fewer words than this do not say what the page's skew is, unless unspaced CJK lines carry at least OCR_OUTPUT_DESKEW_MIN_CJK_CHARS characters across at least OCR_OUTPUT_DESKEW_MIN_UNSPACED_LINES lines. */
 export const OCR_OUTPUT_DESKEW_MIN_WORDS = 6;
+const OCR_OUTPUT_DESKEW_MIN_UNSPACED_LINES = 3;
+const OCR_OUTPUT_DESKEW_MIN_UNSPACED_CHARS = 24;
 
 const DEGREES_TO_RADIANS = Math.PI / 180;
 const QUARTER_TURN = Math.PI / 2;
@@ -60,9 +62,17 @@ function residualOfQuarterTurn(angle: number): number {
  */
 export function measureTextSkewRadians(words: readonly PlacedWord[]): number | null {
   const measured = words
-    .map((word) => ({ residual: residualOfQuarterTurn(word.angle), weight: wordLength(word) }))
+    .map((word) => ({
+      residual: residualOfQuarterTurn(word.angle),
+      weight: wordLength(word),
+      chars: word.text.trim().length,
+    }))
     .filter((entry) => Number.isFinite(entry.residual) && entry.weight > 0);
-  if (measured.length < OCR_OUTPUT_DESKEW_MIN_WORDS) return null;
+  const totalChars = measured.reduce((sum, entry) => sum + entry.chars, 0);
+  const enoughEvidence =
+    measured.length >= OCR_OUTPUT_DESKEW_MIN_WORDS ||
+    (measured.length >= OCR_OUTPUT_DESKEW_MIN_UNSPACED_LINES && totalChars >= OCR_OUTPUT_DESKEW_MIN_UNSPACED_CHARS);
+  if (!enoughEvidence) return null;
   measured.sort((a, b) => a.residual - b.residual);
   const total = measured.reduce((sum, entry) => sum + entry.weight, 0);
   let seen = 0;

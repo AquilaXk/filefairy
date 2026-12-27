@@ -101,6 +101,8 @@ export interface ConversionOptions {
     | 'eng'
     | 'ko'
     | 'kor'
+    | 'kor_vert'
+    | 'ko_vert'
     | 'de'
     | 'deu'
     | 'fr'
@@ -130,7 +132,7 @@ export interface ConversionOptions {
    * when the data is missing; `false` never looks.
    */
   ocrDetectOrientation?: boolean;
-  /** Level skewed pages of a searchable PDF (`ocrmypdf --deskew`, policy entry 371); off by default, the page is then as scanned. */
+  /** Level skewed pages of a searchable PDF (`ocrmypdf --deskew`, policy entries 371 and 647); defaults to true for image-to-PDF (opt out with `false`) and false for PDF-to-PDF (opt in with `true`). */
   ocrDeskew?: boolean;
   /**
    * Also return the OCR engine's own hOCR or ALTO of each recognized PDF page in the result metadata

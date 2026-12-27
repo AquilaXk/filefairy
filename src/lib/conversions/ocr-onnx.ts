@@ -10,7 +10,14 @@ import {
   ONNX_OCR_CLS_FILE,
 } from './ocr-onnx-cls';
 import { rescueArabicEmbeddedDigits } from './ocr-onnx-arabic-digits';
-import { sortLineBlocksTopological, type OcrLineBlock, type OcrResult, type OcrWord } from './ocr-pdf-combiner';
+import {
+  detectColumnGutters,
+  sortLineBlocksTopological,
+  type ColumnGutter,
+  type OcrLineBlock,
+  type OcrResult,
+  type OcrWord,
+} from './ocr-pdf-combiner';
 
 /**
  * Optional text recognizer built from a text detector (DB, differentiable binarization) and a CTC line recognizer, both
@@ -353,7 +360,91 @@ export function shouldRotateVerticalBox(
   return true;
 }
 
-function canMergeRowFragments(a: RotatedBox, b: RotatedBox, isArabic: boolean): boolean {
+/** Raw RGB image slice passed to `mergeHorizontalRowFragments` for Arabic ink-verified inter-box gap bridging. */
+export interface FragmentMergeImage {
+  rgb: Uint8Array;
+  width: number;
+  height: number;
+}
+
+const ARABIC_GAP_BRIDGE_MIN_CONTRAST = 30;
+const ARABIC_GAP_BRIDGE_MAX_FACTOR = 6.0;
+const ARABIC_GAP_BRIDGE_MIN_INK_COL_SHARE = 0.25;
+const ARABIC_GAP_BRIDGE_MIN_PEAK_HEIGHT_SHARE = 0.25;
+const ARABIC_TIGHT_MAX_FRAGMENT_WIDTH_FACTOR = 6.5;
+
+function sampleGapLuminance(
+  image: FragmentMergeImage,
+  bounds: { x0: number; y0: number; x1: number; y1: number }
+): { low: number; high: number; paperMedian: number } {
+  const { rgb, width } = image;
+  const { x0, y0, x1, y1 } = bounds;
+  const total = (x1 - x0) * (y1 - y0);
+  const stride = Math.max(1, Math.floor(total / 256));
+  const sample: number[] = [];
+  let low = 255;
+  let high = 0;
+  let idx = 0;
+  for (let y = y0; y < y1; y++) {
+    const rowBase = y * width;
+    for (let x = x0; x < x1; x++) {
+      const p = (rowBase + x) * 3;
+      const lum = (rgb[p] + (rgb[p + 1] << 1) + rgb[p + 2]) >>> 2;
+      if (lum < low) low = lum;
+      if (lum > high) high = lum;
+      if (idx % stride === 0) sample.push(lum);
+      idx++;
+    }
+  }
+  sample.sort((a, b) => a - b);
+  return { low, high, paperMedian: sample.length > 0 ? sample[sample.length >> 1] : high };
+}
+
+/**
+ * True when the raw RGB gap between two same-row Arabic boxes contains dense dark (or light-on-dark) ink
+ * consistent with unboxed embedded numerals (such as `2026-12-27`), and false on empty whitespace gutters or thin rules.
+ */
+function gapContainsDenseInk(
+  image: FragmentMergeImage,
+  bounds: { x0: number; y0: number; x1: number; y1: number }
+): boolean {
+  const x0 = Math.max(0, Math.floor(bounds.x0));
+  const x1 = Math.min(image.width, Math.ceil(bounds.x1));
+  const y0 = Math.max(0, Math.floor(bounds.y0));
+  const y1 = Math.min(image.height, Math.ceil(bounds.y1));
+  const gapW = x1 - x0;
+  const gapH = y1 - y0;
+  if (gapW < 4 || gapH < 6) return false;
+  const { low, high, paperMedian } = sampleGapLuminance(image, { x0, y0, x1, y1 });
+  const spread = high - low;
+  if (spread < ARABIC_GAP_BRIDGE_MIN_CONTRAST) return false;
+  const isDarkBg = paperMedian < (low + high) * 0.5;
+  const threshold = isDarkBg ? low + GAP_INK_LEVEL * spread : high - GAP_INK_LEVEL * spread;
+  const { rgb, width } = image;
+  let inkCols = 0;
+  let maxColInk = 0;
+  for (let x = x0; x < x1; x++) {
+    let colInk = 0;
+    for (let y = y0; y < y1; y++) {
+      const p = (y * width + x) * 3;
+      const lum = (rgb[p] + (rgb[p + 1] << 1) + rgb[p + 2]) >>> 2;
+      if (isDarkBg ? lum > threshold : lum < threshold) colInk++;
+    }
+    if (colInk >= GAP_INK_COLUMN_PIXELS) inkCols++;
+    if (colInk > maxColInk) maxColInk = colInk;
+  }
+  return (
+    inkCols >= gapW * ARABIC_GAP_BRIDGE_MIN_INK_COL_SHARE &&
+    maxColInk >= gapH * ARABIC_GAP_BRIDGE_MIN_PEAK_HEIGHT_SHARE
+  );
+}
+
+function canMergeRowFragments(
+  a: RotatedBox,
+  b: RotatedBox,
+  isArabic: boolean,
+  image?: FragmentMergeImage
+): boolean {
   const minH = Math.min(a.height, b.height);
   const maxH = Math.max(a.height, b.height);
   if (minH <= 0 || maxH > minH * FRAGMENT_MERGE_MAX_HEIGHT_RATIO) return false;
@@ -372,9 +463,19 @@ function canMergeRowFragments(a: RotatedBox, b: RotatedBox, isArabic: boolean): 
   const gap = bLeft - aRight;
   const maxGap = (isArabic ? 0.55 : 0.25) * minH;
   const minGap = -0.5 * Math.min(a.width, b.width);
-  if (gap < minGap || gap > maxGap) return false;
-  const maxFragmentWidth = (isArabic ? 4.0 : 2.5) * maxH;
-  return Math.min(a.width, b.width) <= maxFragmentWidth;
+  if (gap >= minGap && gap <= maxGap) {
+    const maxFragmentWidth = (isArabic ? ARABIC_TIGHT_MAX_FRAGMENT_WIDTH_FACTOR : 2.5) * maxH;
+    return Math.min(a.width, b.width) <= maxFragmentWidth;
+  }
+  if (isArabic && image !== undefined && gap > maxGap && gap <= ARABIC_GAP_BRIDGE_MAX_FACTOR * minH) {
+    return gapContainsDenseInk(image, {
+      x0: aRight,
+      y0: Math.min(aTop, bTop),
+      x1: bLeft,
+      y1: Math.max(aBot, bBot),
+    });
+  }
+  return false;
 }
 
 function mergeTwoRotatedBoxes(a: RotatedBox, b: RotatedBox): RotatedBox {
@@ -402,7 +503,8 @@ function mergeTwoRotatedBoxes(a: RotatedBox, b: RotatedBox): RotatedBox {
 export function mergeHorizontalRowFragments(
   boxes: readonly RotatedBox[],
   recognizerKind: OnnxRecognizer,
-  pageWidth: number
+  pageWidth: number,
+  image?: FragmentMergeImage
 ): RotatedBox[] {
   if (boxes.length < 2) return boxes.slice();
   if (setInColumns(boxes.slice(), pageWidth)) return boxes.slice();
@@ -439,7 +541,7 @@ export function mergeHorizontalRowFragments(
     row.sort((a, b) => a.cx - a.width * 0.5 - (b.cx - b.width * 0.5));
     let current = row[0];
     for (let i = 1; i < row.length; i++) {
-      if (canMergeRowFragments(current, row[i], isArabic)) {
+      if (canMergeRowFragments(current, row[i], isArabic, image)) {
         current = mergeTwoRotatedBoxes(current, row[i]);
       } else {
         merged.push(current);
@@ -1258,8 +1360,25 @@ export function buildLineBlock(
   return block;
 }
 
-/** Joins boxes that lie on one row (a line the detector cut at a wide gap) so the row is read as one line. */
-export function groupRows<T extends { box: RotatedBox }>(items: T[]): T[][] {
+function crossesColumnGutter(
+  prev: RotatedBox,
+  curr: RotatedBox,
+  gutters: readonly ColumnGutter[]
+): boolean {
+  const prevRight = prev.cx + prev.width * 0.5;
+  const currLeft = curr.cx - curr.width * 0.5;
+  const prevMid = prev.cx;
+  const currMid = curr.cx;
+  for (const g of gutters) {
+    if (prevMid < g.mid && currMid > g.mid && prevRight <= g.end + 4 && currLeft >= g.start - 4) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Joins boxes that lie on one row (a line the detector cut at a wide gap) so the row is read as one line, never crossing detected prose gutters. */
+export function groupRows<T extends { box: RotatedBox }>(items: T[], gutters: readonly ColumnGutter[] = []): T[][] {
   if (items.length === 0) return [];
   const angles = items.map((i) => i.box.angle).sort((a, b) => a - b);
   const tilt = angles[angles.length >> 1];
@@ -1274,7 +1393,22 @@ export function groupRows<T extends { box: RotatedBox }>(items: T[]): T[][] {
     if (row) row.push(item);
     else rows.push([item]);
   }
-  return rows.map((r) => r.sort((a, b) => along(a) - along(b)));
+  const orderedRows = rows.map((r) => r.sort((a, b) => along(a) - along(b)));
+  if (gutters.length === 0) return orderedRows;
+  const splitRows: T[][] = [];
+  for (const row of orderedRows) {
+    let segment: T[] = [row[0]];
+    for (let i = 1; i < row.length; i++) {
+      if (crossesColumnGutter(row[i - 1].box, row[i].box, gutters)) {
+        splitRows.push(segment);
+        segment = [row[i]];
+      } else {
+        segment.push(row[i]);
+      }
+    }
+    splitRows.push(segment);
+  }
+  return splitRows;
 }
 
 /**
@@ -1288,28 +1422,111 @@ const BOX_MARGIN_SHARE = 0.3;
 const PROSE_LINE_EMS = 14;
 /** Fewest lines of running text on each side of a gutter for the page to count as set in columns. */
 const COLUMN_MIN_LINES = 4;
-/** A gutter is at least this many text heights wide, and this share of the page width. */
-const GUTTER_MIN_EMS = 1.2;
+/** A gutter is at least this many text heights wide, and this share of the text span. */
+const GUTTER_MIN_EMS = 1.0;
 const GUTTER_MIN_PAGE_SHARE = 0.015;
 /** A line as wide as this share of the text is a title or a rule across the columns, not a line of one of them. */
 const SPANNING_SHARE = 0.72;
+/** Minimum share of total box area carried by long prose lines for a page to count as set in columns. */
+const COLUMN_LONG_AREA_SHARE = 0.6;
+/** Maximum fraction of lines allowed to bridge a noisy gutter valley in the 1D projection fallback. */
+const NOISY_GUTTER_VALLEY_DENSITY_SHARE = 0.15;
+/** Maximum gutters (4 columns, e.g. two-page spreads) considered for prose gutter-guarding in `groupRows`. */
+const MAX_PROSE_ROW_GUARD_GUTTERS = 3;
+/** Minimum width (as text heights and as a share of the active text span) of every column flanking a prose gutter in `groupRows`. */
+const PROSE_COLUMN_MIN_WIDTH_EMS = 8;
+const PROSE_COLUMN_MIN_SPAN_SHARE = 0.18;
+
+function areaWeightedMedianHeight(boxes: readonly RotatedBox[]): number {
+  const entries = boxes
+    .map((b) => ({ height: b.height, area: Math.max(0, b.width * b.height) }))
+    .filter((e) => e.height > 0 && e.area > 0)
+    .sort((a, b) => a.height - b.height);
+  if (entries.length === 0) return 0;
+  let totalArea = 0;
+  for (const e of entries) totalArea += e.area;
+  const half = totalArea * 0.5;
+  let seen = 0;
+  for (const e of entries) {
+    seen += e.area;
+    if (seen >= half) return e.height;
+  }
+  return entries[entries.length - 1].height;
+}
+
+function hasProjectionGutter(lines: ReadonlyArray<{ start: number; end: number }>, minGap: number): boolean {
+  if (lines.length < 2 * COLUMN_MIN_LINES) return false;
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
+  for (const l of lines) {
+    if (l.start < minStart) minStart = l.start;
+    if (l.end > maxEnd) maxEnd = l.end;
+  }
+  const span = maxEnd - minStart;
+  if (span <= minGap * 2) return false;
+  const bins = Math.min(2048, Math.max(16, Math.ceil(span)));
+  const scale = bins / span;
+  const occ = new Int32Array(bins);
+  for (const l of lines) {
+    const b0 = Math.max(0, Math.floor((l.start - minStart) * scale));
+    const b1 = Math.min(bins - 1, Math.ceil((l.end - minStart) * scale));
+    for (let b = b0; b <= b1; b++) occ[b]++;
+  }
+  let maxOcc = 0;
+  for (let b = 0; b < bins; b++) if (occ[b] > maxOcc) maxOcc = occ[b];
+  const valleyLimit = Math.floor(maxOcc * NOISY_GUTTER_VALLEY_DENSITY_SHARE);
+  const minBins = Math.max(1, Math.ceil(minGap * scale));
+  let gapStart = -1;
+  for (let b = 0; b <= bins; b++) {
+    const isValley = b < bins && occ[b] <= valleyLimit;
+    if (isValley && gapStart < 0) {
+      gapStart = b;
+    } else if (!isValley && gapStart >= 0) {
+      if (b - gapStart >= minBins) {
+        const absStart = minStart + gapStart / scale;
+        const absEnd = minStart + b / scale;
+        let leftCount = 0;
+        let rightCount = 0;
+        for (const l of lines) {
+          if (l.end <= absStart + 4) leftCount++;
+          else if (l.start >= absEnd - 4) rightCount++;
+        }
+        if (leftCount >= COLUMN_MIN_LINES && rightCount >= COLUMN_MIN_LINES) return true;
+      }
+      gapStart = -1;
+    }
+  }
+  return false;
+}
 
 /**
- * Whether the page is running text set in columns: its long lines (fourteen text heights or more, so not the cells of a table) leave a
- * gutter between them, with at least four on each side. The boxes of such a page are not joined along a row: a line of the left column
- * and the line of the right column beside it are two lines, read one column after the other, where the cells of a table are one row.
- * Lines wider than 72% of the text (titles) do not count against the gutter, and the gutter is measured along the lines' own direction.
+ * Whether the page is running text set in columns: its long lines (fourteen text heights or more, so not the cells of a table)
+ * carry at least 60% of the page's text-box area (ignoring tiny noise specks) and leave a gutter between them, with at least
+ * four lines on each side. Lines wider than 72% of the text (titles) do not count against the gutter.
  */
 export function setInColumns(boxes: RotatedBox[], pageWidth: number): boolean {
   if (boxes.length < 2 * COLUMN_MIN_LINES) return false;
-  const tilt = boxes.map((b) => b.angle).sort((a, b) => a - b)[boxes.length >> 1];
+  const valid = boxes.filter((b) => b.width > 0 && b.height > 0);
+  if (valid.length < 2 * COLUMN_MIN_LINES) return false;
+  const tilt = valid.map((b) => b.angle).sort((a, b) => a - b)[valid.length >> 1];
   const cos = Math.cos(tilt);
   const sin = Math.sin(tilt);
-  const heights = boxes.map((b) => b.height).sort((a, b) => a - b);
-  const em = heights[heights.length >> 1] / BOX_HEIGHTS_PER_TEXT_HEIGHT;
+  const medianH = areaWeightedMedianHeight(valid);
+  if (medianH <= 0) return false;
+  const em = medianH / BOX_HEIGHTS_PER_TEXT_HEIGHT;
   const text = (b: RotatedBox): number => b.width - 2 * BOX_MARGIN_SHARE * b.height;
-  const long = boxes.filter((b) => text(b) >= PROSE_LINE_EMS * em);
-  if (long.length < 2 * COLUMN_MIN_LINES || long.length < 0.6 * boxes.length) return false;
+  let totalArea = 0;
+  let longArea = 0;
+  const long: RotatedBox[] = [];
+  for (const b of valid) {
+    const area = b.width * b.height;
+    totalArea += area;
+    if (text(b) >= PROSE_LINE_EMS * em) {
+      long.push(b);
+      longArea += area;
+    }
+  }
+  if (long.length < 2 * COLUMN_MIN_LINES || longArea < COLUMN_LONG_AREA_SHARE * totalArea) return false;
   const spans = long.map((b) => {
     const centre = b.cx * cos + b.cy * sin;
     return { start: centre - text(b) / 2, end: centre + text(b) / 2 };
@@ -1327,7 +1544,49 @@ export function setInColumns(boxes: RotatedBox[], pageWidth: number): boolean {
     reach = Math.max(reach, lines[i].end);
     left++;
   }
-  return false;
+  return hasProjectionGutter(lines, minGap);
+}
+
+/**
+ * Detects prose column gutters for `groupRows` when a noisy multi-column scan fragmented lines below `setInColumns`'s
+ * long-line threshold. Stays silent on multi-column data tables (more than 2 gutters or narrow columns).
+ */
+export function detectProseRowGutters(boxes: readonly RotatedBox[], pageWidth: number): ColumnGutter[] {
+  if (boxes.length < 2 * COLUMN_MIN_LINES || pageWidth <= 0) return [];
+  const medianH = areaWeightedMedianHeight(boxes);
+  if (medianH <= 0) return [];
+  const em = medianH / BOX_HEIGHTS_PER_TEXT_HEIGHT;
+  const stubs: OcrLineBlock[] = boxes
+    .filter((b) => b.width >= 3 && b.height >= 3)
+    .map((b) => ({
+      text: 'x',
+      bbox: { x: b.cx - b.width * 0.5, y: b.cy - b.height * 0.5, width: b.width, height: b.height },
+      words: [],
+    }));
+  if (stubs.length < 2 * COLUMN_MIN_LINES) return [];
+  const minX = Math.min(...stubs.map((s) => s.bbox.x));
+  const maxX = Math.max(...stubs.map((s) => s.bbox.x + s.bbox.width));
+  const textSpan = Math.max(1, maxX - minX);
+  const minColGap = Math.max(GUTTER_MIN_EMS * em, GUTTER_MIN_PAGE_SHARE * textSpan);
+  const gutters = detectColumnGutters(stubs, minColGap);
+  if (gutters.length === 0 || gutters.length > MAX_PROSE_ROW_GUARD_GUTTERS) return [];
+  const minColWidth = Math.max(PROSE_COLUMN_MIN_WIDTH_EMS * em, PROSE_COLUMN_MIN_SPAN_SHARE * textSpan);
+  const sortedGutters = [...gutters].sort((a, b) => a.start - b.start);
+  const colSpans = Array.from({ length: sortedGutters.length + 1 }, () => ({ minX: Infinity, maxX: -Infinity, count: 0 }));
+  for (const b of boxes) {
+    if (b.width >= textSpan * SPANNING_SHARE) continue;
+    let col = 0;
+    while (col < sortedGutters.length && b.cx >= sortedGutters[col].mid) col++;
+    const left = b.cx - b.width * 0.5;
+    const right = b.cx + b.width * 0.5;
+    if (col > 0 && left < sortedGutters[col - 1].start) continue;
+    if (col < sortedGutters.length && right > sortedGutters[col].end) continue;
+    colSpans[col].minX = Math.min(colSpans[col].minX, left);
+    colSpans[col].maxX = Math.max(colSpans[col].maxX, right);
+    colSpans[col].count++;
+  }
+  const allProseColumns = colSpans.every((c) => c.count >= COLUMN_MIN_LINES && c.maxX - c.minX >= minColWidth);
+  return allProseColumns ? sortedGutters : [];
 }
 
 // --- engine -----------------------------------------------------------------------------------------------------
@@ -1666,7 +1925,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   const recoverLineSpaces = options.recoverSpaces !== false;
 
   // Clean-room pre-crop horizontal fragment merge + script-aware vertical rotation guard.
-  boxes = mergeHorizontalRowFragments(boxes, recognizerKind, width);
+  boxes = mergeHorizontalRowFragments(boxes, recognizerKind, width, { rgb, width, height });
   const medianHorizH = medianHorizontalBoxHeight(boxes);
   const allowVerticals = boxes.map((box) => shouldRotateVerticalBox(box, recognizerKind, medianHorizH));
 
@@ -1707,8 +1966,15 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
 
   const items = boxes.map((box, index) => ({ box, index }));
   const lineBlocks: OcrLineBlock[] = [];
-  // A page set in columns keeps every box a line of its own; the order of the columns is settled by sortLineBlocksTopological below.
-  const rows = setInColumns(boxes, width) ? items.map((item) => [item]) : groupRows(items);
+  // Tall vertical boxes are individual vertical columns (tategaki) and must never merge horizontally into one row.
+  const verticalRows = items.filter((item) => allowVerticals[item.index]).map((item) => [item]);
+  const horizontalItems = items.filter((item) => !allowVerticals[item.index]);
+  const horizontalBoxes = horizontalItems.map((item) => item.box);
+  // A page set in columns keeps every box a line of its own; fragmented multi-column scans never merge across detected prose gutters.
+  const isColumns = setInColumns(horizontalBoxes, width);
+  const rowGutters = isColumns ? [] : detectProseRowGutters(horizontalBoxes, width);
+  const horizontalRows = isColumns ? horizontalItems.map((item) => [item]) : groupRows(horizontalItems, rowGutters);
+  const rows = [...verticalRows, ...horizontalRows];
   for (const row of rows) {
     const built: { block: OcrLineBlock; flipped: boolean }[] = [];
     for (const item of row) {

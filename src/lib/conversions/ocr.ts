@@ -40,7 +40,12 @@ import {
 } from './ocr-tesseract-runner';
 import { createLosslessSandwichPdfFromPdf, filterRedoOcrPages } from './ocr-pdf-sandwich';
 import { shutdownOnnxLayoutHelpers, tryDetectPageLayoutWithOnnx } from './ocr-layout-onnx-helper';
-import { hasUncoveredRuledTableInk, projectBorderlessTableText } from './ocr-ruled-table';
+import {
+  buildRuledTableTextLines,
+  hasUncoveredRuledTableInk,
+  projectBorderlessTableText,
+  tagRuledTableCells,
+} from './ocr-ruled-table';
 import { openPdfPageRenderer } from './pdf-page-render';
 import { OcrWorkBudget, type OcrRescueGate } from './ocr-work-budget';
 import {
@@ -100,6 +105,7 @@ import {
 import type { OnnxRecognizer } from './ocr-onnx';
 import {
   chainEngineFallbacks,
+  koreanOnnxLanguages,
   OCR_DOCUMENT_ONNX_SWITCH_PAGES,
   ONNX_PRODUCT_DETECTOR_MAX_SIDE,
   onnxPrimaryRecognizer,
@@ -571,6 +577,50 @@ const SIDEWAYS_LINE_MIN_ANGLE_DEGREES = 45;
 const UPSIDE_DOWN_LINE_MIN_ANGLE_DEGREES = 135;
 const SIDEWAYS_PAGE_MIN_LINE_SHARE = 0.5;
 const SIDEWAYS_PAGE_MIN_LINES = 2;
+const KOREAN_VERTICAL_BOX_ASPECT_RATIO = 1.3;
+const KOREAN_VERTICAL_FALLBACK_MAX_QUALITY = 0.7;
+
+/**
+ * True when an ONNX Korean reading produced mostly tall vertical boxes (`height > 1.3 * width`) with poor
+ * confidence (`< 0.70`), indicating an upright vertical-Korean (tategaki) page rather than normal horizontal text.
+ */
+export function isLowQualityVerticalKoreanOnnx(page: RecognizedPage, tesseractLang: string): boolean {
+  if (page.enginePath !== 'onnx') return false;
+  const langs = tesseractLang.split('+').filter(Boolean);
+  if (!koreanOnnxLanguages(langs)) return false;
+  if (readingQuality(page.result) >= KOREAN_VERTICAL_FALLBACK_MAX_QUALITY) return false;
+  const blocks = page.result.lineBlocks ?? [];
+  if (blocks.length < SIDEWAYS_PAGE_MIN_LINES) return false;
+  let verticalCount = 0;
+  for (const block of blocks) {
+    if (block.bbox.height > block.bbox.width * KOREAN_VERTICAL_BOX_ASPECT_RATIO) verticalCount++;
+  }
+  return verticalCount / blocks.length >= SIDEWAYS_PAGE_MIN_LINE_SHARE;
+}
+
+async function tryKoreanVerticalFallback(params: {
+  first: RecognizedPage;
+  requestedLanguage: string;
+  osdQuarterTurn: OcrQuarterTurn;
+  currentBest: RecognizedPage;
+  signal: AbortSignal | undefined;
+  attempt: (quarterTurn: OcrQuarterTurn, tesseractLang: string, languageData: () => LanguageData) => Promise<RecognizedPage>;
+}): Promise<RecognizedPage | null> {
+  const { first, requestedLanguage, osdQuarterTurn, currentBest, signal, attempt } = params;
+  if (osdQuarterTurn !== 0 || !isLowQualityVerticalKoreanOnnx(first, requestedLanguage)) return null;
+  if (readingQuality(currentBest.result) >= KOREAN_VERTICAL_FALLBACK_MAX_QUALITY) return null;
+  const korVertData = locateLanguageData('kor_vert');
+  if (!korVertData) return null;
+  signal?.throwIfAborted();
+  try {
+    const vertical = await attempt(0, 'kor_vert', () => korVertData);
+    return readingQuality(vertical.result) > readingQuality(currentBest.result) ? vertical : null;
+  } catch (err) {
+    rethrowSandboxUnavailable(err);
+    if (signal?.aborted) throw err;
+    return null;
+  }
+}
 
 /**
  * True when a non-vertical language reading consists mostly of sideways-rotated line blocks
@@ -763,22 +813,34 @@ async function recognizeWithExplicitOrientation(params: {
   const read = await attempt(detection.quarterTurn, targetLang, targetData);
   const baseOrientation: OcrOrientation =
     switchTo === null ? detection.orientation : { ...detection.orientation, languageFromScript: switchTo };
+  let bestRead = read;
+  let bestOrientation = baseOrientation;
   if (detection.quarterTurn === 0 && isPredominantlySideways(read.result, targetLang)) {
     const inferredTurn = inferDominantQuarterTurn(read.result, targetLang);
     if (inferredTurn !== null) {
       signal?.throwIfAborted();
       const retried = await attempt(inferredTurn, targetLang, targetData);
       if (readingQuality(retried.result) >= readingQuality(read.result) - OSD_MIN_QUALITY_GAIN) {
-        return finish(retried, {
+        bestRead = retried;
+        bestOrientation = {
           ...baseOrientation,
           status: 'applied',
           rotationApplied: inferredTurn,
           suggestedRotation: baseOrientation.suggestedRotation ?? inferredTurn,
-        });
+        };
       }
     }
   }
-  return finish(read, baseOrientation);
+  const verticalFallback = await tryKoreanVerticalFallback({
+    first: read,
+    requestedLanguage: targetLang,
+    osdQuarterTurn: detection.quarterTurn,
+    currentBest: bestRead,
+    signal,
+    attempt,
+  });
+  if (verticalFallback) return finish(verticalFallback, baseOrientation);
+  return finish(bestRead, bestOrientation);
 }
 
 async function tryOrientationRetry(params: {
@@ -802,7 +864,17 @@ async function tryOrientationRetry(params: {
   if (effectiveTurn === 0 && sideways && detection.orientation.status !== 'unavailable') {
     effectiveTurn = inferDominantQuarterTurn(first.result, requestedLanguage) ?? 0;
   }
-  if (effectiveTurn === 0 && switchTo === null) return finish(first, detection.orientation);
+  if (effectiveTurn === 0 && switchTo === null) {
+    const verticalFallback = await tryKoreanVerticalFallback({
+      first,
+      requestedLanguage,
+      osdQuarterTurn: detection.quarterTurn,
+      currentBest: first,
+      signal,
+      attempt,
+    });
+    return finish(verticalFallback ?? first, detection.orientation);
+  }
   let second: RecognizedPage;
   try {
     second = await attempt(
@@ -821,7 +893,18 @@ async function tryOrientationRetry(params: {
     sideways &&
     effectiveTurn !== 0 &&
     uprightQuality >= firstQuality - OSD_MIN_QUALITY_GAIN;
-  if (uprightQuality >= firstQuality + OSD_MIN_QUALITY_GAIN || sidewaysTurnRestored) {
+  const keepSecond = uprightQuality >= firstQuality + OSD_MIN_QUALITY_GAIN || sidewaysTurnRestored;
+  const currentBest = keepSecond ? second : first;
+  const verticalFallback = await tryKoreanVerticalFallback({
+    first,
+    requestedLanguage,
+    osdQuarterTurn: detection.quarterTurn,
+    currentBest,
+    signal,
+    attempt,
+  });
+  if (verticalFallback) return finish(verticalFallback, detection.orientation);
+  if (keepSecond) {
     const appliedOrientation: OcrOrientation =
       effectiveTurn !== 0 && detection.quarterTurn === 0
         ? {
@@ -975,7 +1058,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   }
   const alternatives: OcrPreprocessSteps[] = [];
   if (plain.prepared.applied.rescale) alternatives.push({ ...steps, rescale: false, binarize: false });
-  if (steps.binarize && plain.prepared.binarizable) alternatives.push(steps);
+  if (steps.binarize && plain.prepared.binarizable && plain.prepared.sourceBitonal !== true) alternatives.push(steps);
   let best = plain;
   const scorePage = (entry: { page: RecognizedPage; prepared: OcrPreprocessResult }): number =>
     koreanNeural
@@ -1075,6 +1158,26 @@ function readingEvidence(result: OcrResult): number {
   return result.unmergedEvidence ?? confidenceWeightedCharacters(result.lineBlocks ?? []);
 }
 
+/**
+ * Tags bordered-table `lineBlocks` with grid cell coordinates from `ocrInput` (`hRules`/`vRules`) and sorts them
+ * row-by-row via `sortLineBlocksTopological` -> `sortTableBlocksReadingOrder` (policy decision 647).
+ */
+function applyRuledTableReadingOrder(ocrInput: Uint8Array, result: OcrResult): OcrResult {
+  const blocks = result.lineBlocks ?? [];
+  if (blocks.length < 2) return result;
+  const { lineBlocks: tagged, taggedCount } = tagRuledTableCells(ocrInput, blocks);
+  if (taggedCount < 2) return result;
+  const sorted = sortLineBlocksTopological(tagged, result.imageWidth, result.imageHeight);
+  const projected = buildRuledTableTextLines(sorted);
+  if (projected.lines.length === 0) return { ...result, lineBlocks: sorted };
+  return {
+    ...result,
+    text: projected.text,
+    lines: projected.lines,
+    lineBlocks: sorted,
+  };
+}
+
 function buildWasmPageOcrResult(
   rawText: string,
   blocks: readonly unknown[] | null | undefined,
@@ -1101,23 +1204,19 @@ function buildWasmPageOcrResult(
   } else {
     resolvedLines = resolvedText ? resolvedText.split('\n') : [];
   }
-  const result = trimOverreachingWords(
-    mapOcrResultToSource(
-      {
-        text: resolvedText,
-        confidence: characterWeightedConfidence(lineBlocks),
-        wordCount: words.length,
-        lines: resolvedLines,
-        lineBlocks,
-        imageWidth: imgWidth,
-        imageHeight: imgHeight,
-        language: tesseractLang,
-        wordMerge,
-      },
-      prepared.geometry
-    )
-  );
-  return { result, lineBlocks };
+  const ruledOrdered = applyRuledTableReadingOrder(prepared.image, {
+    text: resolvedText,
+    confidence: characterWeightedConfidence(lineBlocks),
+    wordCount: words.length,
+    lines: resolvedLines,
+    lineBlocks,
+    imageWidth: imgWidth,
+    imageHeight: imgHeight,
+    language: tesseractLang,
+    wordMerge,
+  });
+  const result = trimOverreachingWords(mapOcrResultToSource(ruledOrdered, prepared.geometry));
+  return { result, lineBlocks: ruledOrdered.lineBlocks ?? lineBlocks };
 }
 
 /** Prepares the page (turned by `quarterTurn`) with `steps` and reads it with the WebAssembly engine, then the native tool. */
@@ -1263,9 +1362,10 @@ async function recognizePreparedWithCli(
       textRows: inputTextRows,
       signal,
     });
+    const cliOrdered = applyRuledTableReadingOrder(ocrInput, cliResult);
     const uncoveredRuledTable =
-      attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, cliResult.lineBlocks ?? []);
-    const result = trimOverreachingWords(mapOcrResultToSource(cliResult, prepared.geometry));
+      attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, cliOrdered.lineBlocks ?? []);
+    const result = trimOverreachingWords(mapOcrResultToSource(cliOrdered, prepared.geometry));
     const page = withPreparation(
       { result, enginePath: resolveOcrEnginePath(enginePath, 'cli') },
       prepared,
@@ -1429,9 +1529,10 @@ async function tryRecognizeWithTesseractRunner(
       });
     }
 
+    const runnerOrdered = applyRuledTableReadingOrder(ocrInput, rawResult);
     const uncoveredRuledTable =
-      attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, rawResult.lineBlocks ?? []);
-    const result = trimOverreachingWords(mapOcrResultToSource(rawResult, prepared.geometry));
+      attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, runnerOrdered.lineBlocks ?? []);
+    const result = trimOverreachingWords(mapOcrResultToSource(runnerOrdered, prepared.geometry));
     return {
       page: withPreparation(
         { result, enginePath: resolveOcrEnginePath(enginePath, 'cli') },

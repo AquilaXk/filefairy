@@ -376,16 +376,17 @@ describe('Open Beta commercial readiness polish (entry 318)', () => {
       }
     });
 
-    it('installs all 36 expanded Tesseract language packages matching valid OCR_LANGUAGES codes', () => {
+    it('installs all 40 expanded Tesseract language packages (including 4 vertical CJK/KR packs) matching valid OCR_LANGUAGES codes', () => {
       const dockerfile = readFileSync(path.join(ROOT, 'Dockerfile.worker'), 'utf8');
       const validTraineddata = new Set(OCR_LANGUAGES.map((entry) => entry.traineddata));
-      const expected36Codes = [
+      const expected40Codes = [
         'eng', 'kor', 'jpn', 'chi-sim', 'chi-tra', 'deu', 'fra', 'spa', 'por', 'ita', 'rus', 'vie',
-        'ara', 'ben', 'bul', 'ces', 'dan', 'ell', 'fas', 'fin', 'heb', 'hin', 'hrv', 'hun',
-        'ind', 'msa', 'nld', 'nor', 'pol', 'ron', 'slk', 'swe', 'tam', 'tha', 'tur', 'ukr',
+        'ara', 'ben', 'bul', 'ces', 'chi-sim-vert', 'chi-tra-vert', 'dan', 'ell', 'fas', 'fin',
+        'heb', 'hin', 'hrv', 'hun', 'ind', 'jpn-vert', 'kor-vert', 'msa', 'nld', 'nor', 'pol',
+        'ron', 'slk', 'swe', 'tam', 'tha', 'tur', 'ukr',
       ];
-      expect(expected36Codes).toHaveLength(36);
-      for (const pkgCode of expected36Codes) {
+      expect(expected40Codes).toHaveLength(40);
+      for (const pkgCode of expected40Codes) {
         expect(dockerfile).toContain(`tesseract-ocr-${pkgCode}`);
         expect(validTraineddata.has(pkgCode.replace(/-/g, '_'))).toBe(true);
       }

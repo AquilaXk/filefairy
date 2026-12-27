@@ -65,7 +65,7 @@ RUN ./node_modules/.bin/next build
 # Pure Node.js + Next.js without native conversion engines for `WEB_EXECUTION_MODE=queue-only`.
 # Installs only Architecture: all Tesseract `.traineddata` data packages (no tesseract binary)
 # so `/api/v1/ocr/languages` and first-party `/_assets/ocr/*/tessdata/*.traineddata` serve all
-# 36 production languages + OSD while preserving the non-userns `easyconvert-web` security model.
+# 40 production languages + OSD while preserving the non-userns `easyconvert-web` security model.
 # ==============================================================================
 FROM ${NODE_IMAGE} AS webslim
 
@@ -97,7 +97,9 @@ RUN echo "security updates of ${SECURITY_UPDATES}" \
         tesseract-ocr-bul \
         tesseract-ocr-ces \
         tesseract-ocr-chi-sim \
+        tesseract-ocr-chi-sim-vert \
         tesseract-ocr-chi-tra \
+        tesseract-ocr-chi-tra-vert \
         tesseract-ocr-dan \
         tesseract-ocr-deu \
         tesseract-ocr-ell \
@@ -112,7 +114,9 @@ RUN echo "security updates of ${SECURITY_UPDATES}" \
         tesseract-ocr-ind \
         tesseract-ocr-ita \
         tesseract-ocr-jpn \
+        tesseract-ocr-jpn-vert \
         tesseract-ocr-kor \
+        tesseract-ocr-kor-vert \
         tesseract-ocr-msa \
         tesseract-ocr-nld \
         tesseract-ocr-nor \

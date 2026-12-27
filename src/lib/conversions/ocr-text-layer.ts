@@ -56,6 +56,13 @@ const DEGREES_TO_RADIANS = Math.PI / 180;
  */
 const MIN_TILT_SINE = Math.sin(0.25 * DEGREES_TO_RADIANS);
 const MIN_TILT_COS_DOUBLE = 0.1;
+/**
+ * Clean-room gentle-slope horizontal snap thresholds (modeled on OCRmyPDF fpdf_renderer Poppler constraints,
+ * policy decision 647): near-horizontal baselines whose vertical rise stays within 1.25x font height snap to
+ * slope 0 at their midpoint so Poppler's 0.5 pt word-split rule does not fragment or reverse slightly tilted lines.
+ */
+const GENTLE_SLOPE_MAX_TAN = 0.03;
+const GENTLE_SLOPE_MAX_RISE_FONT_FACTOR = 1.25;
 /** Maximum gap (as a share of row height) between adjacent Han/Kana tokens that suppresses a spurious ASCII space. */
 const CJK_TIGHT_GAP_SHARE = 0.25;
 /** Strong right-to-left scripts (Hebrew, Arabic, Syriac, Thaana, N'Ko, presentation forms). */
@@ -328,6 +335,31 @@ function spaceScalingForGap(gapPts: number, fontSize: number): number {
   return Math.min(PERCENT, Math.max(MIN_SPACE_SCALING_PERCENT, (gapPts / nominalSpace) * PERCENT));
 }
 
+function resolveGentleSlopeSnapY(params: {
+  frames: readonly WordFrame[];
+  d: Vector;
+  rawAngle: number;
+  scaleX: number;
+  scaleY: number;
+  pageHeight: number;
+  originX: number;
+}): number | null {
+  const { frames, d, rawAngle, scaleX, scaleY, pageHeight, originX } = params;
+  if (frames.length === 0 || d.x <= 0 || Math.abs(rawAngle) >= Math.PI / 4) return null;
+  if (Math.abs(Math.tan(rawAngle)) >= GENTLE_SLOPE_MAX_TAN) return null;
+  const first = frames[0];
+  const last = frames[frames.length - 1];
+  const x0 = originX + first.originX * scaleX;
+  const y0 = pageHeight - first.originY * scaleY;
+  const xEnd = originX + (last.originX + last.along * d.x) * scaleX;
+  const yEnd = pageHeight - (last.originY + last.along * d.y) * scaleY;
+  const lineWidthPts = Math.hypot(xEnd - x0, yEnd - y0);
+  const lineFontSizePts = frames.reduce((sum, f) => sum + f.across, 0) / frames.length * scaleY;
+  if (!(lineFontSizePts > 0)) return null;
+  if (Math.abs(Math.sin(rawAngle)) * lineWidthPts > GENTLE_SLOPE_MAX_RISE_FONT_FACTOR * lineFontSizePts) return null;
+  return (y0 + yEnd) * 0.5;
+}
+
 /**
  * The words of a result placed on a page, in reading order, in PDF user space. `scaleX` and `scaleY`
  * are points per pixel of the scan (72 / dpi, or the page's points over the rendered pixels), and
@@ -360,11 +392,13 @@ export function placeWords(
     }
     const d = lineDirection(block);
     const n: Vector = { x: -d.y, y: d.x };
-    const angle = -Math.atan2(d.y * scaleY, d.x * scaleX);
+    const rawAngle = -Math.atan2(d.y * scaleY, d.x * scaleX);
     const rtlLine = isRtlLine(words);
     const baseDir = rtlLine ? 'rtl' : 'auto';
     const trimmedTexts = words.map((word) => word.text.trim());
     const frames = words.map((word) => frameOf(word, block, d, n));
+    const snappedMidY = resolveGentleSlopeSnapY({ frames, d, rawAngle, scaleX, scaleY, pageHeight, originX });
+    const angle = snappedMidY !== null ? 0 : rawAngle;
     for (let index = 0; index < words.length; index++) {
       const text = trimmedTexts[index];
       characters += text.length + 1;
@@ -394,7 +428,7 @@ export function placeWords(
         spaceAfter,
         ...(spaceHorizontalScaling !== undefined ? { spaceHorizontalScaling } : {}),
         x: originX + frame.originX * scaleX,
-        y: pageHeight - frame.originY * scaleY,
+        y: snappedMidY !== null ? snappedMidY : pageHeight - frame.originY * scaleY,
         angle,
         fontSize,
         // Exactly as wide as the box; a word with no advance (combining marks only) has nothing to scale.

@@ -22,6 +22,8 @@ import { OcrEngineUnavailableError } from '../src/lib/types';
 import {
   chainEngineFallbacks,
   OCR_DOCUMENT_ONNX_SWITCH_PAGES,
+  onnxPrimaryRecognizer,
+  onnxSecondReadingRecognizer,
   shouldSwitchDocumentToOnnx,
 } from '../src/lib/conversions/ocr-onnx-route';
 import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
@@ -218,6 +220,69 @@ describe('what is not read by the ONNX engine', () => {
     helper.recognize.mockRejectedValue(new Error('the helper must not be asked'));
     await recognizePage(page, 'kor+jpn', { detectOrientation: false }).catch(() => undefined);
     expect(helper.recognize).not.toHaveBeenCalled();
+  });
+
+  it('routes Vietnamese (vie and vie+eng) to Tesseract rather than rec-latin.onnx (policy 647)', () => {
+    expect(onnxPrimaryRecognizer(['vie'])).toBeNull();
+    expect(onnxPrimaryRecognizer(['vie', 'eng'])).toBeNull();
+    expect(onnxSecondReadingRecognizer(['vie'])).toBeNull();
+    expect(onnxSecondReadingRecognizer(['vie', 'eng'])).toBeNull();
+  });
+
+  it('falls back to kor_vert when kor ONNX emits low-confidence vertical boxes on an upright page', async () => {
+    const verticalLowConf: OcrResult = {
+      text: '터 험부',
+      confidence: 0.42,
+      confidenceCalibrated: false,
+      wordCount: 2,
+      lines: ['터', '험부'],
+      lineBlocks: [
+        { text: '터', bbox: { x: 180, y: 10, width: 24, height: 180 }, angleDegrees: 90, words: [{ text: '터', confidence: 0.4, bbox: { x: 180, y: 10, width: 24, height: 180 } }] },
+        { text: '험부', bbox: { x: 120, y: 10, width: 24, height: 180 }, angleDegrees: -90, words: [{ text: '험부', confidence: 0.43, bbox: { x: 120, y: 10, width: 24, height: 180 } }] },
+      ],
+      imageWidth: 240,
+      imageHeight: 220,
+      language: 'kor',
+    };
+    const realLocate = ocrLanguageData.locateLanguageData;
+    const locateSpy = vi.spyOn(ocrLanguageData, 'locateLanguageData').mockImplementation((lang) => {
+      if (lang === 'osd') return { dir: '/tmp', gzip: false };
+      if (lang === 'kor_vert') return undefined;
+      return realLocate(lang);
+    });
+    vi.spyOn(ocrOsd, 'readOrientation').mockResolvedValue({
+      rotateDegrees: 0,
+      orientationConfidence: 10,
+      script: 'Korean',
+      scriptConfidence: 8,
+    });
+    helper.recognize.mockResolvedValue(verticalLowConf);
+    try {
+      const read = await recognizePage(page, 'kor');
+      // When kor_vert is absent, the page gracefully keeps the initial ONNX reading without erroring.
+      expect(read.enginePath).toBe('onnx');
+      expect(locateSpy).toHaveBeenCalledWith('kor_vert');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('skips redundant Sauvola binarization pass when plain preprocessing reports sourceBitonal === true', async () => {
+    const preprocessSpy = vi.spyOn(ocrPreprocess, 'preprocessOcrImage');
+    const bitonalPage = await sharp({ create: { width: 120, height: 80, channels: 3, background: '#ffffff' } })
+      .composite([{ input: { create: { width: 4, height: 4, channels: 3, background: '#000000' } }, left: 40, top: 30 }])
+      .toColourspace('b-w')
+      .png({ palette: true, colours: 2 })
+      .toBuffer();
+    vi.stubEnv('EASYCONVERT_OCR_ONNX_ENGLISH', 'off');
+    try {
+      await recognizePage(bitonalPage, 'eng', { detectOrientation: false });
+      const binarizeCalls = preprocessSpy.mock.calls.filter((call) => call[1]?.binarize === true);
+      expect(binarizeCalls).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+      preprocessSpy.mockRestore();
+    }
   });
 });
 

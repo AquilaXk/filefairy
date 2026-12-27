@@ -12,7 +12,7 @@ import { performOcr, recognizePage, shutdownOcrWorkerPool } from '../src/lib/con
 import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import * as onnxHelper from '../src/lib/conversions/ocr-onnx-helper';
 import { onnxOcrUnavailableReason } from '../src/lib/conversions/ocr-onnx-helper';
-import { createLosslessSandwichPdfFromImage, type OcrLineBlock } from '../src/lib/conversions/ocr-pdf-combiner';
+import { createLosslessSandwichPdfFromImage, sortLineBlocksTopological, type OcrLineBlock } from '../src/lib/conversions/ocr-pdf-combiner';
 import {
   createLosslessSandwichPdfFromImages,
   createLosslessSandwichPdfFromPdf,
@@ -20,9 +20,11 @@ import {
 } from '../src/lib/conversions/ocr-pdf-sandwich';
 import { preprocessOcrImage } from '../src/lib/conversions/ocr-preprocess';
 import {
+  buildRuledTableTextLines,
   detectBorderlessTablesFromLines,
   hasUncoveredRuledTableInk,
   parsePnmView,
+  tagRuledTableCells,
 } from '../src/lib/conversions/ocr-ruled-table';
 import {
   inspectPageTextRenderModes,
@@ -577,5 +579,66 @@ describe('Borderless table column recovery via whitespace-gutter projection (ocr
       ]),
     ];
     expect(detectBorderlessTablesFromLines(threeColProse, 820)).toEqual([]);
+  });
+
+  it('tags bordered table cells via hRules/vRules so column-major blocks reorder row-by-row while headers and footers stay outside (policy 647)', () => {
+    const width = 600;
+    const height = 420;
+    const gray = new Uint8Array(width * height).fill(255);
+    for (const ry of [80, 160, 240, 320]) {
+      for (let x = 40; x <= 560; x++) {
+        gray[ry * width + x] = 0;
+        gray[(ry + 1) * width + x] = 0;
+      }
+    }
+    for (const rx of [40, 220, 400, 560]) {
+      for (let y = 80; y <= 320; y++) {
+        gray[y * width + rx] = 0;
+        gray[y * width + rx + 1] = 0;
+      }
+    }
+    const pnm = encodePgm(gray, width, height);
+    const makeCell = (text: string, x: number, y: number): OcrLineBlock => ({
+      text,
+      bbox: { x, y, width: 90, height: 22 },
+      words: [{ text, bbox: { x, y, width: 90, height: 22 }, confidence: 0.95 }],
+    });
+    // Simulate column-major Tesseract order: title, then col0 (r0..r2), col1 (r0..r2), col2 (r0..r2), then footer.
+    const columnMajor: OcrLineBlock[] = [
+      makeCell('Medal Table', 220, 20),
+      makeCell('Country', 60, 110),
+      makeCell('USA', 60, 190),
+      makeCell('KOR', 60, 270),
+      makeCell('Gold', 240, 110),
+      makeCell('40', 240, 190),
+      makeCell('13', 240, 270),
+      makeCell('Silver', 420, 110),
+      makeCell('44', 420, 190),
+      makeCell('9', 420, 270),
+      makeCell('Source: Games', 220, 360),
+    ];
+    const { lineBlocks: tagged, taggedCount } = tagRuledTableCells(pnm, columnMajor);
+    expect(taggedCount).toBe(9);
+    expect(tagged[0].tableId).toBeUndefined();
+    expect(tagged[tagged.length - 1].tableId).toBeUndefined();
+    expect(tagged[1].bbox.tableCell).toEqual({ rowIndex: 0, colIndex: 0 });
+    expect(tagged[5].bbox.tableCell).toEqual({ rowIndex: 1, colIndex: 1 });
+
+    const sorted = sortLineBlocksTopological(tagged, width, height);
+    expect(sorted.map((b) => b.text)).toEqual([
+      'Medal Table',
+      'Country', 'Gold', 'Silver',
+      'USA', '40', '44',
+      'KOR', '13', '9',
+      'Source: Games',
+    ]);
+    const projected = buildRuledTableTextLines(sorted);
+    expect(projected.lines).toEqual([
+      'Medal Table',
+      'Country Gold Silver',
+      'USA 40 44',
+      'KOR 13 9',
+      'Source: Games',
+    ]);
   });
 });

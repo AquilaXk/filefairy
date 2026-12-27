@@ -180,7 +180,11 @@ describe('where the ONNX engine is used', () => {
     expect(onnxPrimaryRecognizer(['jpn'])).toBeNull();
     expect(onnxPrimaryRecognizer(['jpn', 'eng'])).toBeNull();
     expect(onnxPrimaryRecognizer(['deu'])).toBe('latin');
-    expect(onnxPrimaryRecognizer(['vie', 'eng'])).toBe('latin');
+    // Vietnamese (`vie`) stays on Tesseract primary & second-reading because ppocrv5_latin_dict.txt lacks 51/69 stacked-diacritic characters (policy 647).
+    expect(onnxPrimaryRecognizer(['vie'])).toBeNull();
+    expect(onnxPrimaryRecognizer(['vie', 'eng'])).toBeNull();
+    expect(onnxSecondReadingRecognizer(['vie'])).toBeNull();
+    expect(onnxSecondReadingRecognizer(['vie', 'eng'])).toBeNull();
     expect(onnxPrimaryRecognizer(['ara'])).toBe('arabic');
     expect(onnxPrimaryRecognizer(['fas'])).toBe('arabic');
     expect(onnxPrimaryRecognizer(['rus'])).toBe('eslav');

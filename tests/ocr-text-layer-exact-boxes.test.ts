@@ -81,4 +81,37 @@ describe('placeWords on a tilted line, with no option', () => {
 
     for (const word of placed) expect(lengthOf(word)).toBeCloseTo(WORD_WIDTH_PX * PAGE_SCALE, 3);
   });
+
+  it('snaps gentle upright slopes (|tan(angle)| < 0.03 and rise <= 1.25 * fontSize) to angle 0 at midpoint y, leaving 3-degree and 180-degree lines intact (policy 647)', () => {
+    const gentle = placeWords(tiltedLine(1.0), PAGE_SCALE, PAGE_SCALE, PAGE_HEIGHT_PT);
+    expect(gentle).toHaveLength(WORDS_PER_LINE);
+    for (const word of gentle) {
+      expect(word.angle).toBe(0);
+      expect(word.y).toBeCloseTo(gentle[0].y, 6);
+    }
+
+    const steep = placeWords(tiltedLine(3.0), PAGE_SCALE, PAGE_SCALE, PAGE_HEIGHT_PT);
+    expect(Math.abs(steep[0].angle)).toBeGreaterThan(0.04);
+    expect(steep[0].y).not.toBeCloseTo(steep[steep.length - 1].y, 2);
+
+    const upsideDown: OcrResult = {
+      text: 'hello world',
+      lineBlocks: [
+        {
+          text: 'hello world',
+          bbox: { x: 100, y: 200, width: 200, height: 30 },
+          words: [
+            { text: 'hello', bbox: { x: 210, y: 200, width: 90, height: 30 } },
+            { text: 'world', bbox: { x: 100, y: 200, width: 90, height: 30 } },
+          ],
+          baseline: { x0: 300, y0: 200, x1: 100, y1: 200 },
+          rowHeight: 30,
+        },
+      ],
+      imageWidth: 1000,
+      imageHeight: 800,
+    } as OcrResult;
+    const placedUpsideDown = placeWords(upsideDown, PAGE_SCALE, PAGE_SCALE, PAGE_HEIGHT_PT);
+    expect(Math.abs(Math.abs(placedUpsideDown[0].angle) - Math.PI)).toBeLessThan(1e-6);
+  });
 });

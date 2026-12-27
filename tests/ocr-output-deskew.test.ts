@@ -101,6 +101,15 @@ describe('output deskew', () => {
       expect(measureTextSkewRadians([])).toBeNull();
     });
 
+    it('reads skew from 3+ long unspaced CJK lines even when total word count is below 6 (policy 647)', () => {
+      const cjkLines: PlacedWord[] = [
+        { text: '光合成は光のエネルギーをブドウ糖に変える', spaceAfter: false, x: 40, y: 200, angle: 3 * DEGREES_TO_RADIANS, fontSize: 11, horizontalScaling: 100 },
+        { text: '明反応では水が分解されて酸素が発生する', spaceAfter: false, x: 40, y: 180, angle: 3.05 * DEGREES_TO_RADIANS, fontSize: 11, horizontalScaling: 100 },
+        { text: '暗反応では二酸化炭素から糖を合成する', spaceAfter: false, x: 40, y: 160, angle: 2.98 * DEGREES_TO_RADIANS, fontSize: 11, horizontalScaling: 100 },
+      ];
+      expect(measureTextSkewRadians(cjkLines)! / DEGREES_TO_RADIANS).toBeCloseTo(3.0, 1);
+    });
+
     it('leaves a level page and a skew beyond the limit alone', () => {
       expect(measureTextSkewRadians(Array.from({ length: 12 }, (_, i) => word(0.1, 40 + i * 30)))).toBeNull();
       expect(measureTextSkewRadians(Array.from({ length: 12 }, (_, i) => word(25, 40 + i * 30)))).toBeNull();
@@ -216,27 +225,59 @@ describe('output deskew', () => {
       );
 
       oracleTest(
-        'writes the same PDF with ocrDeskew false as without the option, and a level page the same with it on',
+        'levels skewed image-to-PDF scans by default (matching ocrDeskew: true), honors explicit ocrDeskew: false opt-out, and leaves level pages unchanged',
         ['pdftotext', 'pdfinfo'],
         async () => {
           requireTessdata(tessdata);
           const skewed = await turnedPage(page, 3);
           const omitted = await convertFile(skewed, 'png', 'pdf', { ocrEnabled: true, ocrLanguage: language }, 'scan.png');
+          const on = await convertFile(skewed, 'png', 'pdf', { ocrEnabled: true, ocrLanguage: language, ocrDeskew: true }, 'scan.png');
           const off = await convertFile(skewed, 'png', 'pdf', { ocrEnabled: true, ocrLanguage: language, ocrDeskew: false }, 'scan.png');
-          expect(extractedText(off.buffer, `${page}-off`)).toBe(extractedText(omitted.buffer, `${page}-omitted`));
-          expect(pageSizePoints(off.buffer, `${page}-off`)).toEqual(pageSizePoints(omitted.buffer, `${page}-omitted`));
-          expect(await pageStructure(off.buffer)).toEqual(await pageStructure(omitted.buffer));
+          expect(extractedText(omitted.buffer, `${page}-omitted`)).toBe(extractedText(on.buffer, `${page}-on`));
+          expect(pageSizePoints(omitted.buffer, `${page}-omitted`)).toEqual(pageSizePoints(on.buffer, `${page}-on`));
+          expect(await pageStructure(omitted.buffer)).toEqual(await pageStructure(on.buffer));
+          // Explicit ocrDeskew: false skips the lossless cm wrapper (two fewer content streams than the levelled default).
+          expect((await pageStructure(off.buffer)).streams).toBe((await pageStructure(on.buffer)).streams - 2);
 
           const level = fixtureImage(page, 'clean300');
-          const levelOff = await convertFile(level, 'png', 'pdf', { ocrEnabled: true, ocrLanguage: language }, 'level.png');
+          const levelOff = await convertFile(level, 'png', 'pdf', { ocrEnabled: true, ocrLanguage: language, ocrDeskew: false }, 'level.png');
+          const levelDefault = await convertFile(level, 'png', 'pdf', { ocrEnabled: true, ocrLanguage: language }, 'level.png');
           const levelOn = await convertFile(level, 'png', 'pdf', { ocrEnabled: true, ocrLanguage: language, ocrDeskew: true }, 'level.png');
           expect(await pageStructure(levelOn.buffer)).toEqual(await pageStructure(levelOff.buffer));
+          expect(await pageStructure(levelDefault.buffer)).toEqual(await pageStructure(levelOff.buffer));
           expect(extractedText(levelOn.buffer, `${page}-level-on-text`)).toBe(extractedText(levelOff.buffer, `${page}-level-off-text`));
           expect(pageSizePoints(levelOn.buffer, `${page}-level-on`)).toEqual(pageSizePoints(levelOff.buffer, `${page}-level-off`));
         },
         PAGE_TIMEOUT_MS
       );
     });
+  }
+
+  for (const spec of [
+    { page: 'ko_a', language: 'kor', tessdata: 'kor', maxCerPercent: 2 },
+    { page: 'ja_b', language: 'jpn', tessdata: 'jpn', maxCerPercent: 2 },
+  ] as const) {
+    oracleTest(
+      `reads ${spec.page}__skew3.png searchable PDF in L->R order with default options (CER < ${spec.maxCerPercent}%)`,
+      ['pdftotext'],
+      async () => {
+        requireTessdata(spec.tessdata);
+        const converted = await convertFile(
+          fixtureImage(spec.page, 'skew3'),
+          'png',
+          'pdf',
+          { ocrEnabled: true, ocrLanguage: spec.language },
+          `${spec.page}__skew3.png`
+        );
+        const text = extractedText(converted.buffer, `${spec.page}-skew3-default`);
+        const cer = characterErrorRatePercent(
+          groundTruth(spec.page).replace(/\s+/g, ''),
+          text.replace(/\s+/g, '')
+        );
+        expect(cer).toBeLessThan(spec.maxCerPercent);
+      },
+      PAGE_TIMEOUT_MS
+    );
   }
 
   oracleTest(

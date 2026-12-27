@@ -30,6 +30,7 @@ const STRONG_RTL_CHAR =
 const STRONG_LTR_CHAR = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/;
 const DIGIT_TOKEN_CHAR = /[0-9\u0660-\u0669\u06F0-\u06F9]/;
 const BORDERLESS_TABLE_COVER_SHARE = 0.8;
+const EXPLICIT_TABLE_COVER_SHARE = 0.5;
 
 function isRtlText(text: string): boolean {
   let rtl = 0;
@@ -801,6 +802,14 @@ export function sortLineBlocksTopological(
   const { spanningPairs, columnPairs } = partitionPairsByColumns(pairs, gutters, docWidth);
   const allColPairs = columnPairs.flat();
   if (allColPairs.length === 0) return [...sortIntra(pairs), ...invalidBlocks];
+
+  // Explicitly tagged ruled-table cells must read row-wise via sortTableBlocksReadingOrder rather than prose columns.
+  const taggedTableColPairs = allColPairs.filter(
+    (pair) => pair.original.tableId !== undefined || pair.original.bbox.tableCell !== undefined
+  ).length;
+  if (taggedTableColPairs >= 2 && taggedTableColPairs >= allColPairs.length * EXPLICIT_TABLE_COVER_SHARE) {
+    return [...sortIntra(pairs), ...invalidBlocks];
+  }
 
   // Borderless tables project vertical whitespace gutters like prose columns, yet must read row-wise rather than column-wise.
   const borderlessTables = detectBorderlessTablesFromLines(pairs.map((p) => p.geo), docWidth);

@@ -17,9 +17,10 @@ const log = createLogger('conversions/ocr-onnx-route');
 const ONNX_LANGUAGES: ReadonlySet<string> = new Set(['kor', 'eng']);
 // Japanese (`jpn`) stays on Tesseract primary because Chinese-first `ch_PP-OCRv5_rec_mobile` regressed degraded Japanese pages (`ja_b`) to 3.7%–14.8% CER.
 const CJK_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['chi_sim', 'chi_tra']);
+// Vietnamese (`vie`) stays on Tesseract primary because `ppocrv5_latin_dict.txt` lacks 51/69 stacked-diacritic Vietnamese characters while `tesseract-ocr-vie` is bundled (policy decision 647).
 const LATIN_ONNX_LANGUAGES: ReadonlySet<string> = new Set([
   'deu', 'fra', 'spa', 'ita', 'por', 'nld', 'pol', 'ces', 'dan', 'fin',
-  'hrv', 'hun', 'ind', 'msa', 'nor', 'ron', 'slk', 'swe', 'tur', 'vie',
+  'hrv', 'hun', 'ind', 'msa', 'nor', 'ron', 'slk', 'swe', 'tur',
 ]);
 const ARABIC_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['ara', 'fas']);
 const ESLAV_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['rus', 'ukr', 'bul']);

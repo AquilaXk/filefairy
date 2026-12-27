@@ -1195,7 +1195,7 @@ export async function createLosslessSandwichPdfFromImage(
   // The result's boxes are in the pixels of the scan it was made from.
   const [scaleX, scaleY] = [pageWidth / (ocrResult.imageWidth || imgWidth), pageHeight / (ocrResult.imageHeight || imgHeight)];
   const placed = injectInvisibleTextLayer(page, ocrResult, scaleX, scaleY);
-  if (options.ocrDeskew === true) levelPageToText(page, placed);
+  if (options.ocrDeskew !== false) levelPageToText(page, placed);
   const rotation = ocrResult.orientation?.rotationApplied ?? 0;
   if (options.ocrDetectOrientation === true && (rotation === 90 || rotation === 180 || rotation === 270)) {
     page.setRotation(degrees(rotation));

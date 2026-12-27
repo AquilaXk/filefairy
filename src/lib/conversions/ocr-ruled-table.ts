@@ -301,25 +301,39 @@ function hasDroppedCell(cells: GridCells): boolean {
   return false;
 }
 
-/**
- * Whether `pnmImage` contains a ruled table grid (`>= 3` horizontal rules and `>= 2` vertical rules)
- * in which at least 25% of non-rule character ink lies outside `lineBlocks` (in `pnmImage` pixels), or
- * in which one cell has 40% or more of its own ink (at least 40 pixels of it) outside them.
- */
-export function hasUncoveredRuledTableInk(pnmImage: Uint8Array, lineBlocks: readonly OcrLineBlock[]): boolean {
+interface DetectedRuledGrid {
+  view: PnmView;
+  grid: GridBounds;
+  hRules: RuleBand[];
+  vRules: RuleBand[];
+}
+
+function detectRuledGrid(pnmImage: Uint8Array): DetectedRuledGrid | null {
   const view = parsePnmView(pnmImage);
-  if (!view) return false;
+  if (!view) return null;
   const hRules = findHorizontalRules(view);
-  if (hRules.length < MIN_H_RULES) return false;
+  if (hRules.length < MIN_H_RULES) return null;
   const grid: GridBounds = {
     top: hRules[0].pos,
     bottom: hRules[hRules.length - 1].pos,
     left: hRules.reduce((m, r) => Math.min(m, r.spanStart), view.width),
     right: hRules.reduce((m, r) => Math.max(m, r.spanEnd), 0),
   };
-  if (grid.right <= grid.left) return false;
+  if (grid.right <= grid.left) return null;
   const vRules = findVerticalRules(view, grid);
-  if (vRules.length < MIN_V_RULES) return false;
+  if (vRules.length < MIN_V_RULES) return null;
+  return { view, grid, hRules, vRules };
+}
+
+/**
+ * Whether `pnmImage` contains a ruled table grid (`>= 3` horizontal rules and `>= 2` vertical rules)
+ * in which at least 25% of non-rule character ink lies outside `lineBlocks` (in `pnmImage` pixels), or
+ * in which one cell has 40% or more of its own ink (at least 40 pixels of it) outside them.
+ */
+export function hasUncoveredRuledTableInk(pnmImage: Uint8Array, lineBlocks: readonly OcrLineBlock[]): boolean {
+  const detected = detectRuledGrid(pnmImage);
+  if (!detected) return false;
+  const { view, grid, hRules, vRules } = detected;
   const rowRules = buildRuleAxisMask(view.height, hRules);
   const colRules = buildRuleAxisMask(view.width, vRules);
   const { tiles, cols } = buildWordCoverageTiles(view.width, view.height, lineBlocks);
@@ -327,6 +341,89 @@ export function hasUncoveredRuledTableInk(pnmImage: Uint8Array, lineBlocks: read
   const { totalInk, coveredInk } = countGridGlyphInk(view, grid, { rowRules, colRules, tiles, tileCols: cols }, cells);
   if (totalInk < MIN_GRID_GLYPH_INK_PX) return false;
   return (totalInk - coveredInk) / totalInk >= MIN_UNCOVERED_INK_SHARE || hasDroppedCell(cells);
+}
+
+function clampIndex(value: number, upperExclusive: number): number {
+  return Math.max(0, Math.min(upperExclusive - 1, Math.round(value)));
+}
+
+/**
+ * Tags `lineBlocks` enclosed inside a detected ruled table grid (`>= 3` horizontal rules and `>= 2` vertical rules)
+ * with `tableId` and `bbox.tableCell = { rowIndex, colIndex }` so `sortLineBlocksTopological` /
+ * `sortTableBlocksReadingOrder` orders bordered table cells row-by-row instead of column-by-column.
+ */
+export function tagRuledTableCells(
+  pnmImage: Uint8Array,
+  lineBlocks: readonly OcrLineBlock[],
+  tableId: string = 'ruled-table-0'
+): { lineBlocks: OcrLineBlock[]; taggedCount: number } {
+  if (lineBlocks.length < 2) return { lineBlocks: [...lineBlocks], taggedCount: 0 };
+  const detected = detectRuledGrid(pnmImage);
+  if (!detected) return { lineBlocks: [...lineBlocks], taggedCount: 0 };
+  const { view, hRules, vRules } = detected;
+  const cells = buildGridCells(view.width, view.height, hRules, vRules);
+  let taggedCount = 0;
+  const tagged = lineBlocks.map((block) => {
+    const cx = clampIndex(block.bbox.x + block.bbox.width * 0.5, view.width);
+    const cy = clampIndex(block.bbox.y + block.bbox.height * 0.5, view.height);
+    const rowIndex = cells.rowOf[cy];
+    const centerCol = cells.colOf[cx];
+    if (rowIndex < 0 || centerCol < 0) return block;
+    const inset = Math.min(GRID_INNER_MARGIN_PX, block.bbox.width * 0.25);
+    const leftCol = cells.colOf[clampIndex(block.bbox.x + inset, view.width)];
+    const rightCol = cells.colOf[clampIndex(block.bbox.x + block.bbox.width - inset, view.width)];
+    const colIndex = leftCol >= 0 ? leftCol : centerCol;
+    const colSpan = leftCol >= 0 && rightCol > leftCol ? rightCol - leftCol + 1 : 1;
+    taggedCount++;
+    return {
+      ...block,
+      tableId: block.tableId ?? tableId,
+      bbox: {
+        ...block.bbox,
+        tableCell: {
+          rowIndex,
+          colIndex,
+          ...(colSpan > 1 ? { colSpan } : {}),
+        },
+      },
+    };
+  });
+  return { lineBlocks: tagged, taggedCount };
+}
+
+/**
+ * Projects row-ordered `lineBlocks` (after `tagRuledTableCells` + `sortLineBlocksTopological`) into plain-text lines
+ * where cells sharing the same `(tableId, rowIndex)` appear on one visual row left-to-right.
+ */
+export function buildRuledTableTextLines(sortedBlocks: readonly OcrLineBlock[]): { lines: string[]; text: string } {
+  const lines: string[] = [];
+  let activeRowKey: string | null = null;
+  let activeRowParts: string[] = [];
+  const flushRow = (): void => {
+    if (activeRowParts.length > 0) {
+      lines.push(activeRowParts.join(' '));
+      activeRowParts = [];
+    }
+    activeRowKey = null;
+  };
+  for (const block of sortedBlocks) {
+    const text = (block.text || '').trim();
+    if (!text) continue;
+    const tc = block.bbox.tableCell;
+    if (block.tableId !== undefined && tc !== undefined) {
+      const key = `${String(block.tableId)}:${tc.rowIndex}`;
+      if (key !== activeRowKey) {
+        flushRow();
+        activeRowKey = key;
+      }
+      activeRowParts.push(text);
+    } else {
+      flushRow();
+      lines.push(text);
+    }
+  }
+  flushRow();
+  return { lines, text: lines.join('\n') };
 }
 
 /**

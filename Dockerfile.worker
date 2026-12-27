@@ -885,7 +885,9 @@ RUN apt-get update \
         tesseract-ocr-bul \
         tesseract-ocr-ces \
         tesseract-ocr-chi-sim \
+        tesseract-ocr-chi-sim-vert \
         tesseract-ocr-chi-tra \
+        tesseract-ocr-chi-tra-vert \
         tesseract-ocr-dan \
         tesseract-ocr-deu \
         tesseract-ocr-ell \
@@ -898,6 +900,8 @@ RUN apt-get update \
         tesseract-ocr-hun \
         tesseract-ocr-ind \
         tesseract-ocr-ita \
+        tesseract-ocr-jpn-vert \
+        tesseract-ocr-kor-vert \
         tesseract-ocr-msa \
         tesseract-ocr-nld \
         tesseract-ocr-nor \
