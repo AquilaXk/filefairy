@@ -586,6 +586,122 @@ async function applyScaleAndRotation(
   return { page: nextPage, scale, turned, scaledWidth, scaledHeight };
 }
 
+interface UnchangedPageOptions {
+  lineHeightPx: number | null;
+  skewDegrees: number;
+  unevenBackground?: number;
+  binarizable?: boolean;
+  alreadyDecodedGray?: GrayPage;
+  hasInk?: boolean;
+  sourceBitonal?: boolean;
+}
+
+interface PageAnalysis {
+  unevenBackground: number;
+  paper: number;
+  skew: { degrees: number; improvement: number };
+  lineHeightPx: number | null;
+}
+
+async function analyzePage(page: GrayPage, needPaper: boolean): Promise<PageAnalysis> {
+  const analysis = await analysisCopy(page);
+  const analysisScale = analysis.width / page.width;
+  const unevenBackground = measureUnevenBackground(analysis);
+  const analysisCells =
+    Math.floor(analysis.width / OCR_BACKGROUND_CELL_PX) * Math.floor(analysis.height / OCR_BACKGROUND_CELL_PX);
+  let rough: Uint8Array;
+  let paper: number;
+  if (analysisCells >= OCR_BACKGROUND_MIN_CELLS && unevenBackground < OCR_UNIFORM_BACKGROUND_MAX_RATIO) {
+    const otsu = otsuAnalysisMask(analysis.data);
+    rough = otsu.binary;
+    paper = needPaper ? otsu.paper : 0;
+  } else {
+    rough = await sauvolaBinarize(analysis.data, analysis.width, analysis.height, {
+      windowSize: OCR_ANALYSIS_WINDOW_PX,
+    });
+    paper = needPaper ? paperLevel(analysis) : 0;
+  }
+  // The skew is always measured: line heights are read off the levelled row profile, because a
+  // skewed page's lines run into each other when projected along its rows.
+  const skew = await estimateSkew(rough, analysis.width, analysis.height);
+  const measured = lineHeightFromProfile(skew.profile);
+  const lineHeightPx = measured === null ? null : measured / analysisScale;
+  return { unevenBackground, paper, skew, lineHeightPx };
+}
+
+interface TransformedPageParams {
+  page: GrayPage;
+  sourceWidth: number;
+  sourceHeight: number;
+  quarterTurn: OcrQuarterTurn;
+  scale: number;
+  turned: boolean;
+  scaledWidth: number;
+  scaledHeight: number;
+  lineHeightPx: number | null;
+  scaledLineHeight: number | null;
+  skewDegrees: number;
+  unevenBackground: number;
+  binarizable: boolean;
+  binarizeWindow: number | null;
+  hasInk: boolean | undefined;
+  sourceBitonal: boolean | undefined;
+}
+
+async function finalizeTransformedPage(params: TransformedPageParams): Promise<OcrPreprocessResult> {
+  const {
+    page,
+    sourceWidth,
+    sourceHeight,
+    quarterTurn,
+    scale,
+    turned,
+    scaledWidth,
+    scaledHeight,
+    lineHeightPx,
+    scaledLineHeight,
+    skewDegrees,
+    unevenBackground,
+    binarizable,
+    binarizeWindow,
+    hasInk,
+    sourceBitonal,
+  } = params;
+  const pixels =
+    binarizeWindow === null
+      ? page.data
+      : await sauvolaBinarize(page.data, page.width, page.height, { windowSize: binarizeWindow });
+  const finalPage: DecodedPage = {
+    data: Buffer.from(pixels.buffer, pixels.byteOffset, pixels.length),
+    width: page.width,
+    height: page.height,
+    channels: GRAY_CHANNELS,
+  };
+  return {
+    image: binarizeWindow === null ? encodeGrayPage(pixels, page.width, page.height) : encodePbm(pixels, page.width, page.height),
+    // A label is judged by its height as submitted, before it is enlarged; after a quarter turn that is its width.
+    textRows: await smallCropTextRows(finalPage, quarterTurn === 90 || quarterTurn === 270 ? sourceWidth : sourceHeight),
+    geometry: {
+      sourceWidth,
+      sourceHeight,
+      ...(quarterTurn === 0 ? {} : { quarterTurnDegrees: quarterTurn }),
+      scaledWidth,
+      scaledHeight,
+      outputWidth: page.width,
+      outputHeight: page.height,
+      rotationDegrees: turned ? skewDegrees : 0,
+    },
+    lineHeightPx,
+    skewDegrees,
+    unevenBackground,
+    binarizable,
+    ink: bandInk(pixels, page.width, page.height, scaledLineHeight),
+    ...(hasInk !== undefined ? { hasInk } : {}),
+    ...(sourceBitonal !== undefined ? { sourceBitonal } : {}),
+    applied: { rescale: scale > 1, deskew: turned, binarize: binarizeWindow !== null },
+  };
+}
+
 async function prepare(
   source: Buffer,
   steps: OcrPreprocessSteps,
@@ -597,15 +713,16 @@ async function prepare(
   const swapped = meta.orientation !== undefined && meta.orientation >= 5;
   const width = (swapped ? meta.height : meta.width) ?? 0;
   const height = (swapped ? meta.width : meta.height) ?? 0;
-  const unchanged = async (
-    lineHeightPx: number | null,
-    skewDegrees: number,
-    unevenBackground = 0,
-    binarizable = false,
-    alreadyDecodedGray?: GrayPage,
-    hasInk?: boolean,
-    sourceBitonal?: boolean
-  ): Promise<OcrPreprocessResult> => {
+  const unchanged = async (options: UnchangedPageOptions): Promise<OcrPreprocessResult> => {
+    const {
+      lineHeightPx,
+      skewDegrees,
+      unevenBackground = 0,
+      binarizable = false,
+      alreadyDecodedGray,
+      hasInk,
+      sourceBitonal,
+    } = options;
     const reuseGray = alreadyDecodedGray !== undefined && (sourceIsGray || alreadyDecodedGray.inverted === true);
     const page: DecodedPage = reuseGray
       ? { data: alreadyDecodedGray.data, width: alreadyDecodedGray.width, height: alreadyDecodedGray.height, channels: GRAY_CHANNELS }
@@ -629,7 +746,9 @@ async function prepare(
     };
   };
   const enabled = steps.rescale || steps.deskew || steps.binarize;
-  if (!enabled || width * height > OCR_PREPROCESS_MAX_PIXELS) return unchanged(null, 0);
+  if (!enabled || width * height > OCR_PREPROCESS_MAX_PIXELS) {
+    return unchanged({ lineHeightPx: null, skewDegrees: 0 });
+  }
 
   // Only the current page is referenced, so the previous stage's buffer can be freed.
   let page = await decodeGray(source, meta);
@@ -644,28 +763,7 @@ async function prepare(
     const turnedPage = await turnByQuarters({ ...page, channels: GRAY_CHANNELS }, quarterTurn);
     page = { data: turnedPage.data, width: turnedPage.width, height: turnedPage.height, inverted: polarityInverted };
   }
-  const analysis = await analysisCopy(page);
-  const analysisScale = analysis.width / page.width;
-  const unevenBackground = measureUnevenBackground(analysis);
-  const analysisCells =
-    Math.floor(analysis.width / OCR_BACKGROUND_CELL_PX) * Math.floor(analysis.height / OCR_BACKGROUND_CELL_PX);
-  let rough: Uint8Array;
-  let paper: number;
-  if (analysisCells >= OCR_BACKGROUND_MIN_CELLS && unevenBackground < OCR_UNIFORM_BACKGROUND_MAX_RATIO) {
-    const otsu = otsuAnalysisMask(analysis.data);
-    rough = otsu.binary;
-    paper = steps.deskew ? otsu.paper : 0;
-  } else {
-    rough = await sauvolaBinarize(analysis.data, analysis.width, analysis.height, {
-      windowSize: OCR_ANALYSIS_WINDOW_PX,
-    });
-    paper = steps.deskew ? paperLevel(analysis) : 0;
-  }
-  // The skew is always measured: line heights are read off the levelled row profile, because a
-  // skewed page's lines run into each other when projected along its rows.
-  const skew = await estimateSkew(rough, analysis.width, analysis.height);
-  const measured = lineHeightFromProfile(skew.profile);
-  const lineHeightPx = measured === null ? null : measured / analysisScale;
+  const { unevenBackground, paper, skew, lineHeightPx } = await analyzePage(page, steps.deskew);
 
   const transformed = await applyScaleAndRotation(page, steps, lineHeightPx, skew, paper);
   page = transformed.page;
@@ -675,51 +773,33 @@ async function prepare(
   const binarizableWindow = sauvolaWindowFor(scaledLineHeight);
   const binarizeWindow = steps.binarize ? binarizableWindow : null;
   if (scale === 1 && !turned && binarizeWindow === null) {
-    return unchanged(
+    return unchanged({
       lineHeightPx,
-      skew.degrees,
+      skewDegrees: skew.degrees,
       unevenBackground,
-      binarizableWindow !== null,
-      {
-        ...page,
-        inverted: polarityInverted,
-      },
+      binarizable: binarizableWindow !== null,
+      alreadyDecodedGray: { ...page, inverted: polarityInverted },
       hasInk,
-      sourceBitonal
-    );
+      sourceBitonal,
+    });
   }
 
-  const pixels =
-    binarizeWindow === null
-      ? page.data
-      : await sauvolaBinarize(page.data, page.width, page.height, { windowSize: binarizeWindow });
-  const finalPage: DecodedPage = {
-    data: Buffer.from(pixels.buffer, pixels.byteOffset, pixels.length),
-    width: page.width,
-    height: page.height,
-    channels: GRAY_CHANNELS,
-  };
-  return {
-    image: binarizeWindow === null ? encodeGrayPage(pixels, page.width, page.height) : encodePbm(pixels, page.width, page.height),
-    // A label is judged by its height as submitted, before it is enlarged; after a quarter turn that is its width.
-    textRows: await smallCropTextRows(finalPage, quarterTurn === 90 || quarterTurn === 270 ? sourceWidth : sourceHeight),
-    geometry: {
-      sourceWidth,
-      sourceHeight,
-      ...(quarterTurn === 0 ? {} : { quarterTurnDegrees: quarterTurn }),
-      scaledWidth,
-      scaledHeight,
-      outputWidth: page.width,
-      outputHeight: page.height,
-      rotationDegrees: turned ? skew.degrees : 0,
-    },
+  return finalizeTransformedPage({
+    page,
+    sourceWidth,
+    sourceHeight,
+    quarterTurn,
+    scale,
+    turned,
+    scaledWidth,
+    scaledHeight,
     lineHeightPx,
+    scaledLineHeight,
     skewDegrees: skew.degrees,
     unevenBackground,
     binarizable: binarizableWindow !== null,
-    ink: bandInk(pixels, page.width, page.height, scaledLineHeight),
-    ...(hasInk !== undefined ? { hasInk } : {}),
-    ...(sourceBitonal !== undefined ? { sourceBitonal } : {}),
-    applied: { rescale: scale > 1, deskew: turned, binarize: binarizeWindow !== null },
-  };
+    binarizeWindow,
+    hasInk,
+    sourceBitonal,
+  });
 }

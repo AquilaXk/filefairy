@@ -786,18 +786,34 @@ describe('/api/convert/batch fail-fast abort, output budget, and filename safety
       // Now abort mid-batch while one item already completed and a late worker completes right after abort.
       createdKeys.length = 0;
       const clientAbort = new AbortController();
+      let markItem0Completed!: () => void;
+      const item0Completed = new Promise<void>((resolve) => {
+        markItem0Completed = resolve;
+      });
+      let markItem1Started!: () => void;
+      const item1Started = new Promise<void>((resolve) => {
+        markItem1Started = resolve;
+      });
       let releaseLateWorker!: () => void;
       const lateWorkerDone = new Promise<void>((resolve) => {
         releaseLateWorker = resolve;
       });
-      let workerStarted = 0;
+      let markLateWorkerFinished!: () => void;
+      const lateWorkerFinished = new Promise<void>((resolve) => {
+        markLateWorkerFinished = resolve;
+      });
+      // Trigger disconnect only after item_0 has saved and returned (so runBatchWorkers registers its transient key)
+      // and item_1 is parked in-flight, independent of worker scheduling order.
+      void Promise.all([item0Completed, item1Started]).then(() => {
+        setImmediate(() => clientAbort.abort());
+      });
       spy.mockImplementation(async (params) => {
-        workerStarted += 1;
         const key = `conversions/${params.userId}/abort_${crypto.randomUUID()}.json`;
         const payload = Buffer.from(JSON.stringify({ file: params.originalFilename }), 'utf-8');
         if (params.originalFilename === 'item_0.csv') {
           await storageProvider.saveObject(key, payload, 'application/json', 'out.json');
           createdKeys.push(key);
+          markItem0Completed();
           return {
             buffer: Buffer.alloc(0),
             size: payload.length,
@@ -808,13 +824,11 @@ describe('/api/convert/batch fail-fast abort, output budget, and filename safety
             transientResultKey: key,
           };
         }
-        // Trigger client disconnect once second worker starts, then finish late after disconnect.
-        if (workerStarted >= 2) {
-          queueMicrotask(() => clientAbort.abort());
-        }
+        markItem1Started();
         await lateWorkerDone;
         await storageProvider.saveObject(key, payload, 'application/json', 'out.json');
         createdKeys.push(key);
+        markLateWorkerFinished();
         return {
           buffer: Buffer.alloc(0),
           size: payload.length,
@@ -835,14 +849,19 @@ describe('/api/convert/batch fail-fast abort, output budget, and filename safety
       const abortRes = await batchPost(abortReq);
       expect(abortRes.status).toBe(499);
       releaseLateWorker();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await lateWorkerFinished;
 
       expect(createdKeys.length).toBeGreaterThanOrEqual(2);
-      for (const key of createdKeys) {
-        expect(await storageProvider.getObject(key)).toBeUndefined();
-      }
-      expect(fs.readdirSync(isolatedTmp).filter((name) => name.startsWith('easyconvert-batch-'))).toEqual([]);
-      expect(syncSlotsInUse()).toBe(0);
+      await vi.waitFor(
+        async () => {
+          for (const key of createdKeys) {
+            expect(await storageProvider.getObject(key)).toBeUndefined();
+          }
+          expect(fs.readdirSync(isolatedTmp).filter((name) => name.startsWith('easyconvert-batch-'))).toEqual([]);
+          expect(syncSlotsInUse()).toBe(0);
+        },
+        { timeout: 5_000, interval: 10 }
+      );
     } finally {
       fs.rmSync(isolatedTmp, { recursive: true, force: true });
     }
