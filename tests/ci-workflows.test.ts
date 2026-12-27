@@ -316,9 +316,11 @@ describe('the pull request workflow', () => {
     expect(ci.jobs.coverage['timeout-minutes']).toBe(30);
     expect(sonarConfig).toContain('sonar.javascript.lcov.reportPaths=coverage/lcov.info');
     expect(sonarConfig).not.toContain('sonar.coverage.exclusions=**');
-    expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria=e1,e2');
+    expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria=e1,e2,e3');
     expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e2.ruleKey=typescript:S2187');
     expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e2.resourceKey=tests/**/*.test.ts');
+    expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e3.ruleKey=typescript:S5332');
+    expect(sonarConfig).toContain('sonar.issue.ignore.multicriteria.e3.resourceKey=src/lib/conversions/pdfa-srgb-icc.ts');
 
     const vitestConfig = read(path.join(ROOT, 'vitest.config.ts'));
     expect(vitestConfig).toContain("'src/**/vendor/**'");

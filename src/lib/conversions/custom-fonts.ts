@@ -539,7 +539,7 @@ async function cleanupFontsDirectory(fontsDir: string): Promise<void> {
  *
  * Isolation invariant:
  * - Never modifies `/usr/share/fonts`, `/var/cache/fontconfig`, or any shared LibreOffice profile template.
- * - Creates an ephemeral `fontsDir` outside `jobSubdir` containing `0o444` regular files and locks `fontsDir` to `0o500`.
+ * - Creates an ephemeral `fontsDir` outside `jobSubdir` containing `0o400` regular files and locks `fontsDir` to `0o500`.
  * - Caller MUST pass `readDirs: [..., staged.fontsDir]` and `env: { FONTCONFIG_FILE: staged.fontconfigFile }` and invoke
  *   `staged.cleanup()` in `finally`.
  */
@@ -595,15 +595,15 @@ export async function stageCustomFonts(
     for (let i = 0; i < faces.length; i++) {
       const face = faces[i];
       const filePath = path.join(fontsDir, `font-${String(i).padStart(2, '0')}.${face.extension}`);
-      await fs.promises.writeFile(filePath, face.buffer, { mode: 0o444 });
-      await fs.promises.chmod(filePath, 0o444);
+      await fs.promises.writeFile(filePath, face.buffer, { mode: 0o400 });
+      await fs.promises.chmod(filePath, 0o400);
       totalDecodedBytes += face.buffer.length;
     }
 
     const fontconfigFile = path.join(fontsDir, 'fonts.conf');
     const xml = renderCustomFontconfigXml(fontsDir, cacheDir);
-    await fs.promises.writeFile(fontconfigFile, xml, { encoding: 'utf8', mode: 0o444 });
-    await fs.promises.chmod(fontconfigFile, 0o444);
+    await fs.promises.writeFile(fontconfigFile, xml, { encoding: 'utf8', mode: 0o400 });
+    await fs.promises.chmod(fontconfigFile, 0o400);
     await fs.promises.chmod(fontsDir, 0o500);
 
     return {

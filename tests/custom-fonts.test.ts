@@ -63,7 +63,7 @@ afterEach(async () => {
 });
 
 describe('custom-fonts validation & staging', () => {
-  it('stages valid TTF, OTF, and transcoded WOFF2 faces as 0o444 files in an ephemeral 0o500 fontsDir outside jobSubdir', async () => {
+  it('stages valid TTF, OTF, and transcoded WOFF2 faces as 0o400 files in an ephemeral 0o500 fontsDir outside jobSubdir', async () => {
     const jobSubdir = makeTempDir('cf-job-');
     const fontsByKey: Record<string, Buffer> = {
       'uploads/u1/sans.ttf': TTF_FIXTURE,
@@ -101,14 +101,14 @@ describe('custom-fonts validation & staging', () => {
       const dirStat = fs.statSync(staged.fontsDir);
       expect(dirStat.mode & 0o777).toBe(0o500);
 
-      // Staged files are 0o444 regular files with expected extensions (WOFF2 transcoded to SFNT)
+      // Staged files are 0o400 regular files with expected extensions (WOFF2 transcoded to SFNT)
       const entries = fs.readdirSync(staged.fontsDir).sort();
       expect(entries).toEqual(['font-00.ttf', 'font-01.otf', 'font-02.ttf', 'font-03.otf', 'fonts.conf']);
       for (const name of entries) {
         const fileStat = fs.lstatSync(path.join(staged.fontsDir, name));
         expect(fileStat.isFile()).toBe(true);
         expect(fileStat.isSymbolicLink()).toBe(false);
-        expect(fileStat.mode & 0o777).toBe(0o444);
+        expect(fileStat.mode & 0o777).toBe(0o400);
       }
 
       // Every staged font parses cleanly as canonical SFNT
