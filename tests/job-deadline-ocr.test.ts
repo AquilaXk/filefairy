@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recognizeRenderedPdfPages, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
+import { tesseractRunnerState } from '../src/lib/conversions/ocr-tesseract-runner';
 import { OcrWorkBudget, OcrWorkLimitError } from '../src/lib/conversions/ocr-work-budget';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { JOB_DEADLINE_AT, bindJobLimits } from '../src/lib/conversions/job-time';
@@ -36,7 +37,7 @@ async function textPages(pageCount: number): Promise<Buffer> {
   return Buffer.from(await doc.save());
 }
 
-/** Commands of the OCR tools that are still children of this process. */
+/** Commands of one-shot OCR/render tools (`pdftoppm` and `tesseract` CLI) still children of this process. */
 function ocrChildren(): string[] {
   let pids: string[] = [];
   try {
@@ -52,16 +53,21 @@ function ocrChildren(): string[] {
         return '';
       }
     })
-    .filter((command) => /tesseract|pdftoppm/.test(command));
+    .filter((command) => /pdftoppm|(?:^|[\/\s])tesseract(?:\s|$)/.test(command));
+}
+
+function noBusyTesseractRunners(): boolean {
+  const state = tesseractRunnerState();
+  return state.workers === state.readyWorkers;
 }
 
 async function noOcrChildrenWithin(limitMs: number): Promise<boolean> {
   const stop = Date.now() + limitMs;
   while (Date.now() < stop) {
-    if (ocrChildren().length === 0) return true;
+    if (ocrChildren().length === 0 && noBusyTesseractRunners()) return true;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  return ocrChildren().length === 0;
+  return ocrChildren().length === 0 && noBusyTesseractRunners();
 }
 
 describe('the OCR work budget follows the job signal', () => {
