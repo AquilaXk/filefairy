@@ -1431,11 +1431,11 @@ const SPANNING_SHARE = 0.72;
 const COLUMN_LONG_AREA_SHARE = 0.6;
 /** Maximum fraction of lines allowed to bridge a noisy gutter valley in the 1D projection fallback. */
 const NOISY_GUTTER_VALLEY_DENSITY_SHARE = 0.15;
-/** Maximum gutters (4 columns, e.g. two-page spreads) considered for prose gutter-guarding in `groupRows`. */
-const MAX_PROSE_ROW_GUARD_GUTTERS = 3;
+/** Maximum gutters (3 columns) considered for prose gutter-guarding in `groupRows`; 4+ columns are tables. */
+const MAX_PROSE_ROW_GUARD_GUTTERS = 2;
 /** Minimum width (as text heights and as a share of the active text span) of every column flanking a prose gutter in `groupRows`. */
-const PROSE_COLUMN_MIN_WIDTH_EMS = 8;
-const PROSE_COLUMN_MIN_SPAN_SHARE = 0.18;
+const PROSE_COLUMN_MIN_WIDTH_EMS = 14;
+const PROSE_COLUMN_MIN_SPAN_SHARE = 0.25;
 
 function areaWeightedMedianHeight(boxes: readonly RotatedBox[]): number {
   const entries = boxes
@@ -1572,7 +1572,12 @@ export function detectProseRowGutters(boxes: readonly RotatedBox[], pageWidth: n
   if (gutters.length === 0 || gutters.length > MAX_PROSE_ROW_GUARD_GUTTERS) return [];
   const minColWidth = Math.max(PROSE_COLUMN_MIN_WIDTH_EMS * em, PROSE_COLUMN_MIN_SPAN_SHARE * textSpan);
   const sortedGutters = [...gutters].sort((a, b) => a.start - b.start);
-  const colSpans = Array.from({ length: sortedGutters.length + 1 }, () => ({ minX: Infinity, maxX: -Infinity, count: 0 }));
+  const colSpans = Array.from({ length: sortedGutters.length + 1 }, () => ({
+    minX: Infinity,
+    maxX: -Infinity,
+    count: 0,
+    boxes: [] as RotatedBox[],
+  }));
   for (const b of boxes) {
     if (b.width >= textSpan * SPANNING_SHARE) continue;
     let col = 0;
@@ -1584,9 +1589,26 @@ export function detectProseRowGutters(boxes: readonly RotatedBox[], pageWidth: n
     colSpans[col].minX = Math.min(colSpans[col].minX, left);
     colSpans[col].maxX = Math.max(colSpans[col].maxX, right);
     colSpans[col].count++;
+    colSpans[col].boxes.push(b);
   }
-  const allProseColumns = colSpans.every((c) => c.count >= COLUMN_MIN_LINES && c.maxX - c.minX >= minColWidth);
+  const allProseColumns = colSpans.every(
+    (c) => c.count >= COLUMN_MIN_LINES && c.maxX - c.minX >= minColWidth && hasMultiBoxFragmentedRow(c.boxes)
+  );
   return allProseColumns ? sortedGutters : [];
+}
+
+function hasMultiBoxFragmentedRow(colBoxes: readonly RotatedBox[]): boolean {
+  const sorted = [...colBoxes].sort((a, b) => a.cy - b.cy);
+  let multiBoxRows = 0;
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    if (Math.abs(curr.cy - prev.cy) <= Math.min(prev.height, curr.height) * 0.5) {
+      multiBoxRows++;
+      if (multiBoxRows >= 2) return true;
+    }
+  }
+  return false;
 }
 
 // --- engine -----------------------------------------------------------------------------------------------------

@@ -153,7 +153,7 @@ describe('pages set in columns', () => {
       expect(allLeft || allRight).toBe(true);
     }
 
-    // Multi-column data table (4 columns, 3 gutters) must stay unguarded so cells on the same row still group together.
+    // Multi-column data table (4 columns, 3 gutters) and 3-column ledger must stay unguarded so cells on the same row still group together.
     const tableCells = rows(6).flatMap((y) => [
       lineBox(100, 320, y),
       lineBox(480, 620, y),
@@ -161,6 +161,13 @@ describe('pages set in columns', () => {
       lineBox(1220, 1420, y),
     ]);
     expect(detectProseRowGutters(tableCells, 1600)).toEqual([]);
+
+    const ledgerCells = rows(6).flatMap((y) => [
+      lineBox(80, 560, y),
+      lineBox(820, 1140, y),
+      lineBox(1320, 1640, y),
+    ]);
+    expect(detectProseRowGutters(ledgerCells, 1800)).toEqual([]);
   });
 
   it('bridges Arabic inter-box gaps only when raw RGB ink occupies the gap, never across empty gutters or thin rules (policy 647)', () => {
