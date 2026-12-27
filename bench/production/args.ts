@@ -16,7 +16,10 @@ export interface ProbeCommand {
   baselineFile: string;
   update: boolean;
   strict: boolean;
+  apiKeyEnv?: string;
 }
+
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function parseMode(value: string | undefined, hasPairs: boolean): ProbeMode {
   if (value === undefined) return hasPairs ? 'manual' : 'daily';
@@ -42,6 +45,10 @@ export function parseCommand(args: string[]): ProbeCommand {
   const cacheDir = flag(rest, '--cache') ?? process.env.REALWORLD_CACHE ?? DEFAULT_CACHE;
   const creditReserve = positiveInt(flag(rest, '--credit-reserve'), DEFAULT_CREDIT_RESERVE, '--credit-reserve');
   const creditBudget = positiveInt(flag(rest, '--credit-budget'), DEFAULT_CREDIT_BUDGET[mode], '--credit-budget');
+  const apiKeyEnv = flag(rest, '--api-key-env');
+  if (apiKeyEnv !== undefined && !ENV_VAR_NAME_RE.test(apiKeyEnv)) {
+    throw new ArgumentError('--api-key-env must be a valid environment variable name');
+  }
   if (rest.length > 0) throw new ArgumentError(`unknown arguments: ${rest.join(' ')}`);
   const options: ProbeOptions = {
     mode,
@@ -56,5 +63,5 @@ export function parseCommand(args: string[]): ProbeCommand {
     includeDiversity,
     timeCapMs: TIME_CAP_MS[mode],
   };
-  return { options, baseUrl, out, baselineFile, update, strict };
+  return { options, baseUrl, out, baselineFile, update, strict, ...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}) };
 }

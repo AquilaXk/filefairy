@@ -41,6 +41,39 @@ export interface Reply {
   ms: number;
 }
 
+export interface RawRequestOptions {
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+  body?: BodyInit | Buffer | Uint8Array;
+  /** When true, attaches `x-api-key` to the request. Defaults to false (fail-closed) unless noted. */
+  auth?: boolean;
+  timeoutMs?: number;
+}
+
+export interface RawReply {
+  status: number;
+  headers: Headers;
+  body: Buffer;
+  durationMs: number;
+}
+
+export interface JsonReply<T = unknown> extends RawReply {
+  json: T | null;
+  parseError?: string;
+}
+
+export interface MultipartRequestOptions {
+  headers?: Record<string, string>;
+  /** Defaults to true for authenticated multipart API endpoints; pass false for unauthenticated refusal checks. */
+  auth?: boolean;
+  timeoutMs?: number;
+  idempotencyKey?: string;
+  prefer?: string;
+  accept?: string;
+  origin?: string;
+}
+
 const STORAGE_PATH = '/api/storage/file/';
 const JOB_ID = /^[A-Za-z0-9_.-]{1,128}$/;
 
@@ -153,6 +186,93 @@ export class ProbeClient {
   deleteResult(downloadUrl: string): Promise<Reply> {
     return this.request(storagePath(downloadUrl), { method: 'DELETE' }, HEALTH_TIMEOUT_MS * 2, true);
   }
+
+  /**
+   * Low-level governed HTTP request to an origin-relative path on `this.baseUrl`.
+   * Enforces the same HTTPS/loopback guard, `redirect: 'manual'`, bounded 256 MiB read, and secret scrubbing.
+   */
+  async requestRaw(opts: RawRequestOptions): Promise<RawReply> {
+    const safePath = originRelativePath(opts.path);
+    const headers = new Headers(opts.headers);
+    let body: BodyInit | undefined;
+    if (opts.body !== undefined) {
+      if (Buffer.isBuffer(opts.body)) {
+        body = new Uint8Array(opts.body);
+      } else if (opts.body instanceof Uint8Array) {
+        body = new Uint8Array(opts.body);
+      } else {
+        body = opts.body;
+      }
+    }
+    const reply = await this.request(
+      safePath,
+      { method: opts.method, headers, ...(body !== undefined ? { body } : {}) },
+      opts.timeoutMs ?? REQUEST_TIMEOUT_MS,
+      opts.auth === true
+    );
+    return { status: reply.status, headers: reply.headers, body: reply.body, durationMs: reply.ms };
+  }
+
+  /** Sends a request via `requestRaw` and parses its UTF-8 JSON body safely without throwing on non-JSON responses. */
+  async requestJson<T = unknown>(opts: RawRequestOptions): Promise<JsonReply<T>> {
+    const headers: Record<string, string> = { accept: 'application/json', ...(opts.headers ?? {}) };
+    const reply = await this.requestRaw({ ...opts, headers });
+    if (reply.body.length === 0) {
+      return { ...reply, json: null };
+    }
+    try {
+      return { ...reply, json: JSON.parse(reply.body.toString('utf8')) as T };
+    } catch (error) {
+      return {
+        ...reply,
+        json: null,
+        parseError: this.scrub(error instanceof Error ? error.message : String(error)),
+      };
+    }
+  }
+
+  /**
+   * Serializes a `FormData` payload to a bounded `Buffer` so every multipart request carries an explicit
+   * `Content-Length` header (required by `/api/v1/convert`, `/api/convert`, `/api/tools/*`).
+   */
+  async postMultipart(path: string, formData: FormData, opts?: MultipartRequestOptions): Promise<RawReply> {
+    const serialised = new Response(formData);
+    const body = Buffer.from(await serialised.arrayBuffer());
+    const contentType = serialised.headers.get('content-type') ?? 'multipart/form-data';
+    const headers: Record<string, string> = {
+      ...(opts?.headers ?? {}),
+      'content-type': contentType,
+    };
+    if (opts?.idempotencyKey !== undefined) headers['idempotency-key'] = opts.idempotencyKey;
+    if (opts?.prefer !== undefined) headers.prefer = opts.prefer;
+    if (opts?.accept !== undefined) headers.accept = opts.accept;
+    if (opts?.origin !== undefined) headers.origin = opts.origin;
+    return this.requestRaw({
+      method: 'POST',
+      path,
+      headers,
+      body,
+      auth: opts?.auth ?? true,
+      timeoutMs: opts?.timeoutMs ?? REQUEST_TIMEOUT_MS,
+    });
+  }
+
+  /** Removes a stored object by either raw storage key (`results/...`) or full storage path (`/api/storage/file/...`). */
+  async deleteStorageKey(storageKeyOrUrl: string): Promise<RawReply> {
+    const trimmed = storageKeyOrUrl.trim();
+    const targetPath = trimmed.startsWith(STORAGE_PATH)
+      ? storagePath(trimmed)
+      : storagePath(`${STORAGE_PATH}${trimmed.replace(/^\/+/, '')}`);
+    const reply = await this.request(targetPath, { method: 'DELETE' }, HEALTH_TIMEOUT_MS * 2, true);
+    return { status: reply.status, headers: reply.headers, body: reply.body, durationMs: reply.ms };
+  }
+}
+
+function originRelativePath(reqPath: string): string {
+  if (!reqPath.startsWith('/') || reqPath.startsWith('//') || /[\r\n]/.test(reqPath)) {
+    throw new TransportError('request path must be a single-origin relative path starting with /');
+  }
+  return reqPath;
 }
 
 function storagePath(downloadUrl: string): string {
