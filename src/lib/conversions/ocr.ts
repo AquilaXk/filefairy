@@ -1042,8 +1042,7 @@ async function readPreparedPage(
           prepared.geometry
         ));
         const uncoveredRuledTable =
-          attempt.onnxSecondReading !== undefined &&
-          hasUncoveredRuledTableInk(ocrInput, lineBlocks, prepared.ink?.profile.rows);
+          attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, lineBlocks);
         return {
           page: withPreparation(
             { result, enginePath: resolveOcrEnginePath(enginePath, 'wasm') },
@@ -1095,8 +1094,7 @@ async function recognizePreparedWithCli(
       signal,
     });
     const uncoveredRuledTable =
-      attempt.onnxSecondReading !== undefined &&
-      hasUncoveredRuledTableInk(ocrInput, cliResult.lineBlocks ?? [], prepared.ink?.profile.rows);
+      attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, cliResult.lineBlocks ?? []);
     const result = trimOverreachingWords(mapOcrResultToSource(cliResult, prepared.geometry));
     const page = withPreparation(
       { result, enginePath: resolveOcrEnginePath(enginePath, 'cli') },

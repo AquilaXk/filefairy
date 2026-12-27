@@ -121,16 +121,21 @@ describe('Ruled-table uncovered glyph-ink detector (ocr-ruled-table)', () => {
     ];
     expect(hasUncoveredRuledTableInk(pnm, partialBlocks)).toBe(true);
 
-    // Row-profile pre-filter short-circuits when fewer than 3 rows reach minRun and passes when rules qualify.
-    const emptyProfile = new Uint32Array(height);
-    expect(hasUncoveredRuledTableInk(pnm, partialBlocks, emptyProfile)).toBe(false);
-    const matchingProfile = new Uint32Array(height);
-    for (let y = 0; y < height; y++) {
-      let dark = 0;
-      for (let x = 0; x < width; x++) if (gray[y * width + x] < 128) dark++;
-      matchingProfile[y] = dark;
+    // Medium-gray borders (luminance 140, between 128 and DARK_GRAY_MAX=160) on P5 grayscale must still trigger rescue.
+    const grayBorders = new Uint8Array(gray);
+    for (const ry of [40, 120, 200, 280]) {
+      for (let x = 40; x <= 560; x++) {
+        grayBorders[ry * width + x] = 140;
+        grayBorders[(ry + 1) * width + x] = 140;
+      }
     }
-    expect(hasUncoveredRuledTableInk(pnm, partialBlocks, matchingProfile)).toBe(true);
+    for (const rx of [40, 300, 560]) {
+      for (let y = 40; y <= 280; y++) {
+        grayBorders[y * width + rx] = 140;
+        grayBorders[y * width + rx + 1] = 140;
+      }
+    }
+    expect(hasUncoveredRuledTableInk(encodePgm(grayBorders, width, height), partialBlocks)).toBe(true);
 
     // Complete boxes covering all 6 cells -> uncovered ink is 0% -> false
     const completeBlocks: OcrLineBlock[] = cellOrigins.map(([cx, cy], idx) => ({

@@ -147,32 +147,30 @@ function clusterRuleBands(raw: RuleBand[]): RuleBand[] {
   return merged;
 }
 
-function findHorizontalRules(v: PnmView, rowInkProfile?: Uint32Array): RuleBand[] {
+/**
+ * Finds horizontal ruling lines of length at least `minRun` using an exact pigeonhole stride probe:
+ * any contiguous dark run of length `>= minRun` must cover at least one probe column `k * minRun - 1`,
+ * so expanding left/right from dark probe hits yields the exact same maximal runs as a full-row scan
+ * while inspecting at most `floor(width / minRun)` columns on prose rows.
+ */
+function findHorizontalRules(v: PnmView): RuleBand[] {
   const minRun = Math.max(MIN_H_RULE_PX, (v.width * MIN_H_RULE_WIDTH_SHARE) | 0);
   if (v.width < minRun) return [];
-  const useProfile = rowInkProfile !== undefined && rowInkProfile.length === v.height;
-  if (useProfile) {
-    let qualifying = 0;
-    for (let y = 0; y < v.height; y++) {
-      if (rowInkProfile[y] >= minRun && ++qualifying >= MIN_H_RULES) break;
-    }
-    if (qualifying < MIN_H_RULES) return [];
-  }
   const raw: RuleBand[] = [];
   for (let y = 0; y < v.height; y++) {
-    if (useProfile && rowInkProfile[y] < minRun) continue;
-    let runStart = -1;
     let bestStart = 0;
     let bestEnd = 0;
-    for (let x = 0; x <= v.width; x++) {
-      const dark = x < v.width && isDarkPixel(v, x, y);
-      if (dark && runStart < 0) runStart = x;
-      else if (!dark && runStart >= 0) {
-        if (x - runStart > bestEnd - bestStart) {
-          bestStart = runStart;
-          bestEnd = x;
-        }
-        runStart = -1;
+    let lastCheckedEnd = 0;
+    for (let px = minRun - 1; px < v.width; px += minRun) {
+      if (px < lastCheckedEnd || !isDarkPixel(v, px, y)) continue;
+      let start = px;
+      while (start > 0 && isDarkPixel(v, start - 1, y)) start--;
+      let end = px + 1;
+      while (end < v.width && isDarkPixel(v, end, y)) end++;
+      lastCheckedEnd = end;
+      if (end - start > bestEnd - bestStart) {
+        bestStart = start;
+        bestEnd = end;
       }
     }
     if (bestEnd - bestStart >= minRun) raw.push({ pos: y, spanStart: bestStart, spanEnd: bestEnd });
@@ -308,14 +306,10 @@ function hasDroppedCell(cells: GridCells): boolean {
  * in which at least 25% of non-rule character ink lies outside `lineBlocks` (in `pnmImage` pixels), or
  * in which one cell has 40% or more of its own ink (at least 40 pixels of it) outside them.
  */
-export function hasUncoveredRuledTableInk(
-  pnmImage: Uint8Array,
-  lineBlocks: readonly OcrLineBlock[],
-  rowInkProfile?: Uint32Array
-): boolean {
+export function hasUncoveredRuledTableInk(pnmImage: Uint8Array, lineBlocks: readonly OcrLineBlock[]): boolean {
   const view = parsePnmView(pnmImage);
   if (!view) return false;
-  const hRules = findHorizontalRules(view, rowInkProfile);
+  const hRules = findHorizontalRules(view);
   if (hRules.length < MIN_H_RULES) return false;
   const grid: GridBounds = {
     top: hRules[0].pos,
