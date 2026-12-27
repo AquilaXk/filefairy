@@ -637,7 +637,7 @@ describe('RTL searchable PDF, CJK spacing, CIDToGIDMap, rotated scans, and EXIF 
     expect(placedKo.map((w) => w.spaceAfter)).toEqual([true, false]);
   });
 
-  it('emits an explicit /CIDToGIDMap stream mapping every allocated CID to GID 0', async () => {
+  it('emits an explicit /CIDToGIDMap stream mapping every allocated CID to a width-consistent GID (0..2)', async () => {
     const png = await blankLetterPage(300);
     const pdf = await createLosslessSandwichPdfFromImage(
       png,
@@ -657,10 +657,16 @@ describe('RTL searchable PDF, CJK spacing, CIDToGIDMap, rotated scans, and EXIF 
     const cidToGid = cidFont.lookup(PDFName.of('CIDToGIDMap')) as PDFRawStream;
     expect(cidToGid).toBeInstanceOf(PDFRawStream);
     const decoded = decodePDFRawStream(cidToGid).decode();
-    // 2 bytes per CID (CID 0..N), every entry mapped to GID 0x0000 for the 1-glyph invisible TTF.
+    // 2 bytes per CID (CID 0..N), each entry mapped to GID 0 (1000 em), 1 (500 em), or 2 (0 em) for the 3-glyph invisible TTF.
     expect(decoded.length).toBeGreaterThanOrEqual(4);
     expect(decoded.length % 2).toBe(0);
-    expect(decoded.every((byte) => byte === 0)).toBe(true);
+    const gids: number[] = [];
+    for (let i = 0; i < decoded.length; i += 2) {
+      gids.push((decoded[i] << 8) | decoded[i + 1]);
+    }
+    expect(gids.every((gid) => gid === 0 || gid === 1 || gid === 2)).toBe(true);
+    expect(gids).toContain(0);
+    expect(gids).toContain(1);
   });
 
   it('preserves JPEG DCT encoding when EXIF-rotating a JPEG in generateSearchablePdf', async () => {

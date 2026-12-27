@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import { createLogger } from '../logger';
 import {
   fileConfinementDisabled,
@@ -110,7 +111,7 @@ export class TesseractRunnerDeclinedError extends Error {
 // --- Configuration & Sizing ----------------------------------------------------------------------------------
 
 export function tesseractRunnerEnabled(): boolean {
-  return process.env[TESSERACT_RUNNER_ENV]?.trim() !== 'off';
+  return readConfigVar(TESSERACT_RUNNER_ENV)?.trim() !== 'off';
 }
 
 export function resolveTesseractRunnerMaxJobs(
@@ -563,7 +564,7 @@ class TesseractRunnerProcess {
     this.allowedTessdataDirs = new Set(realDirs);
 
     const args: string[] = [];
-    const customLib = process.env[TESSERACT_RUNNER_LIB_ENV]?.trim();
+    const customLib = readConfigVar(TESSERACT_RUNNER_LIB_ENV)?.trim();
     if (customLib) args.push('--lib', customLib);
     for (const dir of realDirs) args.push('--tessdata-dir', dir);
     args.push('--max-jobs', String(options.maxJobs));

@@ -735,7 +735,7 @@ async function tryOrientationRetry(params: {
   const firstQuality = readingQuality(first.result);
   const sidewaysTurnRestored =
     sideways &&
-    (detection.quarterTurn === 90 || detection.quarterTurn === 270) &&
+    detection.quarterTurn !== 0 &&
     uprightQuality >= firstQuality - OSD_MIN_QUALITY_GAIN;
   if (uprightQuality >= firstQuality + OSD_MIN_QUALITY_GAIN || sidewaysTurnRestored) {
     return finish(second, switchTo === null ? detection.orientation : { ...detection.orientation, languageFromScript: switchTo });
