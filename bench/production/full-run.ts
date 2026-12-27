@@ -1,16 +1,17 @@
 /**
  * Unified Live Production Full-Test Orchestrator (`npx tsx bench/production/full-run.ts`).
  *
- * Runs all 7 live production verification suites against https://convert.aquilaxk.site (or a target base URL)
+ * Runs all 8 live production verification suites against https://convert.aquilaxk.site (or a target base URL)
  * under shared Governor guardrails (concurrency <= 2, credit reserve & budget, consecutive 5xx breaker,
  * Retry-After backoff, and LIFO resource cleanup):
- *   1. discovery    — health, edge 404 isolation, catalogue/OpenAPI/SEO, fail-closed auth & SSRF (0 credits)
- *   2. convert-deep — ?raw=true, Idempotency-Key, respond-async, /api/convert(+batch), OCR, PDF/A, customFonts, encrypted PDF
- *   3. tools        — 100% parity (27/27) of /api/tools/** routes with independent CLI validators
- *   4. platform     — capture, v1 jobs & DAGs, tus/direct uploads, archives/inspect, presets, credentials, watched sources, signed URLs, sandbox hashes, webhooks/DLQ
- *   5. clients      — live FileFairy CLI, TypeScript SDK, and MCP Server (stdio + Streamable HTTP)
- *   6. browser      — production-safe Playwright E2E across 5 locales, core pages, and real browser conversions
- *   7. pairs        — bench/production/run.ts (daily ~65 pairs + 52 diversity, or weekly 3,152 pairs + 52 diversity)
+ *   1. discovery        — health, edge 404 isolation, catalogue/OpenAPI/SEO, fail-closed auth & SSRF (0 credits)
+ *   2. convert-deep     — ?raw=true, Idempotency-Key, respond-async, /api/convert(+batch), OCR, PDF/A, customFonts, encrypted PDF
+ *   3. tools            — 100% parity (27/27) of /api/tools/** routes with independent CLI validators
+ *   4. platform         — capture, v1 jobs & DAGs, tus/direct uploads, archives/inspect, presets, credentials, watched sources, signed URLs, sandbox hashes, webhooks/DLQ
+ *   5. openapi-contract — OpenAPI 3.1 schema validation, passive ProbeClient response conformance, and safe active boundary probing (0 credits)
+ *   6. clients          — live FileFairy CLI, TypeScript SDK, and MCP Server (stdio + Streamable HTTP)
+ *   7. browser          — production-safe Playwright E2E across 5 locales, core pages, and real browser conversions
+ *   8. pairs            — bench/production/run.ts (daily ~65 pairs + 52 diversity, or weekly 3,152 pairs + 52 diversity)
  *
  * Exit codes:
  *   0 — all selected suites passed with zero failed cases, zero cleanup errors, and no governor stop
@@ -44,6 +45,7 @@ import { runClientsSuite } from './suite/clients-live';
 import { runConvertDeepSuite } from './suite/convert-deep';
 import { runDiscoverySuite } from './suite/discovery-and-security';
 import { CleanupRegistry, buildSuiteSummary, readCreditsRemaining } from './suite/helpers';
+import { OpenApiResponseObserver, runOpenApiContractSuite } from './suite/openapi-contract';
 import { runPlatformSuite } from './suite/platform-v1';
 import { runToolsSuite } from './suite/tools-all';
 import type { SuiteCaseResult, SuiteContext, SuiteName, SuiteRunSummary } from './suite/types';
@@ -56,6 +58,7 @@ export const ALL_SUITE_NAMES: readonly SuiteName[] = [
   'convert-deep',
   'tools',
   'platform',
+  'openapi-contract',
   'clients',
   'browser',
   'pairs',
@@ -72,28 +75,28 @@ export interface ProfileSpec {
 
 export const DEFAULT_PROFILES: Readonly<Record<FullProfile, ProfileSpec>> = {
   smoke: {
-    suites: ['discovery', 'clients'],
+    suites: ['discovery', 'openapi-contract', 'clients'],
     pairsMode: 'daily',
     creditBudget: 100,
     fetchMode: 'deep-only',
     timeCapMs: 20 * 60_000,
-    description: 'Fast public contract, security refusal, and CLI/SDK/MCP smoke check',
+    description: 'Fast public contract, OpenAPI 3.1 boundary conformance, security refusal, and CLI/SDK/MCP smoke check',
   },
   standard: {
-    suites: ['discovery', 'convert-deep', 'tools', 'platform', 'clients', 'browser', 'pairs'],
+    suites: ['discovery', 'convert-deep', 'tools', 'platform', 'openapi-contract', 'clients', 'browser', 'pairs'],
     pairsMode: 'daily',
     creditBudget: 350,
     fetchMode: 'deep-only',
     timeCapMs: TIME_CAP_MS.daily + 30 * 60_000,
-    description: 'All 7 suites (27 tools, platform/v1, deep convert, CLI/SDK/MCP, browser E2E, daily ~65 pairs + 52 diversity)',
+    description: 'All 8 suites (27 tools, platform/v1, deep convert, OpenAPI 3.1 contract/boundary, CLI/SDK/MCP, browser E2E, daily ~65 pairs + 52 diversity)',
   },
   full: {
-    suites: ['discovery', 'convert-deep', 'tools', 'platform', 'clients', 'browser', 'pairs'],
+    suites: ['discovery', 'convert-deep', 'tools', 'platform', 'openapi-contract', 'clients', 'browser', 'pairs'],
     pairsMode: 'weekly',
     creditBudget: 4500,
     fetchMode: 'all',
     timeCapMs: TIME_CAP_MS.weekly + 45 * 60_000,
-    description: 'All 7 suites plus full 333-format / 3,152-pair catalogue and 52 diversity fixtures',
+    description: 'All 8 suites plus full 333-format / 3,152-pair catalogue and 52 diversity fixtures',
   },
 };
 
@@ -1065,7 +1068,14 @@ async function executeFullRun(args: FullRunArgs): Promise<number> {
   const startedAt = new Date().toISOString();
   const startedMs = performance.now();
   const runId = `prod-${Date.now()}`;
-  const client = new ProbeClient(args.baseUrl, resolvedKey.apiKey);
+  const openApiObserver = args.suites.includes('openapi-contract')
+    ? new OpenApiResponseObserver(undefined, { apiKey: resolvedKey.apiKey })
+    : undefined;
+  const client = new ProbeClient(
+    args.baseUrl,
+    resolvedKey.apiKey,
+    openApiObserver ? { onResponse: (ev) => openApiObserver.observe(ev) } : undefined
+  );
   const topCleanup = new CleanupRegistry();
 
   const governor = new Governor({
@@ -1152,6 +1162,8 @@ async function executeFullRun(args: FullRunArgs): Promise<number> {
           summaries.push(await runToolsSuite(ctx));
         } else if (suiteName === 'platform') {
           summaries.push(await runPlatformSuite(ctx));
+        } else if (suiteName === 'openapi-contract') {
+          summaries.push(await runOpenApiContractSuite(ctx, openApiObserver));
         } else if (suiteName === 'clients') {
           summaries.push(await runClientsSuite(ctx));
         } else if (suiteName === 'browser') {

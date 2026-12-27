@@ -120,18 +120,34 @@ async function multipartBody(request: ConvertRequest): Promise<{ body: Buffer; c
   return { body: Buffer.from(await serialised.arrayBuffer()), contentType: serialised.headers.get('content-type') ?? 'multipart/form-data' };
 }
 
+export interface ProbeResponseEvent {
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly contentType: string | null;
+  readonly body: Buffer;
+}
+
+export interface ProbeClientOptions {
+  /** Optional passive observer invoked on every completed HTTP response (zero overhead when unset). */
+  readonly onResponse?: (ev: ProbeResponseEvent) => void;
+}
+
 export class ProbeClient {
   readonly baseUrl: string;
+  onResponse?: (ev: ProbeResponseEvent) => void;
 
   constructor(
     baseUrl: string,
-    private readonly apiKey: string
+    private readonly apiKey: string,
+    options?: ProbeClientOptions
   ) {
     const parsed = new URL(baseUrl);
     const loopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]';
     if (parsed.username !== '' || parsed.password !== '') throw new Error('the base URL must not carry credentials');
     if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) throw new Error('the base URL must be https (http only for a loopback host)');
     this.baseUrl = parsed.origin;
+    this.onResponse = options?.onResponse;
   }
 
   /** `text` with the key taken out; every detail the probe records goes through it. */
@@ -210,6 +226,15 @@ export class ProbeClient {
       opts.timeoutMs ?? REQUEST_TIMEOUT_MS,
       opts.auth === true
     );
+    if (this.onResponse !== undefined) {
+      this.onResponse({
+        method: opts.method.toUpperCase(),
+        path: safePath,
+        status: reply.status,
+        contentType: reply.headers.get('content-type'),
+        body: reply.body,
+      });
+    }
     return { status: reply.status, headers: reply.headers, body: reply.body, durationMs: reply.ms };
   }
 

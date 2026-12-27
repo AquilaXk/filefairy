@@ -26,8 +26,18 @@ import {
   resolveDeepSample,
   type SampleCandidate,
 } from '../bench/production/samples';
+import {
+  OpenApiResponseObserver,
+  buildSafeBoundaryProbes,
+  compileOpenApiContract,
+  getActiveProbeSafetySkipReason,
+  matchOpenApiPath,
+  validateResponseAgainstOpenApi,
+  type OpenApiDocument,
+} from '../bench/production/suite/openapi-contract';
 import { COVERED_TOOL_SLUGS } from '../bench/production/suite/tools-all';
 import { ArgumentError } from '../bench/realworld/cli';
+import { buildOpenApiDocument } from '../src/lib/api/openapi';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const TEMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'prod-full-suite-test-'));
@@ -319,7 +329,7 @@ describe('parseFullRunArgs & formatFullReportMarkdown', () => {
     expect(standard.dryRun).toBe(false);
 
     const smoke = parseFullRunArgs(['--profile', 'smoke'], fixedDate);
-    expect(smoke.suites).toEqual(['discovery', 'clients']);
+    expect(smoke.suites).toEqual(['discovery', 'openapi-contract', 'clients']);
     expect(smoke.creditBudget).toBe(100);
 
     const full = parseFullRunArgs(['--profile', 'full', '--fetch-samples', '--dry-run'], fixedDate);
@@ -599,5 +609,238 @@ describe('parseFullRunArgs & formatFullReportMarkdown', () => {
     expect(pairsParsed.summary.failed).toBe(1);
     expect(pairsParsed.creditsSpent).toBe(2);
     expect(pairsParsed.artifacts.gatePass).toBe(false);
+  });
+});
+
+describe('openapi-contract offline validator & passive observer', () => {
+  const realSpec = buildOpenApiDocument() as unknown as OpenApiDocument;
+  const contract = compileOpenApiContract(realSpec);
+
+  it('matchOpenApiPath prefers static segments over {param}, strips queries, supports catch-all, and rejects unknown paths', () => {
+    expect(matchOpenApiPath(realSpec, '/api/v1/uploads/direct')).toBe('/api/v1/uploads/direct');
+    expect(matchOpenApiPath(realSpec, '/api/v1/uploads/direct?foo=bar')).toBe('/api/v1/uploads/direct');
+    expect(matchOpenApiPath(realSpec, '/api/v1/uploads/upl_12345')).toBe('/api/v1/uploads/{id}');
+    expect(matchOpenApiPath(realSpec, '/api/v1/uploads/direct/part?uploadId=u1&partNumber=1')).toBe(
+      '/api/v1/uploads/direct/part'
+    );
+    expect(matchOpenApiPath(realSpec, '/api/v1/jobs/job_abc123?expand=nodes')).toBe('/api/v1/jobs/{id}');
+    expect(matchOpenApiPath(realSpec, '/api/v1/jobs/job_1/nodes/n1/retry')).toBe(
+      '/api/v1/jobs/{id}/nodes/{nodeId}/retry'
+    );
+    expect(matchOpenApiPath(realSpec, '/api/storage/file/results/2026/output.pdf')).toBe('/api/storage/file/{key}');
+    expect(matchOpenApiPath(realSpec, '/api/does-not-exist/nowhere')).toBeNull();
+    expect(matchOpenApiPath(realSpec, '/robots.txt')).toBeNull();
+  });
+
+  it('validates conforming /api/health, /api/v1/ocr/languages, and RFC 7807 401 payloads against buildOpenApiDocument()', () => {
+    const healthOk = validateResponseAgainstOpenApi(contract, {
+      method: 'GET',
+      path: '/api/health',
+      status: 200,
+      contentType: 'application/json; charset=utf-8',
+      body: Buffer.from(JSON.stringify({ status: 'healthy' }), 'utf8'),
+    });
+    expect(healthOk.matched).toBe(true);
+    expect(healthOk.valid, healthOk.errors.join('; ')).toBe(true);
+    expect(healthOk.checks).toEqual({
+      notServerError: true,
+      statusCodeConformance: true,
+      contentTypeConformance: true,
+      responseSchemaConformance: true,
+    });
+
+    const ocrOk = validateResponseAgainstOpenApi(contract, {
+      method: 'GET',
+      path: '/api/v1/ocr/languages',
+      status: 200,
+      contentType: 'application/json',
+      body: Buffer.from(
+        JSON.stringify({
+          success: true,
+          languages: [
+            { code: 'en', traineddata: 'eng', name: 'English', script: 'Latin', direction: 'ltr', installed: true },
+          ],
+          maxLanguagesPerRequest: 3,
+        }),
+        'utf8'
+      ),
+    });
+    expect(ocrOk.valid, ocrOk.errors.join('; ')).toBe(true);
+
+    const unauth401Ok = validateResponseAgainstOpenApi(contract, {
+      method: 'GET',
+      path: '/api/v1/ocr/languages',
+      status: 401,
+      contentType: 'application/problem+json; charset=utf-8',
+      body: Buffer.from(
+        JSON.stringify({
+          type: 'https://convert.aquilaxk.site/api-docs/errors#unauthorized',
+          title: 'Unauthorized',
+          status: 401,
+          detail: 'API key required.',
+          instance: '/api/v1/ocr/languages',
+        }),
+        'utf8'
+      ),
+    });
+    expect(unauth401Ok.valid, unauth401Ok.errors.join('; ')).toBe(true);
+  });
+
+  it('reverse-verifies failures on missing required fields, wrong field types, undocumented 500, and wrong Content-Type', () => {
+    // 1. Missing required field in RFC 7807 ProblemDetails (missing title & type)
+    const missingRequired = validateResponseAgainstOpenApi(contract, {
+      method: 'POST',
+      path: '/api/v1/convert',
+      status: 401,
+      contentType: 'application/problem+json',
+      body: Buffer.from(JSON.stringify({ status: 401, detail: 'missing fields' }), 'utf8'),
+    });
+    expect(missingRequired.valid).toBe(false);
+    expect(missingRequired.checks.responseSchemaConformance).toBe(false);
+    expect(missingRequired.errors.some((e) => e.includes('response_schema_conformance'))).toBe(true);
+
+    // 2. Wrong field type (`status: "401"` instead of integer)
+    const wrongType = validateResponseAgainstOpenApi(contract, {
+      method: 'POST',
+      path: '/api/v1/convert',
+      status: 401,
+      contentType: 'application/problem+json',
+      body: Buffer.from(
+        JSON.stringify({
+          type: 'https://convert.aquilaxk.site/api-docs/errors#unauthorized',
+          title: 'Unauthorized',
+          status: '401',
+          detail: 'wrong status type',
+        }),
+        'utf8'
+      ),
+    });
+    expect(wrongType.valid).toBe(false);
+    expect(wrongType.checks.responseSchemaConformance).toBe(false);
+    expect(wrongType.errors.some((e) => e.includes('/status'))).toBe(true);
+
+    // 3. Undocumented 500 server error
+    const server500 = validateResponseAgainstOpenApi(contract, {
+      method: 'GET',
+      path: '/api/v1/ocr/languages',
+      status: 500,
+      contentType: 'application/problem+json',
+      body: Buffer.from(JSON.stringify({ error: 'boom' }), 'utf8'),
+    });
+    expect(server500.valid).toBe(false);
+    expect(server500.checks.notServerError).toBe(false);
+    expect(server500.checks.statusCodeConformance).toBe(false);
+    expect(server500.errors.some((e) => e.includes('not_a_server_error'))).toBe(true);
+    expect(server500.errors.some((e) => e.includes('status_code_conformance'))).toBe(true);
+
+    // 4. Wrong Content-Type (`text/html` where `application/json` is declared)
+    const wrongCt = validateResponseAgainstOpenApi(contract, {
+      method: 'GET',
+      path: '/api/health',
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: Buffer.from('<html>not json</html>', 'utf8'),
+    });
+    expect(wrongCt.valid).toBe(false);
+    expect(wrongCt.checks.contentTypeConformance).toBe(false);
+    expect(wrongCt.errors.some((e) => e.includes('content_type_conformance'))).toBe(true);
+  });
+
+  it('OpenApiResponseObserver records valid responses, skips non-OpenAPI/edge paths, flags schema violations, and scrubs secrets', () => {
+    const secret = 'ff_live_test_observer_secret_12345';
+    const observer = new OpenApiResponseObserver(undefined, { apiKey: secret });
+
+    // Buffered before attachContract:
+    // 1. Non-API path (ignored)
+    observer.observe({
+      method: 'GET',
+      path: '/robots.txt',
+      status: 200,
+      contentType: 'text/plain',
+      body: Buffer.from('User-agent: *\n', 'utf8'),
+    });
+    // 2. Nginx edge-isolated route returning 404 HTML (ignored)
+    observer.observe({
+      method: 'GET',
+      path: '/api/health/live',
+      status: 404,
+      contentType: 'text/html',
+      body: Buffer.from('<html>404</html>', 'utf8'),
+    });
+    // 3. Valid /api/health 200
+    observer.observe({
+      method: 'GET',
+      path: '/api/health',
+      status: 200,
+      contentType: 'application/json',
+      body: Buffer.from(JSON.stringify({ status: 'healthy' }), 'utf8'),
+    });
+    // 4. Valid /api/v1/ocr/languages 401
+    observer.observe({
+      method: 'GET',
+      path: '/api/v1/ocr/languages',
+      status: 401,
+      contentType: 'application/problem+json',
+      body: Buffer.from(
+        JSON.stringify({
+          type: 'https://convert.aquilaxk.site/api-docs/errors#unauthorized',
+          title: 'Unauthorized',
+          status: 401,
+          detail: 'Missing API key.',
+          instance: '/api/v1/ocr/languages',
+        }),
+        'utf8'
+      ),
+    });
+
+    observer.attachContract(contract);
+    expect(observer.checkedCount).toBe(2);
+    expect(observer.matchedOperations.size).toBe(2);
+    expect(observer.violations).toEqual([]);
+    expect(observer.toSuiteCaseResult().status).toBe('pass');
+
+    // 5. Inject a schema violation with secret in path -> must fail and scrub secret!
+    observer.observe({
+      method: 'GET',
+      path: `/api/v1/jobs/job-${secret}`,
+      status: 404,
+      contentType: 'application/problem+json',
+      body: Buffer.from(JSON.stringify({ status: 'not-an-int' }), 'utf8'),
+    });
+
+    expect(observer.checkedCount).toBe(3);
+    expect(observer.violations).toHaveLength(1);
+    expect(observer.violations[0].path).not.toContain(secret);
+    expect(observer.violations[0].path).toContain('[REDACTED]');
+
+    const failedCase = observer.toSuiteCaseResult();
+    expect(failedCase.status).toBe('fail');
+    expect(failedCase.error).toContain('GET /api/v1/jobs/{id}');
+    expect(failedCase.error).not.toContain(secret);
+  });
+
+  it('safety skip rules exclude auth, billing, account, key mutations, and edge-isolated internal routes', () => {
+    expect(getActiveProbeSafetySkipReason('/api/auth/login', 'post')).not.toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/billing/checkout', 'post')).not.toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/account/files', 'get')).not.toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/keys', 'post')).not.toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/keys/{id}', 'delete')).not.toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/keys/{id}/rotate', 'post')).not.toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/health/live', 'get')).not.toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/keys/usage', 'get')).toBeNull();
+    expect(getActiveProbeSafetySkipReason('/api/v1/jobs', 'post')).toBeNull();
+
+    // Collection DELETE without path parameter (e.g. DELETE /api/webhooks/dlq) must NEVER send an authenticated DELETE
+    const dlqPathItem = realSpec.paths['/api/webhooks/dlq'];
+    expect(dlqPathItem?.delete).toBeDefined();
+    const dlqDeleteProbes = buildSafeBoundaryProbes(
+      realSpec,
+      '/api/webhooks/dlq',
+      dlqPathItem!,
+      'delete',
+      dlqPathItem!.delete!
+    );
+    expect(dlqDeleteProbes.length).toBe(1);
+    expect(dlqDeleteProbes.every((p) => p.auth === false)).toBe(true);
   });
 });

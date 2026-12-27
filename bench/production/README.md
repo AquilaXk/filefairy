@@ -39,9 +39,9 @@ npx tsx bench/production/full-run.ts --dry-run --profile full
 
 | Profile | Suites | Pairs Mode | Default Credit Budget |
 |---|---|---|---:|
-| `smoke` | `discovery,clients` | n/a | 100 |
-| `standard` | all 7 suites | `daily` (~65 pairs) + 52 diversity | 350 |
-| `full` | all 7 suites | `weekly` (all 333 formats / ~3,152 pairs) + 52 diversity | 4500 |
+| `smoke` | `discovery,openapi-contract,clients` | n/a | 100 |
+| `standard` | all 8 suites | `daily` (~65 pairs) + 52 diversity | 350 |
+| `full` | all 8 suites | `weekly` (all 333 formats / ~3,152 pairs) + 52 diversity | 4500 |
 
 Common runs:
 
@@ -57,15 +57,26 @@ npx tsx bench/production/full-run.ts --suites discovery,tools,platform
 npx tsx bench/production/full-run.ts --suites pairs --pairs png->jpg,docx->pdf --raw-sync
 ```
 
-## 4. The 7 Verification Suites
+## 4. The 8 Verification Suites
 
 1. **`discovery`**: Public `/api/health`, edge 404 isolation (`/api/health/live`, `/api/health/conversion`, `/api/queue/stats`), `/api/formats`, `/api/v1/operations`, OpenAPI 3.1 specs, `/api/v1/ocr/languages`, `/api/keys/usage`, `/api/og`, SEO files, and fail-closed auth/adversarial/SSRF checks (0 credits charged).
 2. **`convert-deep`**: `?raw=true` binary streaming, `Idempotency-Key` replay and 422 mismatch, `Prefer: respond-async`, `/api/convert` and `/api/convert/batch`, OCR (`eng`, `kor`, `eng+kor`, `json`, `hocr`, `alto`), PDF/A (`pdfa-1b/2b/3b`), `customFonts`, encrypted PDF open passwords, `/api/fetch-url`, `/api/storage/bundle`, and `/api/storage/multipart`.
 3. **`tools`**: All 27 `/api/tools/**` endpoints (100% parity verified by unit test) with independent local CLI validators (`pdfinfo`, `pdftotext`, `qpdf`, `identify`, `exiftool`, `ffprobe`, `unzip`, `7z`).
 4. **`platform`**: Website capture (`/api/capture/jobs`), v1 jobs and fan-out/fan-in DAG graphs, tus 1.0.0 and direct multipart uploads, `/api/v1/archives/inspect`, presets CRUD, storage credentials and disabled watched sources, signed URLs with HMAC-SHA256 cache/tamper checks, sandbox hashes, and paused webhooks plus deliveries/DLQ.
-5. **`clients`**: Live `sdk/cli` (`filefairy`), `sdk/typescript` (`FileFairyClient`), and `packages/filefairy-mcp` over stdio and Streamable HTTP.
-6. **`browser`**: Production-safe Playwright E2E (`e2e/production-live.spec.ts`) across all 5 locales, public routes, preview modal, and real browser conversions with zero account mutations.
-7. **`pairs`**: Conversion catalogue and 52-fixture diversity probe (`bench/production/run.ts`) with baseline regression gate and normalized failure clustering.
+5. **`openapi-contract`**: Schemathesis-style live OpenAPI 3.1 contract & boundary conformance suite — validates `/api/v1/openapi.json` and `/api/openapi.json` with `@seriousme/openapi-schema-validator`, passively schema-validates every documented JSON/`problem+json` response observed from earlier suites via `ProbeClient.onResponse`, and actively probes safe negative/boundary inputs across all documented public operations (`not_a_server_error`, `status_code_conformance`, `content_type_conformance`, `response_schema_conformance`, 0 credits charged; skips auth, billing, account, and key-mutation routes).
+6. **`clients`**: Live `sdk/cli` (`filefairy`), `sdk/typescript` (`FileFairyClient`), and `packages/filefairy-mcp` over stdio and Streamable HTTP.
+7. **`browser`**: Production-safe Playwright E2E (`e2e/production-live.spec.ts`) across all 5 locales, public routes, preview modal, and real browser conversions with zero account mutations.
+8. **`pairs`**: Conversion catalogue and 52-fixture diversity probe (`bench/production/run.ts`) with baseline regression gate and normalized failure clustering.
+
+### Optional Local / Staging Schemathesis Fuzzing
+
+For deeper property-based OpenAPI fuzzing against a **local or staging** server (never unthrottled against production), you can optionally run Schemathesis CLI against the live spec:
+
+```bash
+uvx schemathesis run http://127.0.0.1:3000/api/v1/openapi.json \
+  --checks not_a_server_error,status_code_conformance,content_type_conformance,response_schema_conformance \
+  --exclude-path-regex '^/api/(auth|billing|account|keys)'
+```
 
 ## 5. Production Safety Guardrails
 

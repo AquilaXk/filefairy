@@ -2,7 +2,15 @@
 import type { ProbeClient } from '../client';
 import type { Governor } from '../protect';
 
-export type SuiteName = 'discovery' | 'convert-deep' | 'tools' | 'platform' | 'clients' | 'browser' | 'pairs';
+export type SuiteName =
+  | 'discovery'
+  | 'convert-deep'
+  | 'tools'
+  | 'platform'
+  | 'openapi-contract'
+  | 'clients'
+  | 'browser'
+  | 'pairs';
 
 export type CaseStatus = 'pass' | 'fail' | 'skip';
 
