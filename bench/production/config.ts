@@ -10,8 +10,8 @@ export const API_KEY_ENV = 'EASYCONVERT_PROD_PROBE_API_KEY';
 /** Priority order of API key env vars checked by `resolveProductionApiKey` when no explicit var is given. */
 export const PRODUCTION_API_KEY_ENV_PRIORITY = [
   API_KEY_ENV,
-  'EASYCONVERT_QA_API_KEY',
   'EASYCONVERT_PROBE_API_KEY',
+  'EASYCONVERT_QA_API_KEY',
 ] as const;
 
 export interface ResolvedApiKey {

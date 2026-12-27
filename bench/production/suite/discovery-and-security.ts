@@ -114,10 +114,10 @@ export async function runDiscoverySuite(parentCtx: SuiteContext): Promise<SuiteR
 
         const eng = await ctx.client.requestJson<{ pairs?: unknown[] }>({
           method: 'GET',
-          path: '/api/formats?engine=sharp',
+          path: '/api/formats?engine=easyconvert',
           auth: false,
         });
-        assertCond(eng.status === 200 && Array.isArray(eng.json?.pairs) && eng.json.pairs.length > 0, `engine=sharp failed: HTTP ${eng.status}`);
+        assertCond(eng.status === 200 && Array.isArray(eng.json?.pairs) && eng.json.pairs.length > 0, `engine=easyconvert failed: HTTP ${eng.status}`);
 
         const bad = await ctx.client.requestRaw({
           method: 'GET',
@@ -125,7 +125,7 @@ export async function runDiscoverySuite(parentCtx: SuiteContext): Promise<SuiteR
           auth: false,
         });
         assertCond(bad.status === 400, `Expected 400 for invalid category, got HTTP ${bad.status}`);
-        return { httpStatus: 200, validation: `image=${cat.json?.count}, pair=${pair.json?.pairs?.length}, sharp=${eng.json?.pairs?.length}, badCat=400` };
+        return { httpStatus: 200, validation: `image=${cat.json?.count}, pair=${pair.json?.pairs?.length}, easyconvert=${eng.json?.pairs?.length}, badCat=400` };
       })
     );
 
@@ -187,7 +187,7 @@ export async function runDiscoverySuite(parentCtx: SuiteContext): Promise<SuiteR
       await runCase(ctx, 'discovery', 'v1-ocr-languages', 'GET /api/v1/ocr/languages lists eng and kor installed', async () => {
         const res = await ctx.client.requestJson<{
           success?: boolean;
-          languages?: Array<{ code?: string; installed?: boolean }>;
+          languages?: Array<{ code?: string; traineddata?: string; installed?: boolean }>;
           maxLanguagesPerRequest?: number;
         }>({
           method: 'GET',
@@ -196,11 +196,11 @@ export async function runDiscoverySuite(parentCtx: SuiteContext): Promise<SuiteR
         });
         assertCond(res.status === 200 && res.json?.success === true, `HTTP ${res.status}: ${bodySnippet(res, ctx.apiKey)}`);
         const langs = res.json.languages ?? [];
-        const eng = langs.find((l) => l.code === 'eng');
-        const kor = langs.find((l) => l.code === 'kor');
+        const eng = langs.find((l) => l.traineddata === 'eng' || l.code === 'en' || l.code === 'eng');
+        const kor = langs.find((l) => l.traineddata === 'kor' || l.code === 'ko' || l.code === 'kor');
         assertCond(eng?.installed === true, 'eng OCR language not installed');
         assertCond(kor?.installed === true, 'kor OCR language not installed');
-        return { httpStatus: res.status, validation: `total=${langs.length}, eng=installed, kor=installed, max=${res.json.maxLanguagesPerRequest}` };
+        return { httpStatus: res.status, validation: `total=${langs.length}, eng(${eng.code})=installed, kor(${kor.code})=installed, max=${res.json.maxLanguagesPerRequest}` };
       })
     );
 

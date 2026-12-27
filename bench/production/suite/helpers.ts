@@ -232,18 +232,26 @@ export async function readCreditsRemaining(ctx: SuiteContext): Promise<number | 
   return typeof remaining === 'number' && Number.isFinite(remaining) ? remaining : null;
 }
 
-/** Safely extracts a storage key from `/api/storage/file/<key>` or returns a raw key as-is. */
+/** Safely extracts a decoded storage key from `/api/storage/file/<key>` (handling URL-encoded `%2F`) or returns a raw key. */
 export function extractStorageKey(downloadUrlOrKey: string): string {
   const prefix = '/api/storage/file/';
-  return downloadUrlOrKey.startsWith(prefix) ? downloadUrlOrKey.slice(prefix.length) : downloadUrlOrKey.replace(/^\/+/, '');
+  const raw = downloadUrlOrKey.startsWith(prefix)
+    ? downloadUrlOrKey.slice(prefix.length)
+    : downloadUrlOrKey.replace(/^\/+/, '');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 /** Registers a storage key or `/api/storage/file/...` URL for automatic `DELETE` cleanup in `finally`. */
 export function trackStorageCleanup(ctx: SuiteContext, keyOrUrl: string, label?: string): void {
   const key = extractStorageKey(keyOrUrl);
   if (!key) return;
+  const deleteTarget = keyOrUrl.startsWith('/api/storage/file/') ? keyOrUrl : encodeURIComponent(key);
   ctx.trackCleanup(label ?? `storage:${key}`, async () => {
-    const res = await ctx.client.deleteStorageKey(key);
+    const res = await ctx.client.deleteStorageKey(deleteTarget);
     if (res.status !== 200 && res.status !== 204 && res.status !== 404 && res.status !== 410) {
       throw new Error(`DELETE /api/storage/file/${key} returned HTTP ${res.status}`);
     }

@@ -255,17 +255,17 @@ describe('resolveProductionApiKey & parseDotEnv', () => {
       ].join('\n')
     );
 
-    // 1. Default priority prefers PROD_PROBE > QA > PROBE in env
+    // 1. Default priority prefers PROD_PROBE > PROBE > QA in env
     expect(PRODUCTION_API_KEY_ENV_PRIORITY).toEqual([
       'EASYCONVERT_PROD_PROBE_API_KEY',
-      'EASYCONVERT_QA_API_KEY',
       'EASYCONVERT_PROBE_API_KEY',
+      'EASYCONVERT_QA_API_KEY',
     ]);
 
     const fromEnvTop = resolveProductionApiKey(undefined, {
       env: {
         EASYCONVERT_PROD_PROBE_API_KEY: 'top-env-val',
-        EASYCONVERT_QA_API_KEY: 'qa-env-val',
+        EASYCONVERT_PROBE_API_KEY: 'probe-env-val',
       },
       envFile: dotEnvFile,
     });
@@ -274,18 +274,18 @@ describe('resolveProductionApiKey & parseDotEnv', () => {
     const fromEnvSecond = resolveProductionApiKey(undefined, {
       env: {
         EASYCONVERT_PROD_PROBE_API_KEY: '   ',
-        EASYCONVERT_QA_API_KEY: 'qa-env-val',
+        EASYCONVERT_PROBE_API_KEY: 'probe-env-val',
       },
       envFile: dotEnvFile,
     });
-    expect(fromEnvSecond).toEqual({ apiKey: 'qa-env-val', source: 'env:EASYCONVERT_QA_API_KEY' });
+    expect(fromEnvSecond).toEqual({ apiKey: 'probe-env-val', source: 'env:EASYCONVERT_PROBE_API_KEY' });
 
     // 2. Falls back to .env in priority order when env vars are unset
     const fromDotEnv = resolveProductionApiKey(undefined, {
       env: {},
       envFile: dotEnvFile,
     });
-    expect(fromDotEnv).toEqual({ apiKey: 'qa-from-file', source: '.env:EASYCONVERT_QA_API_KEY' });
+    expect(fromDotEnv).toEqual({ apiKey: 'probe-from-file', source: '.env:EASYCONVERT_PROBE_API_KEY' });
 
     // 3. Explicit preferredEnv checks only that variable
     const fromPreferred = resolveProductionApiKey('CUSTOM_TEST_KEY', {
@@ -297,7 +297,7 @@ describe('resolveProductionApiKey & parseDotEnv', () => {
     // 4. Fails closed when missing (lists checked names only)
     const missingEnvFile = path.join(TEMP_ROOT, 'does-not-exist.env');
     expect(() => resolveProductionApiKey(undefined, { env: {}, envFile: missingEnvFile })).toThrow(
-      /EASYCONVERT_PROD_PROBE_API_KEY.*EASYCONVERT_QA_API_KEY.*EASYCONVERT_PROBE_API_KEY/
+      /EASYCONVERT_PROD_PROBE_API_KEY.*EASYCONVERT_PROBE_API_KEY.*EASYCONVERT_QA_API_KEY/
     );
     expect(() => resolveProductionApiKey('MISSING_ONLY_VAR', { env: {}, envFile: dotEnvFile })).toThrow(
       /MISSING_ONLY_VAR/

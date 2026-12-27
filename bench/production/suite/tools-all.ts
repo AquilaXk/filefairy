@@ -258,7 +258,8 @@ export async function runToolsSuite(parentCtx: SuiteContext): Promise<SuiteRunSu
         assertCond(res.status === 200, `watermark failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
         const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
         assertCond(pdf.pages === baseMultiInfo.pages, `Page count changed: ${pdf.pages}`);
-        assertCond(pdf.text.includes('QA-WM-2026'), `Watermark text missing in pdftotext output`);
+        // Diagonal 45-degree text extracts with inter-glyph line breaks in pdftotext; strip whitespace to verify full token.
+        assertCond(pdf.text.replace(/\s+/g, '').includes('QA-WM-2026'), `Watermark text missing in pdftotext output: "${pdf.text.slice(0, 120)}"`);
         return { httpStatus: res.status, validation: `pages=${pdf.pages}, textFound=QA-WM-2026` };
       })
     );
@@ -667,11 +668,12 @@ export async function runToolsSuite(parentCtx: SuiteContext): Promise<SuiteRunSu
 
         const done = await pollJobUntilTerminal(ctx, `/api/tools/jobs/${encodeURIComponent(jobId)}`);
         assertCond(done.status === 'completed', `Tool job ended with status=${done.status} (${JSON.stringify(done.body).slice(0, 200)})`);
-        const fileResult = done.body.result as { downloadUrl?: string; key?: string } | undefined;
-        assertCond(typeof fileResult?.downloadUrl === 'string', 'Completed tool job missing result.downloadUrl');
-        trackStorageCleanup(ctx, fileResult.downloadUrl);
+        const fileResult = done.body.result as { url?: string; downloadUrl?: string; key?: string } | undefined;
+        const resultUrl = fileResult?.url ?? fileResult?.downloadUrl;
+        assertCond(typeof resultUrl === 'string' && resultUrl.length > 0, `Completed tool job missing result.url (${JSON.stringify(done.body).slice(0, 200)})`);
+        trackStorageCleanup(ctx, resultUrl);
 
-        const dl = await ctx.client.download(fileResult.downloadUrl);
+        const dl = await ctx.client.download(resultUrl);
         assertCond(dl.status === 200, `Tool job output download failed: HTTP ${dl.status}`);
         const pdf = validatePdf(dl.body, { strictTools: ctx.strictTools });
         const expectedRot = ((baseMultiInfo.pageRot ?? 0) + 90) % 360;

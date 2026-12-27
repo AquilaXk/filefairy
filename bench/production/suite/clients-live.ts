@@ -633,11 +633,16 @@ export async function runClientsSuite(ctx: SuiteContext): Promise<SuiteRunSummar
       if (res.timedOut || res.exitCode !== 0) {
         throw new Error(`CLI ocr-languages failed (exit=${String(res.exitCode)}): ${res.stderr || res.stdout}`);
       }
-      const parsed = JSON.parse(res.stdout) as { success?: boolean; languages?: Array<{ code?: string }> };
+      const parsed = JSON.parse(res.stdout) as {
+        success?: boolean;
+        languages?: Array<{ code?: string; traineddata?: string; installed?: boolean }>;
+      };
       const languages = Array.isArray(parsed.languages) ? parsed.languages : [];
-      const hasEng = languages.some((lang) => lang?.code === 'eng');
-      if (parsed.success !== true || languages.length === 0 || !hasEng) {
-        throw new Error(`Expected non-empty OCR languages containing "eng", got count=${languages.length}`);
+      const eng = languages.find(
+        (lang) => lang?.traineddata === 'eng' || lang?.code === 'en' || lang?.code === 'eng'
+      );
+      if (parsed.success !== true || languages.length === 0 || !eng || eng.installed === false) {
+        throw new Error(`Expected non-empty OCR languages containing installed "eng", got count=${languages.length}`);
       }
       return {
         httpStatus: 200,

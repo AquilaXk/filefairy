@@ -24,7 +24,7 @@ Pass `--fetch-samples` to `full-run.ts` to run `--deep-only` (for `smoke` and `s
 The runner reads the API key in this priority order:
 
 1. Explicit `--api-key-env <VAR>` (checked in `process.env`, then repo `.env`).
-2. Default environment priority: `EASYCONVERT_PROD_PROBE_API_KEY`, then `EASYCONVERT_QA_API_KEY`, then `EASYCONVERT_PROBE_API_KEY`.
+2. Default environment priority: `EASYCONVERT_PROD_PROBE_API_KEY`, then `EASYCONVERT_PROBE_API_KEY`, then `EASYCONVERT_QA_API_KEY`.
 3. Repo `.env` fallback (parsed as plain text without shell execution) in the same priority order.
 
 If no key exists, the runner stops immediately and prints only the variable names it checked. It never logs or writes the key value to reports or child command arguments.

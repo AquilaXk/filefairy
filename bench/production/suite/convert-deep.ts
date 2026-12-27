@@ -216,6 +216,7 @@ export async function runConvertDeepSuite(parentCtx: SuiteContext): Promise<Suit
     );
 
     // 5. OCR tests (EN, KO, EN+KO -> PDF; JSON; hOCR; ALTO; invalid lang 400)
+    let ocrEnPdfBytes: Buffer | null = null;
     cases.push(
       await runCase(ctx, 'convert-deep', 'ocr-en-pdf', 'OCR eng -> searchable PDF verified via pdftotext', async () => {
         const form = new FormData();
@@ -225,6 +226,7 @@ export async function runConvertDeepSuite(parentCtx: SuiteContext): Promise<Suit
         const res = await governedCall(ctx, 2, () => ctx.client.postMultipart('/api/v1/convert?raw=true', form, { auth: true }));
         assertCond(res.status === 200, `OCR eng failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
         const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
+        ocrEnPdfBytes = res.body;
         const lower = pdf.text.toLowerCase();
         assertCond(
           lower.includes('committee') || lower.includes('report') || lower.includes('4471') || pdf.text.trim().length > 20,
@@ -263,25 +265,31 @@ export async function runConvertDeepSuite(parentCtx: SuiteContext): Promise<Suit
     );
 
     cases.push(
-      await runCase(ctx, 'convert-deep', 'ocr-json-hocr-alto', 'OCR outputs structured JSON, hOCR XML, and ALTO XML', async () => {
-        const runOcrTarget = async (target: 'json' | 'hocr' | 'alto') => {
+      await runCase(ctx, 'convert-deep', 'ocr-json-hocr-alto', 'OCR outputs structured JSON (PDF), hOCR XML, and ALTO XML', async () => {
+        const runOcrTarget = async (
+          input: { bytes: Buffer; mime: string; filename: string },
+          target: 'json' | 'hocr' | 'alto'
+        ) => {
           const form = new FormData();
-          form.set('file', bufferToBlob(ocrEnFixture.bytes, ocrEnMime), ocrEnFixture.filename);
+          form.set('file', bufferToBlob(input.bytes, input.mime), input.filename);
           form.set('targetFormat', target);
-          form.set('options', JSON.stringify({ ocrEnabled: true, ocrLanguage: 'eng' }));
+          form.set('options', JSON.stringify({ ocrEnabled: true, ocrLanguage: 'eng', ocrMode: 'force' }));
           const res = await governedCall(ctx, 2, () => ctx.client.postMultipart('/api/v1/convert?raw=true', form, { auth: true }));
           assertCond(res.status === 200, `OCR -> ${target} failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
           return res.body.toString('utf8');
         };
 
-        const jsonStr = await runOcrTarget('json');
+        // Structured OCR JSON is advertised for PDF sources (`pdf -> json`), while images support `hocr` and `alto`.
+        const pdfBytes = ocrEnPdfBytes ?? (await buildTextPdf(['OCR JSON structured target verification']));
+        const jsonStr = await runOcrTarget({ bytes: pdfBytes, mime: 'application/pdf', filename: 'ocr-source.pdf' }, 'json');
         const parsedJson = JSON.parse(jsonStr) as Record<string, unknown>;
         assertCond(parsedJson && typeof parsedJson === 'object', 'OCR JSON did not parse as object');
 
-        const hocrStr = await runOcrTarget('hocr');
+        const imgInput = { bytes: ocrEnFixture.bytes, mime: ocrEnMime, filename: ocrEnFixture.filename };
+        const hocrStr = await runOcrTarget(imgInput, 'hocr');
         assertCond(hocrStr.includes('ocr_page') && hocrStr.includes('ocrx_word'), 'hOCR missing ocr_page / ocrx_word markup');
 
-        const altoStr = await runOcrTarget('alto');
+        const altoStr = await runOcrTarget(imgInput, 'alto');
         assertCond(/<alto\b/i.test(altoStr) && /<String\b/i.test(altoStr), 'ALTO missing <alto> / <String> markup');
 
         return { httpStatus: 200, validation: `json=${jsonStr.length}B, hocr=${hocrStr.length}B, alto=${altoStr.length}B` };

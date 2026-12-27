@@ -206,7 +206,7 @@ export async function runPlatformSuite(parentCtx: SuiteContext): Promise<SuiteRu
 
     // 3. Sequential tasks pipeline
     cases.push(
-      await runCase(ctx, 'platform', 'jobs-sequential-tasks', 'POST /api/v1/jobs sequential tasks pipeline (PNG -> PDF -> rotate)', async () => {
+      await runCase(ctx, 'platform', 'jobs-sequential-tasks', 'POST /api/v1/jobs sequential tasks pipeline (PNG -> PDF -> thumbnail PNG)', async () => {
         const created = await governedCall(ctx, 2, () =>
           ctx.client.requestJson<{ jobId?: string }>({
             method: 'POST',
@@ -219,7 +219,7 @@ export async function runPlatformSuite(parentCtx: SuiteContext): Promise<SuiteRu
               tag: `${prefix}seq`,
               tasks: [
                 { operation: 'convert', targetFormat: 'pdf' },
-                { operation: 'pdf.rotate-pages', options: { rotate: { rotation: 90 } } },
+                { operation: 'thumbnail', targetFormat: 'png', options: { thumbnail: { width: 120, height: 120 } } },
               ],
             }),
           })
@@ -237,9 +237,9 @@ export async function runPlatformSuite(parentCtx: SuiteContext): Promise<SuiteRu
 
         const dl = await ctx.client.download(urls[0]);
         assertCond(dl.status === 200, `Download failed: HTTP ${dl.status}`);
-        const pdf = validatePdf(dl.body, { strictTools: ctx.strictTools });
-        assertCond(pdf.pageRot === 90, `Expected rotated PDF pageRot=90, got ${pdf.pageRot}`);
-        return { httpStatus: created.status, validation: `pages=${pdf.pages}, pageRot=${pdf.pageRot}` };
+        const img = validateImage(dl.body, 'png', ctx.strictTools);
+        assertCond(img.width <= 120 && img.height <= 120, `Expected <=120x120 thumbnail, got ${img.width}x${img.height}`);
+        return { httpStatus: created.status, validation: `${img.format} ${img.width}x${img.height}` };
       })
     );
 
@@ -261,7 +261,7 @@ export async function runPlatformSuite(parentCtx: SuiteContext): Promise<SuiteRu
                   pdf_a: { id: 'pdf_a', op: 'convert', input: 'src', targetFormat: 'pdf' },
                   pdf_b: { id: 'pdf_b', op: 'convert', input: 'src', targetFormat: 'pdf' },
                   merged: { id: 'merged', op: 'merge', inputs: ['pdf_a', 'pdf_b'], targetFormat: 'pdf' },
-                  out: { id: 'out', op: 'export.url', input: 'merged' },
+                  out: { id: 'out', op: 'export.internal', input: 'merged' },
                 },
               },
             }),
