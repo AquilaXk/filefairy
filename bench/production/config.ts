@@ -1,9 +1,126 @@
 /** Named limits of the production probe (docs/policy-decisions.md, entry 516). */
+import fs from 'node:fs';
+import path from 'node:path';
 import { RAW_CAMERA_FORMATS } from '../../src/lib/conversions/raw-formats';
 
 export const PRODUCTION_BASE_URL = 'https://convert.aquilaxk.site';
 /** The only environment variable that carries the probe's API key. A GitHub secret of the same name feeds it in CI. */
 export const API_KEY_ENV = 'EASYCONVERT_PROD_PROBE_API_KEY';
+
+/** Priority order of API key env vars checked by `resolveProductionApiKey` when no explicit var is given. */
+export const PRODUCTION_API_KEY_ENV_PRIORITY = [
+  API_KEY_ENV,
+  'EASYCONVERT_PROBE_API_KEY',
+  'EASYCONVERT_QA_API_KEY',
+] as const;
+
+export interface ResolvedApiKey {
+  readonly apiKey: string;
+  readonly source: string;
+}
+
+const ENV_LINE_RE = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+
+function stripEnvValueQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed
+      .slice(1, -1)
+      .replace(/\\n/g, '\n')
+      .replace(/\\r/g, '\r')
+      .replace(/\\t/g, '\t')
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\');
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1);
+  }
+  const commentIdx = trimmed.indexOf(' #');
+  return (commentIdx >= 0 ? trimmed.slice(0, commentIdx) : trimmed).trim();
+}
+
+/** Safely parses `KEY=VALUE` lines from a `.env` file without executing shell commands. */
+export function parseDotEnv(content: string): Record<string, string> {
+  const entries: Record<string, string> = {};
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line === '' || line.startsWith('#')) continue;
+    const match = ENV_LINE_RE.exec(line);
+    if (!match) continue;
+    entries[match[1]] = stripEnvValueQuotes(match[2]);
+  }
+  return entries;
+}
+
+function primaryCheckoutEnvFile(repoRoot: string): string | null {
+  const gitMarker = path.join(repoRoot, '.git');
+  try {
+    if (!fs.existsSync(gitMarker) || !fs.statSync(gitMarker).isFile()) return null;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(gitMarker, 'utf8'));
+    if (!match?.[1]) return null;
+    const gitDir = path.resolve(repoRoot, match[1].trim());
+    if (path.basename(path.dirname(gitDir)) !== 'worktrees') return null;
+    const commonGitDir = path.dirname(path.dirname(gitDir));
+    return path.join(path.dirname(commonGitDir), '.env');
+  } catch {
+    return null;
+  }
+}
+
+function candidateEnvFiles(explicitFile?: string): string[] {
+  if (explicitFile !== undefined) return [explicitFile];
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  const candidates: string[] = [];
+  const add = (file: string | null): void => {
+    if (file !== null && !candidates.includes(file)) candidates.push(file);
+  };
+  add(path.join(repoRoot, '.env'));
+  add(path.resolve(process.cwd(), '.env'));
+  add(primaryCheckoutEnvFile(repoRoot));
+  return candidates;
+}
+
+/**
+ * Resolves the production API key without printing or logging its value:
+ * 1. Checks `process.env[preferredEnv]` (if given), else `EASYCONVERT_PROD_PROBE_API_KEY`, `EASYCONVERT_QA_API_KEY`, `EASYCONVERT_PROBE_API_KEY`.
+ * 2. Falls back to reading `<repo>/.env` safely (pure text parser, no shell execution) for those same keys in priority order.
+ * 3. Fails closed with a clear error naming only the checked variable names when none is set.
+ */
+export function resolveProductionApiKey(
+  preferredEnv?: string,
+  options?: { env?: Readonly<Record<string, string | undefined>>; envFile?: string }
+): ResolvedApiKey {
+  const env = options?.env ?? process.env;
+  const preferred = preferredEnv?.trim();
+  const names: string[] = preferred && preferred.length > 0 ? [preferred] : [...PRODUCTION_API_KEY_ENV_PRIORITY];
+
+  for (const name of names) {
+    const value = env[name]?.trim();
+    if (value) {
+      return { apiKey: value, source: `env:${name}` };
+    }
+  }
+
+  for (const envFile of candidateEnvFiles(options?.envFile)) {
+    if (!fs.existsSync(envFile)) continue;
+    let parsed: Record<string, string>;
+    try {
+      parsed = parseDotEnv(fs.readFileSync(envFile, 'utf8'));
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const value = parsed[name]?.trim();
+      if (value) {
+        return { apiKey: value, source: `.env:${name}` };
+      }
+    }
+  }
+
+  throw new Error(
+    `No production API key found. Checked environment and .env for: ${names.join(', ')}.`
+  );
+}
 
 export type ProbeMode = 'daily' | 'weekly' | 'manual';
 

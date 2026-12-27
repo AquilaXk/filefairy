@@ -1,0 +1,288 @@
+{
+  "schema": 1,
+  "internet": [
+    {
+      "id": "deep-exif-jpeg",
+      "filename": "exif-gps-orientation.jpg",
+      "format": "jpg",
+      "scenario": "exif-jpeg",
+      "url": "https://raw.githubusercontent.com/apache/tika/67c71c1e8724d951ff2190a8f5e9940fcb825a0b/tika-parsers/tika-parsers-standard/tika-parsers-standard-modules/tika-parser-image-module/src/test/resources/test-documents/testJPEG_GEO_2.jpg",
+      "sha256": "385765e0b2c5846b950c7aff8c4aad38b47193f6e90042f933025e6b07665c34",
+      "bytes": 20844,
+      "license": "Apache-2.0",
+      "source": "apache/tika @ 67c71c1e8724 (testJPEG_GEO_2.jpg)",
+      "description": "Real Nexus S JPEG photograph containing EXIF camera metadata, Orientation tag, DateTimeOriginal, and GPS coordinates",
+      "verifiedWith": "exiftool: Make=google, Model=Nexus S, Orientation=Horizontal (normal), GPS=51.57576N 1.56789W"
+    },
+    {
+      "id": "deep-animated-gif",
+      "filename": "animated-31f.gif",
+      "format": "gif",
+      "scenario": "animated-gif",
+      "url": "https://raw.githubusercontent.com/python-pillow/Pillow/c618d56cd15a1c4ae79306462851f2850af16ac4/Tests/images/chi.gif",
+      "sha256": "4d036f172c9f7cf6ad076e8f1af5dba85425e6f8ac97fa5db280ad67239a54e6",
+      "bytes": 85539,
+      "license": "MIT-CMU",
+      "source": "python-pillow/Pillow @ c618d56cd15a (Tests/images/chi.gif)",
+      "description": "Real 31-frame 320x240 animated GIF",
+      "verifiedWith": "identify: 31 frames, 320x240 GIF 8-bit sRGB"
+    },
+    {
+      "id": "deep-animated-webp",
+      "filename": "animated-42f.webp",
+      "format": "webp",
+      "scenario": "animated-webp",
+      "url": "https://raw.githubusercontent.com/python-pillow/Pillow/c618d56cd15a1c4ae79306462851f2850af16ac4/Tests/images/iss634.webp",
+      "sha256": "e000f2c68d1dcbe0cb9b399e6f67031e624f9f1769950efad94e45596cf96f19",
+      "bytes": 207838,
+      "license": "MIT-CMU",
+      "source": "python-pillow/Pillow @ c618d56cd15a (Tests/images/iss634.webp)",
+      "description": "Real 42-frame 245x245 animated WebP with VP8X Animation flag and ANMF frames",
+      "verifiedWith": "webpinfo: VP8X Animation=1, Canvas 245x245, 42 ANMF chunks"
+    },
+    {
+      "id": "deep-alac-m4a",
+      "filename": "alac-stereo.m4a",
+      "format": "alac",
+      "scenario": "alac-m4a",
+      "url": "https://fate-suite.ffmpeg.org/lossless-audio/inside.m4a",
+      "sha256": "882dd6d3636175459564df1be2c17719bf0df3d5842ff3a03c59f8a32774bf0b",
+      "bytes": 1375593,
+      "license": "LGPL-2.1+",
+      "source": "FFmpeg FATE test suite (lossless-audio/inside.m4a)",
+      "description": "Real Apple Lossless Audio Codec (ALAC) 44.1 kHz stereo M4A audio track (11.89 s)",
+      "verifiedWith": "ffprobe: codec_name=alac, 44100 Hz, 2 channels, 11.89 s"
+    },
+    {
+      "id": "deep-ultrahdr-jpg",
+      "filename": "ultrahdr-gainmap.jpg",
+      "format": "ultrahdr",
+      "scenario": "ultrahdr-jpg",
+      "url": "https://raw.githubusercontent.com/python-pillow/Pillow/c618d56cd15a1c4ae79306462851f2850af16ac4/Tests/images/ultrahdr.jpg",
+      "sha256": "50f8cdfc216b5b760b07f99a5a8cb17a2960a7e4bd1b4f9eeb2cc84e9a16a693",
+      "bytes": 48197,
+      "license": "MIT-CMU",
+      "source": "python-pillow/Pillow @ c618d56cd15a (Tests/images/ultrahdr.jpg)",
+      "description": "Real Ultra HDR JPEG carrying XMP hdrgm 1.0 metadata, GContainer Primary+GainMap directory, and MPF 2-image gain map",
+      "verifiedWith": "exiftool: XMP-hdrgm:Version=1.0, XMP-GContainer Semantic=Primary, GainMap, MPF NumberOfImages=2"
+    },
+    {
+      "id": "deep-pdfa-2b",
+      "filename": "verapdf-pdfa-2b.pdf",
+      "format": "pdfa",
+      "scenario": "pdfa-2b",
+      "url": "https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-2b/6.2%20Graphics/6.2.4.4%20Separation%20and%20DeviceN%20colour%20spaces/veraPDF%20test%20suite%206-2-4-4-t02-pass-a.pdf",
+      "sha256": "a5bd28bbb4952540e7e2f6b3ebcb5ecc080cc2ddafeefc0db5830d595530c8df",
+      "bytes": 393545,
+      "license": "MPL-2.0",
+      "source": "veraPDF/veraPDF-corpus @ bb75f4f0073d (6-2-4-4-t02-pass-a.pdf)",
+      "description": "Passing PDF/A-2b reference document from the veraPDF validation corpus",
+      "verifiedWith": "pdfinfo + exiftool + qpdf: PDF 1.7, 1 page, XMP-pdfaid Part=2 Conformance=B"
+    },
+    {
+      "id": "deep-pdfa-3b",
+      "filename": "verapdf-pdfa-3b.pdf",
+      "format": "pdfa",
+      "scenario": "pdfa-3b",
+      "url": "https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/bb75f4f0073d9350dfd058c0162a367e6fadf25e/PDF_A-3b/6.8%20Embedded%20files/veraPDF%20test%20suite%206-8-t02-pass-c.pdf",
+      "sha256": "55c7cf316f78726f83c8a8545ff9a9be7d8628a47867aebec7bf4841d6cdb0dc",
+      "bytes": 164656,
+      "license": "MPL-2.0",
+      "source": "veraPDF/veraPDF-corpus @ bb75f4f0073d (6-8-t02-pass-c.pdf)",
+      "description": "Passing PDF/A-3b reference document with embedded file from the veraPDF validation corpus",
+      "verifiedWith": "pdfinfo + exiftool + qpdf: PDF 1.7, 1 page, XMP-pdfaid Part=3 Conformance=B"
+    },
+    {
+      "id": "deep-ocr-en-scan",
+      "filename": "ocr-en-phototest.tif",
+      "format": "tiff",
+      "scenario": "ocr-en-scan",
+      "url": "https://raw.githubusercontent.com/tesseract-ocr/test/232ff181c66516116ec0e84c4963f70de15050fd/testing/phototest.tif",
+      "sha256": "d2241a1eb6d6cd2eb6544b8e228c2862c852b7467d16ed636caa32179b780692",
+      "bytes": 38668,
+      "license": "Apache-2.0",
+      "source": "tesseract-ocr/test @ 232ff181c665 (testing/phototest.tif)",
+      "description": "Standard Tesseract English 1-bit bilevel scanned text image for OCR verification",
+      "verifiedWith": "identify + tesseract -l eng: 640x480 1-bit TIFF, extracts 'This is a lot of 12 point text to test the ocr code'"
+    },
+    {
+      "id": "deep-ocr-ko-scan",
+      "filename": "ocr-ko-roadsign.png",
+      "format": "png",
+      "scenario": "ocr-ko-scan",
+      "url": "https://raw.githubusercontent.com/JaidedAI/EasyOCR/2f77e2e8125d666af859a57d49014731ecbf40c6/examples/korean.png",
+      "sha256": "702c3dcc04ac968ea023aee6466d201fe98ec313b84c68de85e1a5e70888998e",
+      "bytes": 225531,
+      "license": "Apache-2.0",
+      "source": "JaidedAI/EasyOCR @ 2f77e2e8125d (examples/korean.png)",
+      "description": "Real-world Korean+English road sign photograph ('서울 / 평양 / Seoul / Pyeongyang / 56Km / 205Km') for Korean OCR verification",
+      "verifiedWith": "identify + visual inspection: 629x420 8-bit sRGB PNG with crisp Hangul and Latin signage"
+    },
+    {
+      "id": "deep-multitrack-video",
+      "filename": "multitrack-ass-subtitles.mkv",
+      "format": "mkv",
+      "scenario": "multitrack-video",
+      "url": "https://raw.githubusercontent.com/androidx/media/c2ad13e8f34b72c4b4bf63bfa0af811e0f129e14/libraries/test_data/src/test/assets/media/mkv/sample_with_ass_subtitles.mkv",
+      "sha256": "c031e8bab37cda0e759b2aa7a8113a423432ce9e86c6465890926008e73d3b65",
+      "bytes": 109804,
+      "license": "Apache-2.0",
+      "source": "androidx/media @ c2ad13e8f34b (sample_with_ass_subtitles.mkv)",
+      "description": "Multi-track Matroska video with H.264 720p video, AC-3 audio, and embedded ASS subtitle stream",
+      "verifiedWith": "ffprobe + ffmpeg decode: 3 streams (h264 1080x720, ac3 1ch, ass subtitle), 1.14 s"
+    },
+    {
+      "id": "deep-real-man",
+      "filename": "bsdtar.man",
+      "format": "man",
+      "scenario": "real-man",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/2d3a853910193791ca11e71784542603e17f4924/tar/bsdtar.1",
+      "sha256": "a939cbd8477ade83fa0aec41c7fdea9dafd8109d43dcd4f0b77fc9b5ed28f4b5",
+      "bytes": 42560,
+      "license": "BSD-2-Clause",
+      "source": "libarchive/libarchive @ 2d3a85391019 (tar/bsdtar.1)",
+      "description": "Real mdoc/troff UNIX manual page for bsdtar",
+      "verifiedWith": "troff/mdoc macros (.Dd, .Dt, .Sh) verified, 42,560 bytes"
+    },
+    {
+      "id": "deep-real-log",
+      "filename": "tree-construction.log",
+      "format": "log",
+      "scenario": "real-log",
+      "url": "https://raw.githubusercontent.com/biopython/biopython/a8186738bec5b9ef488a0e2b014f45f231c270a9/Tests/TreeConstruction/test.log",
+      "sha256": "591c55f813924d4697f1ccda740f936f44da08ee135071b6285d826709daf4a7",
+      "bytes": 1504,
+      "license": "BSD-3-Clause",
+      "source": "biopython/biopython @ a8186738bec5 (Tests/TreeConstruction/test.log)",
+      "description": "Real Python logging output file (INFO:root entries) from Biopython test suite",
+      "verifiedWith": "UTF-8 structured log text (INFO:root entries), 1,504 bytes"
+    },
+    {
+      "id": "deep-real-tab",
+      "filename": "blast-mirna.tab",
+      "format": "tab",
+      "scenario": "real-tab",
+      "url": "https://raw.githubusercontent.com/biopython/biopython/a8186738bec5b9ef488a0e2b014f45f231c270a9/Tests/Blast/mirna.tab",
+      "sha256": "959bcda8f8492c4a7bf8a40e07c7c781d99b2bbccb8f3b83346c8137d7f9f9d1",
+      "bytes": 20642,
+      "license": "BSD-3-Clause",
+      "source": "biopython/biopython @ a8186738bec5 (Tests/Blast/mirna.tab)",
+      "description": "Real 12-column tab-separated BLAST alignment table (100 data rows) from Biopython test suite",
+      "verifiedWith": "Tab-delimited rows (12 columns x 100 rows), 20,642 bytes"
+    }
+  ],
+  "generated": [
+    {
+      "id": "gen-encrypted-user-pw-pdf",
+      "filename": "encrypted-user-pw.pdf",
+      "format": "pdf",
+      "scenario": "encrypted-user-pw-pdf",
+      "generator": "encrypted-pdf",
+      "description": "AES-256 encrypted PDF with non-empty user and owner passwords for PDF unlock/protect verification",
+      "params": {
+        "userPassword": "FileFairyTest2026!",
+        "ownerPassword": "FileFairyOwner2026!",
+        "encryptionBits": 256
+      }
+    },
+    {
+      "id": "gen-encrypted-archive-zip",
+      "filename": "encrypted-archive.zip",
+      "format": "zip",
+      "scenario": "encrypted-archive-zip",
+      "generator": "encrypted-zip",
+      "description": "Password-protected multi-file ZIP archive for archive-extract and archive-inspect verification",
+      "params": {
+        "password": "FileFairyZip2026!",
+        "entries": 2
+      }
+    },
+    {
+      "id": "gen-encrypted-archive-7z",
+      "filename": "encrypted-archive.7z",
+      "format": "7z",
+      "scenario": "encrypted-archive-7z",
+      "generator": "encrypted-7z",
+      "description": "Password-protected multi-file 7z archive for archive-extract and archive-inspect verification",
+      "params": {
+        "password": "FileFairyZip2026!",
+        "entries": 2
+      }
+    },
+    {
+      "id": "gen-redact-target-pdf",
+      "filename": "redact-target.pdf",
+      "format": "pdf",
+      "scenario": "redact-target-pdf",
+      "generator": "redact-target-pdf",
+      "description": "3-page PDF carrying known searchable sensitive tokens on every page for redact-pdf verification",
+      "params": {
+        "pages": 3,
+        "token": "CONFIDENTIAL-QA-TOKEN-9941",
+        "email": "qa.secret@example.test"
+      }
+    },
+    {
+      "id": "gen-multipage-3p-pdf",
+      "filename": "multipage-3p.pdf",
+      "format": "pdf",
+      "scenario": "multipage-3p-pdf",
+      "generator": "multipage-3p-pdf",
+      "description": "Clean 3-page PDF with distinct per-page text markers for merge/split/rotate/extract/delete/reorder/watermark/sign PDF operations",
+      "params": {
+        "pages": 3,
+        "page1": "PAGE_ONE_ALPHA",
+        "page2": "PAGE_TWO_BETA",
+        "page3": "PAGE_THREE_GAMMA"
+      }
+    },
+    {
+      "id": "gen-adversarial-empty-png",
+      "filename": "adversarial-empty.png",
+      "format": "png",
+      "scenario": "adversarial-empty-png",
+      "generator": "empty-file",
+      "description": "Zero-byte PNG file to verify fail-closed empty input rejection",
+      "params": {
+        "bytes": 0
+      }
+    },
+    {
+      "id": "gen-adversarial-spoof-png-as-pdf",
+      "filename": "adversarial-spoof-png-as-pdf.pdf",
+      "format": "pdf",
+      "scenario": "adversarial-spoof-png-as-pdf",
+      "generator": "spoof-png-as-pdf",
+      "description": "Valid 1x1 PNG bytes disguised with a .pdf extension to verify magic-byte validation",
+      "params": {
+        "actualFormat": "png",
+        "claimedExtension": "pdf"
+      }
+    },
+    {
+      "id": "gen-adversarial-spoof-html-as-png",
+      "filename": "adversarial-spoof-html-as-png.png",
+      "format": "png",
+      "scenario": "adversarial-spoof-html-as-png",
+      "generator": "spoof-html-as-png",
+      "description": "HTML markup bytes disguised with a .png extension to verify magic-byte validation",
+      "params": {
+        "actualFormat": "html",
+        "claimedExtension": "png"
+      }
+    },
+    {
+      "id": "gen-adversarial-pixel-bomb-png",
+      "filename": "adversarial-pixel-bomb.png",
+      "format": "png",
+      "scenario": "adversarial-pixel-bomb-png",
+      "generator": "pixel-bomb-png",
+      "description": "Tiny valid-CRC PNG whose IHDR declares 50000x50000 (2.5 billion pixels) to verify pixel-limit refusal",
+      "params": {
+        "width": 50000,
+        "height": 50000,
+        "pixels": 2500000000
+      }
+    }
+  ]
+}
