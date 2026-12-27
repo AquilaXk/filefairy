@@ -35,7 +35,7 @@ function engineSpec(): OcrWorkerSpec {
 async function warmedWorkers(): Promise<number> {
   const spec = engineSpec();
   const pool = getSharedOcrWorkerPool();
-  const wanted = Math.min(OCR_BAND_MAX_BANDS, os.availableParallelism(), OCR_POOL_MAX_WORKERS_PER_KEY);
+  const wanted = Math.min(OCR_BAND_MAX_BANDS, os.availableParallelism(), OCR_POOL_MAX_WORKERS_PER_KEY, 9 / 3);
   await recognizePage(scan, 'eng');
   const deadline = Date.now() + WORKERS_READY_TIMEOUT_MS;
   while (pool.idleWorkers(spec) < wanted && Date.now() < deadline) {

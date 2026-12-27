@@ -46,6 +46,12 @@ const DESKEW_MIN_POINTS = 50;
 const DEGREES_TO_RADIANS = Math.PI / 180;
 /** Candidate angles are rounded to 1e-4 degree so that repeated additions of a step do not drift. */
 const DEGREE_PRECISION = 1e4;
+/** 16-bit signed fixed-point scale for fast integer row projection without per-point float rounding. */
+const PROJECTION_FIXED_SHIFT = 16;
+const PROJECTION_FIXED_SCALE = 1 << PROJECTION_FIXED_SHIFT;
+const PROJECTION_FIXED_HALF = PROJECTION_FIXED_SCALE >> 1;
+/** Maximum point radius where `(y * cFix + x * sFix + half)` stays strictly inside signed 32-bit integer range. */
+const PROJECTION_FIXED_MAX_RADIUS = 16_000;
 
 function assertBinary(binary: Uint8Array, width: number, height: number): void {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
@@ -194,11 +200,22 @@ function projectionScore(points: InkPoints, degrees: number, counts: Uint32Array
   const sin = Math.sin(radians);
   const { xs, ys, radius, count } = points;
   counts.fill(0);
-  for (let i = 0; i < count; i += stride) {
-    counts[Math.round(ys[i] * cos + xs[i] * sin) + radius]++;
+  if (radius <= PROJECTION_FIXED_MAX_RADIUS) {
+    const cFix = Math.round(cos * PROJECTION_FIXED_SCALE);
+    const sFix = Math.round(sin * PROJECTION_FIXED_SCALE);
+    for (let i = 0; i < count; i += stride) {
+      counts[((ys[i] * cFix + xs[i] * sFix + PROJECTION_FIXED_HALF) >> PROJECTION_FIXED_SHIFT) + radius]++;
+    }
+  } else {
+    for (let i = 0; i < count; i += stride) {
+      counts[Math.round(ys[i] * cos + xs[i] * sin) + radius]++;
+    }
   }
   let score = 0;
-  for (let i = 0; i < counts.length; i++) score += counts[i] * counts[i];
+  for (let i = 0; i < counts.length; i++) {
+    const c = counts[i];
+    score += c * c;
+  }
   return score;
 }
 

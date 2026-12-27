@@ -1,6 +1,8 @@
+import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   OcrWorkerPool,
+  resolveLstmCorePath,
   type OcrPooledWorker,
   type OcrWorkerHealth,
   type OcrWorkerPoolOptions,
@@ -121,5 +123,27 @@ describe('warm', () => {
     pool.failStarts = false;
     await expect(job(pool)).resolves.toMatchObject({ data: { text: 'x' } });
     expect(pool.created).toBe(1);
+  });
+
+  it('registers warmed 0-job workers as idle without RSS eviction or burning their job budget', async () => {
+    const pool = makePool({
+      maxWorkersPerKey: 3,
+      maxWorkersTotal: 3,
+      maxJobsPerWorker: 1,
+      maxRssMb: 512,
+      readRssMb: () => 2048,
+    });
+    pool.warm(spec, 3);
+    await settle();
+    expect(pool.created).toBe(3);
+    expect(pool.idleWorkers(spec)).toBe(3);
+  });
+
+  it('resolves an existing local LSTM-only tesseract.js-core loader and sibling wasm binary', async () => {
+    const corePath = await resolveLstmCorePath();
+    expect(corePath).not.toBeNull();
+    expect(corePath).toMatch(/tesseract-core-(?:relaxedsimd-|simd-)?lstm\.js$/);
+    expect(fs.existsSync(corePath as string)).toBe(true);
+    expect(fs.existsSync((corePath as string).replace(/\.js$/, '.wasm'))).toBe(true);
   });
 });

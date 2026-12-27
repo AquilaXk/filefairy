@@ -117,6 +117,22 @@ describe('planPngPassthrough on a well-formed PNG', () => {
     const withKey = png([ihdr(WIDTH, HEIGHT, 8, COLOR_GRAY), chunk('tRNS', Buffer.from([0, 0])), rows(WIDTH), chunk('IEND')]);
     expect(planPngPassthrough(withKey)).toBeNull();
   });
+
+  it('skips redundant IDAT inflate on confirmed non-bitonal 8-bit gray PNGs while keeping CCITT G4 for 1-bit gray', () => {
+    const grayIdat = zlib.deflateSync(scanlines(WIDTH, HEIGHT));
+    const grayPng = png([ihdr(WIDTH, HEIGHT, 8, COLOR_GRAY), chunk('IDAT', grayIdat), chunk('IEND')]);
+    const full = planPngPassthrough(grayPng);
+    const skipped = planPngPassthrough(grayPng, { skipBitonalProbe: true });
+    expect(skipped).toEqual(full);
+    expect(skipped?.encoding).toBe('flate-predictor');
+
+    // A 1-bit grayscale PNG still evaluates CCITT G4 even if skipBitonalProbe is set.
+    const bitonalRows = Buffer.alloc((8 + 1) * 64);
+    for (let y = 0; y < 64; y++) bitonalRows.fill(0xff, y * 9 + 1, (y + 1) * 9);
+    const bitonalPng = png([ihdr(64, 64, 1, COLOR_GRAY), chunk('IDAT', zlib.deflateSync(bitonalRows)), chunk('IEND')]);
+    const bitonalPlan = planPngPassthrough(bitonalPng, { skipBitonalProbe: true });
+    expect(bitonalPlan?.encoding).toBe('ccitt-g4');
+  });
 });
 
 describe('planPngPassthrough on a malformed PNG', () => {

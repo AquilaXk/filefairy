@@ -147,11 +147,20 @@ function clusterRuleBands(raw: RuleBand[]): RuleBand[] {
   return merged;
 }
 
-function findHorizontalRules(v: PnmView): RuleBand[] {
+function findHorizontalRules(v: PnmView, rowInkProfile?: Uint32Array): RuleBand[] {
   const minRun = Math.max(MIN_H_RULE_PX, (v.width * MIN_H_RULE_WIDTH_SHARE) | 0);
   if (v.width < minRun) return [];
+  const useProfile = rowInkProfile !== undefined && rowInkProfile.length === v.height;
+  if (useProfile) {
+    let qualifying = 0;
+    for (let y = 0; y < v.height; y++) {
+      if (rowInkProfile[y] >= minRun && ++qualifying >= MIN_H_RULES) break;
+    }
+    if (qualifying < MIN_H_RULES) return [];
+  }
   const raw: RuleBand[] = [];
   for (let y = 0; y < v.height; y++) {
+    if (useProfile && rowInkProfile[y] < minRun) continue;
     let runStart = -1;
     let bestStart = 0;
     let bestEnd = 0;
@@ -299,10 +308,14 @@ function hasDroppedCell(cells: GridCells): boolean {
  * in which at least 25% of non-rule character ink lies outside `lineBlocks` (in `pnmImage` pixels), or
  * in which one cell has 40% or more of its own ink (at least 40 pixels of it) outside them.
  */
-export function hasUncoveredRuledTableInk(pnmImage: Uint8Array, lineBlocks: readonly OcrLineBlock[]): boolean {
+export function hasUncoveredRuledTableInk(
+  pnmImage: Uint8Array,
+  lineBlocks: readonly OcrLineBlock[],
+  rowInkProfile?: Uint32Array
+): boolean {
   const view = parsePnmView(pnmImage);
   if (!view) return false;
-  const hRules = findHorizontalRules(view);
+  const hRules = findHorizontalRules(view, rowInkProfile);
   if (hRules.length < MIN_H_RULES) return false;
   const grid: GridBounds = {
     top: hRules[0].pos,

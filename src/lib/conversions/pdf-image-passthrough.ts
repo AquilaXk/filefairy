@@ -268,7 +268,15 @@ export function hasPngSignature(bytes: Uint8Array): boolean {
   return bytes.length >= PNG_SIGNATURE.length && Buffer.from(bytes.subarray(0, PNG_SIGNATURE.length)).equals(PNG_SIGNATURE);
 }
 
-export function planPngPassthrough(png: Uint8Array): PdfImagePlan | null {
+export interface PngPassthroughOptions {
+  /**
+   * Caller already decoded the exact 8-bit grayscale PNG pixels and confirmed they are not bitonal,
+   * so redundant IDAT inflate and scanline bitonal probing for CCITT G4 re-encoding can be skipped.
+   */
+  skipBitonalProbe?: boolean;
+}
+
+export function planPngPassthrough(png: Uint8Array, options?: PngPassthroughOptions): PdfImagePlan | null {
   const { header, palette, icc, hasTransparency, data } = readChunks(png);
   assertInputPixels(header.width, header.height);
   if (header.interlace !== PNG_INTERLACE_NONE || hasTransparency) return null;
@@ -280,10 +288,17 @@ export function planPngPassthrough(png: Uint8Array): PdfImagePlan | null {
   if (expected > MAX_STREAM_INFLATE_BYTES) return null;
 
   const stream = data.length === 1 ? data[0] : Buffer.concat(data);
-  // The decoder of the PDF reads exactly the rows the header declares, so a stream of any other length is a lie.
-  const rows = inflateBounded(stream, { label: 'PNG image data', format: 'zlib', expectedLength: expected });
-  for (let y = 0; y < header.height; y++) {
-    if (rows[y * (rowBytes + 1)] > PNG_MAX_FILTER_TYPE) throw malformed(`row ${y} has filter type ${rows[y * (rowBytes + 1)]}`);
+  const skipInflate =
+    options?.skipBitonalProbe === true &&
+    header.colorType === COLOR_GRAY &&
+    header.bitDepth === BITS_PER_BYTE;
+  let rows: Buffer | null = null;
+  if (!skipInflate) {
+    // The decoder of the PDF reads exactly the rows the header declares, so a stream of any other length is a lie.
+    rows = inflateBounded(stream, { label: 'PNG image data', format: 'zlib', expectedLength: expected });
+    for (let y = 0; y < header.height; y++) {
+      if (rows[y * (rowBytes + 1)] > PNG_MAX_FILTER_TYPE) throw malformed(`row ${y} has filter type ${rows[y * (rowBytes + 1)]}`);
+    }
   }
 
   let colorSpace: ColorSpace = { kind: header.colorType === COLOR_RGB ? 'rgb' : 'gray' };
@@ -305,7 +320,7 @@ export function planPngPassthrough(png: Uint8Array): PdfImagePlan | null {
     colorSpace,
     ...(profile === null ? {} : { icc: profile }),
   };
-  if (header.colorType === COLOR_GRAY && (header.bitDepth === 1 || header.bitDepth === BITS_PER_BYTE)) {
+  if (rows !== null && header.colorType === COLOR_GRAY && (header.bitDepth === 1 || header.bitDepth === BITS_PER_BYTE)) {
     const raster = bitonalRaster(rows, header, rowBytes);
     const g4 = raster === null ? null : encodeCcittG4({ width: header.width, height: header.height, data: raster }, stream.length - 1);
     if (g4 !== null) {

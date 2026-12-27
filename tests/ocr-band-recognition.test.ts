@@ -44,7 +44,7 @@ function engineSpec(): OcrWorkerSpec {
 async function warmedWorkers(): Promise<number> {
   const spec = engineSpec();
   const pool = getSharedOcrWorkerPool();
-  const wanted = Math.min(OCR_BAND_MAX_BANDS, os.availableParallelism(), OCR_POOL_MAX_WORKERS_PER_KEY);
+  const wanted = Math.min(OCR_BAND_MAX_BANDS, os.availableParallelism(), OCR_POOL_MAX_WORKERS_PER_KEY, 9 / 3);
   await recognizePage(scan, 'eng');
   const deadline = Date.now() + WORKERS_READY_TIMEOUT_MS;
   while (pool.idleWorkers(spec) < wanted && Date.now() < deadline) {
@@ -168,8 +168,30 @@ describe('a page read in bands', () => {
       const page = await recognizePage(scan, 'eng');
       expect(page.preparation?.bands).toBe(1);
       expect(run).toHaveBeenCalledTimes(1);
-      const wanted = Math.min(OCR_BAND_MAX_BANDS, os.availableParallelism(), OCR_POOL_MAX_WORKERS_PER_KEY);
+      const wanted = Math.min(OCR_BAND_MAX_BANDS, os.availableParallelism(), OCR_POOL_MAX_WORKERS_PER_KEY, 9 / 3);
       expect(warm).toHaveBeenCalledExactlyOnceWith(spec, wanted);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  oracleTest(
+    'warms up to the full planned band count when two workers are idle on a three-band page',
+    ['tesseract'],
+    async (ctx) => {
+      if (os.availableParallelism() < 3) {
+        // skip-ok: requires at least 3 CPUs so scan.png plans 3 bands.
+        ctx.skip();
+        return;
+      }
+      const spec = engineSpec();
+      const pool = getSharedOcrWorkerPool();
+      vi.spyOn(pool, 'idleWorkers').mockReturnValue(2);
+      const warm = vi.spyOn(pool, 'warm').mockImplementation(() => undefined);
+      const run = vi.spyOn(pool, 'run');
+      const page = await recognizePage(scan, 'eng');
+      expect(page.preparation?.bands).toBe(2);
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(warm).toHaveBeenCalledExactlyOnceWith(spec, 3);
     },
     TEST_TIMEOUT_MS
   );

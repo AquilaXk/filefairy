@@ -60,7 +60,7 @@ import {
   type OcrOrientation,
 } from './ocr-osd';
 import { resolveImageDpi } from './ocr-dpi';
-import { hasPngSignature, planPngPassthrough } from './pdf-image-passthrough';
+import { hasPngSignature, planPngPassthrough, type PngPassthroughOptions } from './pdf-image-passthrough';
 import {
   calibrateOcrResult,
   characterWeightedConfidence,
@@ -407,6 +407,8 @@ export interface RecognizedPage {
     unevenBackground: number;
     /** Engine runs the reading took: 1 for a page read whole, more for a page read in bands. */
     bands: number;
+    /** Whether the decoded 8-bit grayscale source page was bitonal, when already inspected during preprocessing. */
+    sourceBitonal?: boolean;
   };
 }
 
@@ -1040,7 +1042,8 @@ async function readPreparedPage(
           prepared.geometry
         ));
         const uncoveredRuledTable =
-          attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, lineBlocks);
+          attempt.onnxSecondReading !== undefined &&
+          hasUncoveredRuledTableInk(ocrInput, lineBlocks, prepared.ink?.profile.rows);
         return {
           page: withPreparation(
             { result, enginePath: resolveOcrEnginePath(enginePath, 'wasm') },
@@ -1092,7 +1095,8 @@ async function recognizePreparedWithCli(
       signal,
     });
     const uncoveredRuledTable =
-      attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, cliResult.lineBlocks ?? []);
+      attempt.onnxSecondReading !== undefined &&
+      hasUncoveredRuledTableInk(ocrInput, cliResult.lineBlocks ?? [], prepared.ink?.profile.rows);
     const result = trimOverreachingWords(mapOcrResultToSource(cliResult, prepared.geometry));
     const page = withPreparation(
       { result, enginePath: resolveOcrEnginePath(enginePath, 'cli') },
@@ -1121,26 +1125,39 @@ function withPreparation(
   return {
     ...page,
     result: { ...page.result, languageDataDirectory },
-    preparation: { binarized: prepared.applied.binarize, unevenBackground: prepared.unevenBackground, bands },
+    preparation: {
+      binarized: prepared.applied.binarize,
+      unevenBackground: prepared.unevenBackground,
+      bands,
+      ...(prepared.sourceBitonal !== undefined ? { sourceBitonal: prepared.sourceBitonal } : {}),
+    },
   };
 }
 
 /**
  * The bands a prepared page is cut into for the workers that are idle now, or null to read it whole. A page that
- * would be cut but finds fewer than two idle workers is read whole and starts the missing workers for the pages
- * after it.
+ * would be cut but finds fewer than two idle workers is read whole and starts only the exact missing workers that
+ * the page's band plan needs. When two or more workers are idle but fewer than the full band count, the page runs
+ * on the available idle workers immediately while the remaining workers warm in the background for the next page.
  */
 function planPageBands(pool: OcrWorkerPool, spec: OcrWorkerSpec, prepared: OcrPreprocessResult): OcrBand[] | null {
   if (!prepared.ink) return null;
   const { profile, lineHeightPx } = prepared.ink;
   const wanted = Math.min(OCR_BAND_MAX_BANDS, availableCpus(), OCR_POOL_MAX_WORKERS_PER_KEY, ocrPageConcurrency());
-  if (wanted < 2 || planBands(profile, lineHeightPx, wanted) === null) return null;
+  const planned = wanted >= 2 ? planBands(profile, lineHeightPx, wanted) : null;
+  if (planned === null) return null;
+  const needed = planned.length;
   const idle = pool.idleWorkers(spec);
   if (idle < 2) {
-    pool.warm(spec, wanted);
+    // When no worker is idle, the whole-page fallback starts one worker itself; warm only the remaining band workers.
+    pool.warm(spec, idle === 0 ? needed - 1 : needed);
     return null;
   }
-  return planBands(profile, lineHeightPx, Math.min(idle, wanted));
+  if (idle < needed) {
+    pool.warm(spec, needed);
+    return planBands(profile, lineHeightPx, idle);
+  }
+  return planned;
 }
 
 /**
@@ -1181,12 +1198,14 @@ export async function generateSearchablePdf(
   ocrResult: OcrResult,
   options: ConversionOptions = {},
   title = 'Searchable Document',
-  precheckedUpright = false
+  precheckedUpright = false,
+  pngPassthroughOptions?: PngPassthroughOptions
 ): Promise<Buffer> {
   const page = precheckedUpright ? scannedImageBuffer : await uprightImage(scannedImageBuffer);
   // A PNG page goes into the PDF as its own compressed rows (and a bitonal one as CCITT G4) instead of being decoded
   // and compressed again; a page the plan cannot cover is decoded as before.
-  const imagePlan = hasPngSignature(page) ? planPngPassthrough(page) : null;
+  const passthroughOptions = page === scannedImageBuffer ? pngPassthroughOptions : undefined;
+  const imagePlan = hasPngSignature(page) ? planPngPassthrough(page, passthroughOptions) : null;
   return createLosslessSandwichPdfFromImage(page, ocrResult, options, title, imagePlan);
 }
 

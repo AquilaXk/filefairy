@@ -1,11 +1,11 @@
-import sharp, { type ResizeOptions, type Sharp } from 'sharp';
+import type { ResizeOptions, Sharp } from 'sharp';
 import PDFDocument from 'pdfkit';
 import zlib from 'node:zlib';
 import { ConversionOptions, ConversionResult, ConversionFailedError, CadGeometryUnavailableError, EngineUnavailableError, PayloadLimitError, UnsupportedOptionError, UnsupportedTargetError } from '../types';
 import { assertOutputPixels, outputSideOf } from './image-limits';
 import { AVIF_EFFORT, AVIF_TUNE, convertImage, encodeBmp, encodePostscript } from './image';
 import { buildTiffOptions } from './image-tiff-options';
-import { assertInputPixels, openInputImage, openLimitedSharp, resizedDimensions } from './image-input-limits';
+import { assertEncodedImageWithinLimit, assertInputPixels, openLimitedSharp, resizedDimensions } from './image-input-limits';
 import { loadFontCoverageIndex } from './pdf-fonts';
 
 import {
@@ -468,20 +468,19 @@ const DXF_SVG_TARGETS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'web
 const SVG_NON_RASTER_TARGETS = new Set(['svg', 'emf', 'wmf', 'cgm']);
 
 /**
- * Size the drawing renders at for `density`, read from the SVG header without rendering it. A drawing that
- * would render over the output pixel limit is refused before any pixel is allocated.
+ * Reads SVG header dimensions once at `density`, enforces input pixel limits, and returns both
+ * the opened limited pipeline and its declared render dimensions for downstream output checks.
  */
-async function assertSvgRenderSize(svg: Buffer, density: number): Promise<{ width: number; height: number }> {
-  let width: number | undefined;
-  let height: number | undefined;
-  try {
-    ({ width, height } = await sharp(svg, { density }).metadata());
-  } catch (error) {
-    throw new ConversionFailedError(`The SVG drawing cannot be rendered at ${density} dpi: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (!width || !height) throw new ConversionFailedError('The SVG drawing declares no size');
-  assertOutputPixels(width, height);
-  return { width, height };
+async function openCheckedSvg(
+  svg: Buffer,
+  density: number
+): Promise<{ pipeline: Sharp; size: { width: number; height: number } }> {
+  const meta = await assertEncodedImageWithinLimit(svg, undefined, { density });
+  if (!meta.width || !meta.height) throw new ConversionFailedError('The SVG drawing declares no size');
+  return {
+    pipeline: openLimitedSharp(svg, { density }),
+    size: { width: meta.width, height: meta.height },
+  };
 }
 
 /**
@@ -489,11 +488,10 @@ async function assertSvgRenderSize(svg: Buffer, density: number): Promise<{ widt
  * are validated like raster images and the resized box is checked against the output pixel limit before the
  * drawing is rendered.
  */
-async function svgResizeOf(svg: Buffer, density: number, options: ConversionOptions, known?: { width: number; height: number }): Promise<ResizeOptions | null> {
+function svgResizeOf(options: ConversionOptions, rendered: { width: number; height: number }): ResizeOptions | null {
   const width = outputSideOf(options.width, 'width');
   const height = outputSideOf(options.height, 'height');
-  if (known) assertOutputPixels(known.width, known.height);
-  const rendered = known ?? (await assertSvgRenderSize(svg, density));
+  assertOutputPixels(rendered.width, rendered.height);
   if (width === undefined && height === undefined) return null;
   const resize = { width, height, fit: options.fit || 'contain' };
   const resized = resizedDimensions(rendered.width, rendered.height, resize);
@@ -594,12 +592,11 @@ async function convertSvgSource(
 
   // SVG -> PDF
   if (tgt === 'pdf') {
-    // The render size follows the requested dpi, so the declared canvas is checked at that density first.
-    const renderer = await openInputImage(renderBuffer, { density });
-    await assertSvgRenderSize(renderBuffer, density);
-    const pngBuffer = await renderer.png().toBuffer();
-    const meta = await sharp(pngBuffer).metadata();
-    const { width, height } = meta;
+    // The render size follows the requested dpi, so the declared canvas is checked at that density once.
+    const { pipeline: renderer, size } = await openCheckedSvg(renderBuffer, density);
+    assertOutputPixels(size.width, size.height);
+    const { data: pngBuffer, info } = await renderer.png().toBuffer({ resolveWithObject: true });
+    const { width, height } = info;
     if (!width || !height) throw new ConversionFailedError('The rendered SVG drawing has no size.');
 
     return new Promise<ConversionResult>((resolve, reject) => {
@@ -627,18 +624,22 @@ async function convertSvgSource(
   }
 
   // SVG -> Raster Images via Sharp
-  const rendered = written ? { width: Math.round((written.width * density) / SVG_USER_UNIT_DPI), height: Math.round((written.height * density) / SVG_USER_UNIT_DPI) } : undefined;
+  let rendered = written
+    ? { width: Math.round((written.width * density) / SVG_USER_UNIT_DPI), height: Math.round((written.height * density) / SVG_USER_UNIT_DPI) }
+    : undefined;
   let pipeline: Sharp;
   if (rendered) {
     // The writer states the size it wrote: the limits are checked against it and the native decoder keeps its own pixel limit.
     assertInputPixels(rendered.width, rendered.height);
     pipeline = openLimitedSharp(renderBuffer, { density });
   } else {
-    pipeline = await openInputImage(renderBuffer, { density });
+    const opened = await openCheckedSvg(renderBuffer, density);
+    pipeline = opened.pipeline;
+    rendered = opened.size;
   }
 
   if (!SVG_NON_RASTER_TARGETS.has(tgt)) {
-    const resize = await svgResizeOf(renderBuffer, density, options, rendered);
+    const resize = svgResizeOf(options, rendered);
     if (resize) pipeline = pipeline.resize(resize);
   }
 

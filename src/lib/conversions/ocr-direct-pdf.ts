@@ -53,7 +53,8 @@ export async function renderOcrSearchablePdf(
     pdfOcrResult,
     options,
     baseName,
-    precheckedHeader !== undefined
+    precheckedHeader !== undefined,
+    recognized.preparation?.sourceBitonal === false ? { skipBitonalProbe: true } : undefined
   );
   return {
     buffer: searchablePdf,

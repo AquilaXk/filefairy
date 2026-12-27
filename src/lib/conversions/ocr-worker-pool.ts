@@ -48,6 +48,7 @@ export const OCR_POOL_SHUTDOWN_TIMEOUT_MS = 5_000;
 
 const LANGUAGE_SEPARATOR = '+';
 const TESSERACT_SILENT_CONFIG = 'debug_file /dev/null';
+const OCR_OEM_LSTM_ONLY = 1;
 /**
  * Diagnostic lines that Tesseract and Leptonica WASM print directly to stdout/stderr during normal
  * recognition and OSD runs on scanned images without embedded DPI metadata or sparse text regions.
@@ -61,10 +62,49 @@ export function isNoisyTesseractWasmLog(line: unknown): boolean {
 }
 
 let cachedQuietWorkerUrl: URL | null | undefined;
+let cachedLstmCorePath: Promise<string | null> | undefined;
 
 /**
- * Resolves an in-memory ESM `data:` URL wrapper around tesseract.js's Node worker script that filters
- * noisy Emscripten `print`/`printErr` diagnostic lines before `tesseract-core` binds `console.log`/`console.error`.
+ * Resolves the verified local LSTM-only `tesseract.js-core` JS loader (matching CPU WASM SIMD support)
+ * so LSTM workers bypass the `tesseract.js` Node `getCore.js` bug that always loads the larger legacy+LSTM core.
+ */
+export function resolveLstmCorePath(): Promise<string | null> {
+  if (cachedLstmCorePath !== undefined) return cachedLstmCorePath;
+  cachedLstmCorePath = (async (): Promise<string | null> => {
+    try {
+      const req = createRequire(path.join(process.cwd(), 'package.json'));
+      const tesseractPkg = req.resolve('tesseract.js/package.json');
+      const corePkg = req.resolve('tesseract.js-core/package.json');
+      const coreDir = path.dirname(corePkg);
+      const tesseractReq = createRequire(tesseractPkg);
+      const detect = tesseractReq('wasm-feature-detect') as {
+        simd: () => Promise<boolean>;
+        relaxedSimd: () => Promise<boolean>;
+      };
+      const [hasSimd, hasRelaxedSimd] = await Promise.all([detect.simd(), detect.relaxedSimd()]);
+      const candidates: string[] = [];
+      if (hasRelaxedSimd) candidates.push('tesseract-core-relaxedsimd-lstm.js');
+      if (hasSimd) candidates.push('tesseract-core-simd-lstm.js');
+      candidates.push('tesseract-core-lstm.js');
+      for (const filename of candidates) {
+        const jsPath = path.join(coreDir, filename);
+        const wasmPath = jsPath.replace(/\.js$/, '.wasm');
+        if (fs.existsSync(jsPath) && fs.existsSync(wasmPath)) {
+          return jsPath;
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  })();
+  return cachedLstmCorePath;
+}
+
+/**
+ * Resolves an in-memory ESM `data:` URL wrapper around tesseract.js's Node worker script that:
+ * 1. Filters noisy Emscripten `print`/`printErr` diagnostic lines before `tesseract-core` binds `console.log`/`console.error`.
+ * 2. Honors explicit LSTM-only `corePath` and fixes `tesseract.js` Node `getCore.js` passing boolean `lstmOnly` where OEM is expected.
  * Unexpected errors and real worker rejections pass through untouched.
  */
 function resolveQuietTesseractWorkerUrl(): URL | null {
@@ -72,8 +112,10 @@ function resolveQuietTesseractWorkerUrl(): URL | null {
   try {
     const req = createRequire(path.join(process.cwd(), 'package.json'));
     const pkgPath = req.resolve('tesseract.js/package.json');
-    const workerEntry = path.join(path.dirname(pkgPath), 'src', 'worker-script', 'node', 'index.js');
-    if (!fs.existsSync(workerEntry)) {
+    const workerScriptDir = path.join(path.dirname(pkgPath), 'src', 'worker-script');
+    const workerIndex = path.join(workerScriptDir, 'index.js');
+    const workerEntry = path.join(workerScriptDir, 'node', 'index.js');
+    if (!fs.existsSync(workerEntry) || !fs.existsSync(workerIndex)) {
       cachedQuietWorkerUrl = null;
       return null;
     }
@@ -87,6 +129,24 @@ function resolveQuietTesseractWorkerUrl(): URL | null {
       'console.log = wrap(console.log.bind(console));',
       'console.error = wrap(console.error.bind(console));',
       `const req = createRequire(${JSON.stringify(workerEntry)});`,
+      `const workerMod = req(${JSON.stringify(workerIndex)});`,
+      'const origSetAdapter = workerMod.setAdapter;',
+      'let pinnedCore = null;',
+      'workerMod.setAdapter = (adapter) => {',
+      '  const origGetCore = adapter.getCore;',
+      '  adapter.getCore = async (lstmOnly, corePath, res) => {',
+      '    if (lstmOnly === true && typeof corePath === "string" && corePath.length > 0) {',
+      '      if (pinnedCore === null) {',
+      '        res.progress({ status: "loading tesseract core", progress: 0 });',
+      '        pinnedCore = req(corePath);',
+      '        res.progress({ status: "loading tesseract core", progress: 1 });',
+      '      }',
+      '      return pinnedCore;',
+      '    }',
+      '    return origGetCore(lstmOnly === true ? 1 : lstmOnly, corePath, res);',
+      '  };',
+      '  return origSetAdapter(adapter);',
+      '};',
       `req(${JSON.stringify(workerEntry)});`,
     ].join('\n');
     cachedQuietWorkerUrl = new URL(`data:text/javascript,${encodeURIComponent(wrapperSource)}`);
@@ -275,7 +335,7 @@ export class OcrWorkerPool {
     const room = this.limits.maxWorkersTotal - this.size;
     for (let started = 0; started < Math.min(missing, room); started++) {
       this.startEntry(key, spec).then(
-        (entry) => this.release(entry),
+        (entry) => this.registerIdle(entry),
         () => undefined
       );
     }
@@ -294,6 +354,7 @@ export class OcrWorkerPool {
       failStart = reject;
     });
     const quietWorkerUrl = resolveQuietTesseractWorkerUrl();
+    const lstmCorePath = spec.engineMode === OCR_OEM_LSTM_ONLY ? await resolveLstmCorePath() : null;
     const workerOptions: Partial<Parameters<typeof Tesseract.createWorker>[2]> = {
       langPath: spec.langPath,
       cacheMethod: 'none',
@@ -307,6 +368,9 @@ export class OcrWorkerPool {
     };
     if (quietWorkerUrl) {
       Object.assign(workerOptions, { workerPath: quietWorkerUrl });
+    }
+    if (lstmCorePath) {
+      Object.assign(workerOptions, { corePath: lstmCorePath });
     }
     const started = Tesseract.createWorker(spec.langs, spec.engineMode, workerOptions, TESSERACT_SILENT_CONFIG);
     const worker = await Promise.race([started, startFailed]);
@@ -328,7 +392,7 @@ export class OcrWorkerPool {
     const entry = await this.acquire(spec, signal);
     if (signal?.aborted) {
       // The signal fired while the worker was being handed out; it is idle again for the next job.
-      this.release(entry);
+      this.registerIdle(entry);
       throw signal.reason;
     }
     if (!this.entries.has(entry)) {
@@ -572,10 +636,9 @@ export class OcrWorkerPool {
     return count;
   }
 
-  private release(entry: PoolEntry): void {
-    entry.jobs++;
-    const rssExceeded = this.limits.maxRssMb > 0 && this.readRssMb() >= this.limits.maxRssMb;
-    if (entry.health.failed || entry.jobs >= this.limits.maxJobsPerWorker || rssExceeded || this.closing) {
+  /** Parks a healthy worker in the idle set without incrementing `jobs` or applying post-job RSS eviction. */
+  private registerIdle(entry: PoolEntry): void {
+    if (entry.health.failed || this.closing) {
       void this.discard(entry);
       return;
     }
@@ -586,6 +649,16 @@ export class OcrWorkerPool {
     entry.idleTimer = setTimeout(() => void this.discard(entry), this.limits.idleTtlMs);
     entry.idleTimer.unref();
     this.wake();
+  }
+
+  private release(entry: PoolEntry): void {
+    entry.jobs++;
+    const rssExceeded = this.limits.maxRssMb > 0 && this.readRssMb() >= this.limits.maxRssMb;
+    if (entry.health.failed || entry.jobs >= this.limits.maxJobsPerWorker || rssExceeded || this.closing) {
+      void this.discard(entry);
+      return;
+    }
+    this.registerIdle(entry);
   }
 
   private async discard(entry: PoolEntry, wakeWaiter = true): Promise<void> {

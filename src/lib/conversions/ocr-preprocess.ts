@@ -1,6 +1,6 @@
 import sharp, { type Metadata, type Sharp } from 'sharp';
 import { OcrPreprocessFaultError } from '../types';
-import { oddWindow, sauvolaBinarize } from './ocr-sauvola';
+import { oddWindow, SAUVOLA_INK, SAUVOLA_PAPER, sauvolaBinarize } from './ocr-sauvola';
 import { estimateSkew, lineHeightFromProfile } from './ocr-text-metrics';
 import { identityGeometry, type OcrGeometry, type OcrQuarterTurn } from './ocr-geometry';
 import { ocrQueue } from './ocr-cli';
@@ -78,8 +78,14 @@ export const OCR_INK_LEVEL_PERCENTILE = 0.01;
  * is unevenly lit: one global threshold would put paper on one side of it and ink on the other.
  */
 export const OCR_UNEVEN_BACKGROUND_RATIO = 0.25;
+/**
+ * Maximum background unevenness under which skew and line-height analysis use a fast 256-bin global
+ * Otsu mask instead of adaptive Sauvola thresholding (modeled on Leptonica `src/binarize.c`, BSD-2-Clause).
+ */
+export const OCR_UNIFORM_BACKGROUND_MAX_RATIO = 0.08;
 /** Spread between the darkest and lightest channel sample under which an image is flat (no ink). */
 export const OCR_BLANK_IMAGE_MAX_SPREAD = 24;
+const GRAY_MID_LEVEL = 128;
 const GRAY_CHANNELS = 1;
 const RGB_CHANNELS = 3;
 const RGBA_CHANNELS = 4;
@@ -123,6 +129,8 @@ export interface OcrPreprocessResult {
   ink?: { profile: OcrInkProfile; lineHeightPx: number };
   /** Whether the decoded page exceeds `OCR_BLANK_IMAGE_MAX_SPREAD`, or undefined when an RGB page needs per-channel checking. */
   hasInk?: boolean;
+  /** Whether the decoded 8-bit grayscale source page was bitonal, when already inspected during preprocessing. */
+  sourceBitonal?: boolean;
   applied: { rescale: boolean; deskew: boolean; binarize: boolean };
 }
 
@@ -292,11 +300,69 @@ async function analysisCopy(page: GrayPage): Promise<GrayPage> {
 function paperLevel(page: GrayPage): number {
   const histogram = new Uint32Array(GRAY_LEVELS);
   for (let i = 0; i < page.data.length; i++) histogram[page.data[i]]++;
+  return modeOfHistogram(histogram);
+}
+
+function modeOfHistogram(histogram: Uint32Array): number {
   let paper = 0;
   for (let level = 1; level < GRAY_LEVELS; level++) {
     if (histogram[level] > histogram[paper]) paper = level;
   }
   return paper;
+}
+
+/**
+ * Fast 256-bin global Otsu binarization for uniformly lit pages during skew and line-height analysis
+ * (Otsu 1979; modeled on Leptonica `DanBloomberg/leptonica`, BSD-2-Clause). Also returns the paper
+ * mode from the same histogram so callers skip a second pass over the analysis buffer.
+ */
+function otsuAnalysisMask(gray: Uint8Array): { binary: Uint8Array; paper: number } {
+  const total = gray.length;
+  const histogram = new Uint32Array(GRAY_LEVELS);
+  for (let i = 0; i < total; i++) histogram[gray[i]]++;
+  const paper = modeOfHistogram(histogram);
+
+  let minLevel = 0;
+  while (minLevel < GRAY_LEVELS && histogram[minLevel] === 0) minLevel++;
+  let maxLevel = GRAY_LEVELS - 1;
+  while (maxLevel > minLevel && histogram[maxLevel] === 0) maxLevel--;
+
+  const binary = new Uint8Array(total);
+  if (total === 0 || maxLevel - minLevel <= OCR_BLANK_IMAGE_MAX_SPREAD) {
+    binary.fill(maxLevel < GRAY_MID_LEVEL ? SAUVOLA_INK : SAUVOLA_PAPER);
+    return { binary, paper };
+  }
+
+  let totalSum = 0;
+  for (let level = minLevel; level <= maxLevel; level++) {
+    totalSum += level * histogram[level];
+  }
+
+  let weightBg = 0;
+  let sumBg = 0;
+  let bestBetween = -1;
+  let bestThreshold = minLevel;
+  for (let level = minLevel; level < maxLevel; level++) {
+    const count = histogram[level];
+    if (count === 0) continue;
+    weightBg += count;
+    const weightFg = total - weightBg;
+    if (weightFg === 0) break;
+    sumBg += level * count;
+    const meanBg = sumBg / weightBg;
+    const meanFg = (totalSum - sumBg) / weightFg;
+    const diff = meanBg - meanFg;
+    const between = weightBg * weightFg * diff * diff;
+    if (between > bestBetween) {
+      bestBetween = between;
+      bestThreshold = level;
+    }
+  }
+
+  for (let i = 0; i < total; i++) {
+    binary[i] = gray[i] <= bestThreshold ? SAUVOLA_INK : SAUVOLA_PAPER;
+  }
+  return { binary, paper };
 }
 
 function percentileOfHistogram(histogram: Uint32Array, total: number, fraction: number): number {
@@ -537,7 +603,8 @@ async function prepare(
     unevenBackground = 0,
     binarizable = false,
     alreadyDecodedGray?: GrayPage,
-    hasInk?: boolean
+    hasInk?: boolean,
+    sourceBitonal?: boolean
   ): Promise<OcrPreprocessResult> => {
     const reuseGray = alreadyDecodedGray !== undefined && (sourceIsGray || alreadyDecodedGray.inverted === true);
     const page: DecodedPage = reuseGray
@@ -557,6 +624,7 @@ async function prepare(
       binarizable,
       ink: page.channels === GRAY_CHANNELS ? bandInk(page.data, page.width, page.height, lineHeightPx) : undefined,
       ...(resolvedHasInk !== undefined ? { hasInk: resolvedHasInk } : {}),
+      ...(sourceBitonal !== undefined ? { sourceBitonal } : {}),
       applied: { rescale: false, deskew: false, binarize: false },
     };
   };
@@ -568,6 +636,7 @@ async function prepare(
   const sourceWidth = page.width;
   const sourceHeight = page.height;
   const polarityInverted = page.inverted === true;
+  const sourceBitonal = sourceIsGray && !meta.hasAlpha ? isBitonal(page.data) : undefined;
   const grayMarked = grayExceedsSpread(page.data, OCR_BLANK_IMAGE_MAX_SPREAD);
   // A marked gray projection implies at least one RGB channel exceeds the spread; a flat RGB page still defers to per-channel stats.
   const hasInk: boolean | undefined = sourceIsGray || grayMarked ? grayMarked : undefined;
@@ -578,15 +647,25 @@ async function prepare(
   const analysis = await analysisCopy(page);
   const analysisScale = analysis.width / page.width;
   const unevenBackground = measureUnevenBackground(analysis);
-  const rough = await sauvolaBinarize(analysis.data, analysis.width, analysis.height, {
-    windowSize: OCR_ANALYSIS_WINDOW_PX,
-  });
+  const analysisCells =
+    Math.floor(analysis.width / OCR_BACKGROUND_CELL_PX) * Math.floor(analysis.height / OCR_BACKGROUND_CELL_PX);
+  let rough: Uint8Array;
+  let paper: number;
+  if (analysisCells >= OCR_BACKGROUND_MIN_CELLS && unevenBackground < OCR_UNIFORM_BACKGROUND_MAX_RATIO) {
+    const otsu = otsuAnalysisMask(analysis.data);
+    rough = otsu.binary;
+    paper = steps.deskew ? otsu.paper : 0;
+  } else {
+    rough = await sauvolaBinarize(analysis.data, analysis.width, analysis.height, {
+      windowSize: OCR_ANALYSIS_WINDOW_PX,
+    });
+    paper = steps.deskew ? paperLevel(analysis) : 0;
+  }
   // The skew is always measured: line heights are read off the levelled row profile, because a
   // skewed page's lines run into each other when projected along its rows.
   const skew = await estimateSkew(rough, analysis.width, analysis.height);
   const measured = lineHeightFromProfile(skew.profile);
   const lineHeightPx = measured === null ? null : measured / analysisScale;
-  const paper = steps.deskew ? paperLevel(analysis) : 0;
 
   const transformed = await applyScaleAndRotation(page, steps, lineHeightPx, skew, paper);
   page = transformed.page;
@@ -605,7 +684,8 @@ async function prepare(
         ...page,
         inverted: polarityInverted,
       },
-      hasInk
+      hasInk,
+      sourceBitonal
     );
   }
 
@@ -639,6 +719,7 @@ async function prepare(
     binarizable: binarizableWindow !== null,
     ink: bandInk(pixels, page.width, page.height, scaledLineHeight),
     ...(hasInk !== undefined ? { hasInk } : {}),
+    ...(sourceBitonal !== undefined ? { sourceBitonal } : {}),
     applied: { rescale: scale > 1, deskew: turned, binarize: binarizeWindow !== null },
   };
 }

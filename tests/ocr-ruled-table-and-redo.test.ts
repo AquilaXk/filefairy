@@ -121,6 +121,17 @@ describe('Ruled-table uncovered glyph-ink detector (ocr-ruled-table)', () => {
     ];
     expect(hasUncoveredRuledTableInk(pnm, partialBlocks)).toBe(true);
 
+    // Row-profile pre-filter short-circuits when fewer than 3 rows reach minRun and passes when rules qualify.
+    const emptyProfile = new Uint32Array(height);
+    expect(hasUncoveredRuledTableInk(pnm, partialBlocks, emptyProfile)).toBe(false);
+    const matchingProfile = new Uint32Array(height);
+    for (let y = 0; y < height; y++) {
+      let dark = 0;
+      for (let x = 0; x < width; x++) if (gray[y * width + x] < 128) dark++;
+      matchingProfile[y] = dark;
+    }
+    expect(hasUncoveredRuledTableInk(pnm, partialBlocks, matchingProfile)).toBe(true);
+
     // Complete boxes covering all 6 cells -> uncovered ink is 0% -> false
     const completeBlocks: OcrLineBlock[] = cellOrigins.map(([cx, cy], idx) => ({
       text: `Cell${idx}`,
