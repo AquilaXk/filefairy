@@ -5,6 +5,7 @@ import path from 'node:path';
 import { generateSearchablePdf, performOcr, recognizePage, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import { OCR_BAND_MAX_BANDS } from '../src/lib/conversions/ocr-bands';
 import { getSharedOcrWorkerPool, OCR_POOL_MAX_WORKERS_PER_KEY, type OcrWorkerSpec } from '../src/lib/conversions/ocr-worker-pool';
+import { stopTesseractRunner, TESSERACT_RUNNER_ENV } from '../src/lib/conversions/ocr-tesseract-runner';
 import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import { extractTextWithExternalPdftotext, OracleToolMissingError } from './helpers/differential-oracle';
 import { characterErrorRatePercent } from './helpers/ocr-cer';
@@ -71,13 +72,22 @@ afterAll(async () => {
 
 describe('a page read in bands', () => {
   let idle = 0;
+  let savedRunnerEnv: string | undefined;
   beforeAll(async () => {
+    savedRunnerEnv = process.env[TESSERACT_RUNNER_ENV];
+    process.env[TESSERACT_RUNNER_ENV] = 'off';
+    stopTesseractRunner();
     try {
       idle = await warmedWorkers();
     } catch {
       idle = 0;
     }
   }, TEST_TIMEOUT_MS);
+
+  afterAll(() => {
+    if (savedRunnerEnv === undefined) delete process.env[TESSERACT_RUNNER_ENV];
+    else process.env[TESSERACT_RUNNER_ENV] = savedRunnerEnv;
+  });
 
   oracleTest(
     'takes one engine run per band and reads the same words as one run on the whole page',

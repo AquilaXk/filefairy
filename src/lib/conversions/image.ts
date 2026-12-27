@@ -87,6 +87,7 @@ import {
 } from './ocr';
 import { exportOcrToJson } from './ocr-export';
 import { createLosslessSandwichPdfFromImages, type SandwichImagePageInput } from './ocr-pdf-sandwich';
+import { directPdfAConformanceForOcr, markPdfADirectExported } from './pdfa-direct-envelope';
 import { assertPageImageCount } from './page-range';
 import { remainingJobMs } from './job-time';
 import { isSvg, sanitizeSvgBuffer } from '../security/svg-sanitizer';
@@ -1499,7 +1500,7 @@ async function convertImageToPdf(
       .filter((r): r is OcrResult => r !== undefined);
     const summary = summarizeOcrPageResults(orderedResults);
     const buffer = await createLosslessSandwichPdfFromImages(sandwichPages, options, baseName);
-    return {
+    const result: ConversionResult = {
       buffer,
       mimeType: 'application/pdf',
       filename: `${baseName}.pdf`,
@@ -1508,6 +1509,11 @@ async function convertImageToPdf(
       ocrConfidence: summary.confidence,
       ...frameFields,
     };
+    const directConformance = directPdfAConformanceForOcr(options);
+    if (directConformance !== null) {
+      markPdfADirectExported(result, directConformance);
+    }
+    return result;
   }
 
   const buffer = await assemblePicturePdf(pages, options.orientation);

@@ -3,8 +3,8 @@ import zlib from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { CorruptStreamError } from '../src/lib/types';
 import { InputPixelLimitError } from '../src/lib/conversions/image-input-limits';
-import { planPngPassthrough } from '../src/lib/conversions/pdf-image-passthrough';
-import { embedImagePlan } from '../src/lib/conversions/pdf-image-xobject';
+import { extractBitonalRasterFromPng, planPngPassthrough } from '../src/lib/conversions/pdf-image-passthrough';
+import { embedImagePlan, type PdfImagePlan } from '../src/lib/conversions/pdf-image-xobject';
 
 /**
  * Hostile and unusual PNGs at the passthrough boundary. The files are assembled here chunk by chunk from the PNG
@@ -126,12 +126,51 @@ describe('planPngPassthrough on a well-formed PNG', () => {
     expect(skipped).toEqual(full);
     expect(skipped?.encoding).toBe('flate-predictor');
 
-    // A 1-bit grayscale PNG still evaluates CCITT G4 even if skipBitonalProbe is set.
+    // A 1-bit grayscale PNG still evaluates CCITT G4 even if skipBitonalProbe is set, and retains its bitonalRaster.
     const bitonalRows = Buffer.alloc((8 + 1) * 64);
     for (let y = 0; y < 64; y++) bitonalRows.fill(0xff, y * 9 + 1, (y + 1) * 9);
     const bitonalPng = png([ihdr(64, 64, 1, COLOR_GRAY), chunk('IDAT', zlib.deflateSync(bitonalRows)), chunk('IEND')]);
     const bitonalPlan = planPngPassthrough(bitonalPng, { skipBitonalProbe: true });
     expect(bitonalPlan?.encoding).toBe('ccitt-g4');
+    expect(bitonalPlan?.bitonalRaster).toBeInstanceOf(Uint8Array);
+    expect(bitonalPlan?.bitonalRaster?.length).toBe(8 * 64);
+    expect(full?.bitonalRaster).toBeUndefined();
+  });
+
+  it('extracts a packed bitonal raster from bitonal grayscale PNGs and returns null for RGB or alpha PNGs', () => {
+    const bitonalRows = Buffer.alloc((1 + 1) * 4);
+    for (let y = 0; y < 4; y++) bitonalRows[y * 2 + 1] = 0xa5;
+    const bitonalPng = png([ihdr(8, 4, 1, COLOR_GRAY), chunk('IDAT', zlib.deflateSync(bitonalRows)), chunk('IEND')]);
+    const extracted = extractBitonalRasterFromPng(bitonalPng);
+    expect(extracted).toEqual({
+      width: 8,
+      height: 4,
+      data: new Uint8Array([0xa5, 0xa5, 0xa5, 0xa5]),
+    });
+    expect(extractBitonalRasterFromPng(validRgb())).toBeNull();
+  });
+
+  it('embeds a jbig2 plan as a /JBIG2Decode 1-bit DeviceGray image XObject without /DecodeParms', async () => {
+    const fakeJbig2 = new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x30, 0x00, 0x01, 0x00, 0x00, 0x00, 0x13]);
+    const jbig2Plan: PdfImagePlan = {
+      encoding: 'jbig2',
+      width: 64,
+      height: 32,
+      bitsPerComponent: 1,
+      colors: 1,
+      colorSpace: { kind: 'gray' },
+      data: fakeJbig2,
+    };
+    const doc = await PDFDocument.create();
+    const ref = embedImagePlan(doc, jbig2Plan);
+    const stream = doc.context.lookup(ref) as unknown as { dict: { toString(): string }; contents: Uint8Array };
+    const dictionary = stream.dict.toString().replace(/\s+/g, ' ');
+    for (const entry of ['/Subtype /Image', '/Width 64', '/Height 32', '/ColorSpace /DeviceGray', '/BitsPerComponent 1', '/Filter /JBIG2Decode']) {
+      expect(dictionary).toContain(entry);
+    }
+    expect(dictionary).not.toContain('/DecodeParms');
+    expect(dictionary).not.toContain('/BlackIs1');
+    expect(Buffer.from(stream.contents).equals(Buffer.from(fakeJbig2))).toBe(true);
   });
 });
 

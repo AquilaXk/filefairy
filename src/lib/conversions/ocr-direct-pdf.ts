@@ -6,6 +6,11 @@ import { DEFAULT_PRINT_DENSITY } from './image-print-density';
 import { generateSearchablePdf, recognizePage } from './ocr';
 import { calibrateOcrResult } from './ocr-calibration';
 import { planJpegPassthrough } from './pdf-jpeg-passthrough';
+import {
+  directPdfAConformanceForOcr,
+  isImageEligibleForDirectPdfA,
+  markPdfADirectExported,
+} from './pdfa-direct-envelope';
 
 const MUTATING_IMAGE_OPTIONS: ReadonlyArray<keyof ConversionOptions> = [
   'page',
@@ -56,7 +61,7 @@ export async function renderOcrSearchablePdf(
     precheckedHeader !== undefined,
     recognized.preparation?.sourceBitonal === false ? { skipBitonalProbe: true } : undefined
   );
-  return {
+  const result: ConversionResult = {
     buffer: searchablePdf,
     mimeType: 'application/pdf',
     filename: `${baseName}.pdf`,
@@ -65,6 +70,11 @@ export async function renderOcrSearchablePdf(
     ocrConfidence: ocrResult.confidence,
     ...frameFields,
   };
+  const directConformance = directPdfAConformanceForOcr(options);
+  if (directConformance !== null && isImageEligibleForDirectPdfA(imageBuffer, precheckedHeader)) {
+    markPdfADirectExported(result, directConformance);
+  }
+  return result;
 }
 
 /**

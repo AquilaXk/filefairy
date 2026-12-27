@@ -247,7 +247,11 @@
     },
     {
       "families": ["ocr"],
-      "match": "^src/lib/conversions/(ocr[^/]*\\.ts|ocr-calibration/.*|dla-engine\\.ts|pdf-page-render\\.ts)$"
+      "match": "^src/lib/conversions/(ocr[^/]*\\.ts|ocr-calibration/.*|dla-engine\\.ts|pdf-page-render\\.ts)$|^native/tesseract-runner/"
+    },
+    {
+      "families": ["ocr", "pdf-ops"],
+      "match": "^src/lib/conversions/(jbig2-encode|pdfa-srgb-icc|pdfa-direct-envelope)\\.ts$"
     },
     {
       "families": ["document", "ebook", "data", "font", "vector"],

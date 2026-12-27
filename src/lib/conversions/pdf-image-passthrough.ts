@@ -1,6 +1,6 @@
 import zlib from 'node:zlib';
 import { CorruptStreamError } from '../types';
-import { encodeCcittG4 } from './ccitt-g4';
+import { encodeCcittG4, type BitonalRaster } from './ccitt-g4';
 import { inflateBounded, MAX_STREAM_INFLATE_BYTES } from './bounded-inflate';
 import { assertInputPixels } from './image-input-limits';
 import type { ColorSpace, IccProfile, PdfImagePlan } from './pdf-image-xobject';
@@ -322,10 +322,36 @@ export function planPngPassthrough(png: Uint8Array, options?: PngPassthroughOpti
   };
   if (rows !== null && header.colorType === COLOR_GRAY && (header.bitDepth === 1 || header.bitDepth === BITS_PER_BYTE)) {
     const raster = bitonalRaster(rows, header, rowBytes);
-    const g4 = raster === null ? null : encodeCcittG4({ width: header.width, height: header.height, data: raster }, stream.length - 1);
-    if (g4 !== null) {
-      return { ...base, encoding: 'ccitt-g4', bitsPerComponent: 1, colors: 1, data: g4 };
+    if (raster !== null) {
+      const g4 = encodeCcittG4({ width: header.width, height: header.height, data: raster }, stream.length - 1);
+      if (g4 !== null) {
+        return { ...base, encoding: 'ccitt-g4', bitsPerComponent: 1, colors: 1, data: g4, bitonalRaster: raster };
+      }
+      return { ...base, encoding: 'flate-predictor', colors: channels, data: stream, bitonalRaster: raster };
     }
   }
   return { ...base, encoding: 'flate-predictor', colors: channels, data: stream };
+}
+
+/**
+ * Extracts a packed 1-bit grayscale raster (`1 = white, 0 = black`) from a non-interlaced, opaque
+ * bitonal grayscale PNG, or returns null when the PNG is not bitonal or exceeds bounded inflate limits.
+ */
+export function extractBitonalRasterFromPng(png: Uint8Array): BitonalRaster | null {
+  const { header, hasTransparency, data } = readChunks(png);
+  assertInputPixels(header.width, header.height);
+  if (header.interlace !== PNG_INTERLACE_NONE || hasTransparency) return null;
+  if (header.colorType !== COLOR_GRAY || (header.bitDepth !== 1 && header.bitDepth !== BITS_PER_BYTE)) return null;
+  const rowBytes = Math.ceil((header.width * header.bitDepth) / BITS_PER_BYTE);
+  const expected = (rowBytes + 1) * header.height;
+  if (expected > MAX_STREAM_INFLATE_BYTES) return null;
+  const stream = data.length === 1 ? data[0] : Buffer.concat(data);
+  const rows = inflateBounded(stream, { label: 'PNG image data', format: 'zlib', expectedLength: expected });
+  for (let y = 0; y < header.height; y++) {
+    if (rows[y * (rowBytes + 1)] > PNG_MAX_FILTER_TYPE) {
+      throw malformed(`row ${y} has filter type ${rows[y * (rowBytes + 1)]}`);
+    }
+  }
+  const raster = bitonalRaster(rows, header, rowBytes);
+  return raster === null ? null : { width: header.width, height: header.height, data: raster };
 }

@@ -29,6 +29,11 @@ export const GLYPHLESS_ASCENT = 770;
 export const GLYPHLESS_DESCENT = 230;
 /** Glyph advance (1/1000 em) advertised for Latin-1 code points. */
 export const NARROW_GLYPH_ADVANCE = 500;
+/** GIDs in the 3-glyph invisible TrueType font matching /W widths (ISO 19005-2 §6.2.11.5). */
+export const WIDE_GLYPH_GID = 0;
+export const NARROW_GLYPH_GID = 1;
+export const ZERO_WIDTH_GLYPH_GID = 2;
+export const TEXT_LAYER_FONT_GLYPH_COUNT = 3;
 const NARROW_GLYPH_MAX_CODE_POINT = 0xff;
 const MAX_UNICODE_CODE_POINT = 0x10ffff;
 const BMP_MAX_CODE_POINT = 0xffff;
@@ -73,6 +78,13 @@ const COMBINING_MARK = /\p{M}/u;
 export function glyphAdvanceForCodePoint(cp: number): number {
   if (COMBINING_MARK.test(String.fromCodePoint(cp))) return 0;
   return cp <= NARROW_GLYPH_MAX_CODE_POINT ? NARROW_GLYPH_ADVANCE : WIDE_GLYPH_ADVANCE;
+}
+
+/** GID in the 3-glyph invisible font whose `hmtx` advance equals `glyphAdvanceForCodePoint(cp)`. */
+export function glyphIdForCodePoint(cp: number): number {
+  const advance = glyphAdvanceForCodePoint(cp);
+  if (advance === 0) return ZERO_WIDTH_GLYPH_GID;
+  return advance === NARROW_GLYPH_ADVANCE ? NARROW_GLYPH_GID : WIDE_GLYPH_GID;
 }
 
 /**
@@ -230,8 +242,10 @@ export class LazyToUnicodeStream extends ExtensibleRawStream {
 }
 
 /**
- * Explicit /CIDToGIDMap stream for the 1-glyph invisible TrueType font (ISO 32000-1 §9.7.4.2, PDF/A compliance).
- * Maps every allocated CID (0..cids.size) to GID 0 (.notdef) as 2-byte big-endian entries, materialized at save time.
+ * Explicit /CIDToGIDMap stream for the 3-glyph invisible TrueType font (ISO 32000-1 §9.7.4.2,
+ * ISO 19005-2 §6.2.11.5). Maps CID 0 to GID 0 (.notdef, advance 1000) and each allocated CID to
+ * GID 0 (1000), GID 1 (500), or GID 2 (0) matching `glyphAdvanceForCodePoint(cp)`, materialized
+ * at save time so `/W` and TrueType `hmtx` widths always agree.
  */
 export class LazyCidToGidMapStream extends ExtensibleRawStream {
   private cachedSize = -1;
@@ -248,8 +262,12 @@ export class LazyCidToGidMapStream extends ExtensibleRawStream {
 
   private render(): Uint8Array {
     if (this.cachedSize !== this.cids.size) {
-      // Every CID maps to GID 0 (the single glyph in buildMinimalTrueTypeFont, maxp.numGlyphs = 1).
       const table = new Uint8Array((this.cids.size + 1) * 2);
+      for (const [cid, cp] of this.cids.entries()) {
+        const gid = glyphIdForCodePoint(cp);
+        table[cid * 2] = (gid >>> 8) & 0xff;
+        table[cid * 2 + 1] = gid & 0xff;
+      }
       this.cachedBytes = this.dict.context.flateStream(table).getContents();
       this.cachedSize = this.cids.size;
     }

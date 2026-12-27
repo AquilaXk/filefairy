@@ -21,6 +21,7 @@ const VERIFY_CONTAINER = fs.readFileSync(path.join(ROOT, 'scripts', 'verify-work
 const LICENSING = fs.readFileSync(path.join(ROOT, 'docs', 'licensing.md'), 'utf-8');
 const EXPECTED_MODEL_FILES = [
   'det.onnx',
+  'cls.onnx',
   'rec.onnx',
   'dict.txt',
   'rec-eng.onnx',
@@ -77,6 +78,7 @@ describe('the ocronnx stage of the worker image', () => {
       (instruction) => instruction.keyword === 'RUN' && instruction.argument.includes('/opt/ocr-onnx/det.onnx')
     );
     expect(modelCheck).toBeDefined();
+    expect(pin('CLS_SHA256')).toBe('54379ae5174d026780215fc748a7f31910dee36818e63d49e17dc598ecc82df7');
     for (const file of EXPECTED_MODEL_FILES) {
       expect(modelCheck?.argument, `Dockerfile.worker check for ${file}`).toContain(`test -s /opt/ocr-onnx/${file}`);
       expect(VERIFY_CONTAINER, `verify-worker-container.sh check for ${file}`).toContain(file);
@@ -100,6 +102,7 @@ describe('the install script of the ONNX OCR models', () => {
   it('pins every model file and every licence file by SHA-256, and the licence texts by the commit of a tag or by the PyPI wheel', () => {
     for (const name of [
       'DET_SHA256',
+      'CLS_SHA256',
       'REC_SHA256',
       'DICT_SHA256',
       'EN_REC_SHA256',
@@ -120,6 +123,7 @@ describe('the install script of the ONNX OCR models', () => {
     ]) {
       expect(pin(name), name).toMatch(SHA256);
     }
+    expect(pin('CLS_SHA256')).toBe('54379ae5174d026780215fc748a7f31910dee36818e63d49e17dc598ecc82df7');
     for (const file of EXPECTED_MODEL_FILES) {
       expect(INSTALL, `install_file for ${file}`).toMatch(new RegExp(`install_file "\\$\\w+" "\\$\\w+" ${file.replaceAll('.', '\\.')}$`, 'm'));
       expect(INSTALL, `NOTICE line for ${file}`).toMatch(new RegExp(`^${file.replaceAll('.', '\\.')}\\s+`, 'm'));

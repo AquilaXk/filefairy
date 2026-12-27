@@ -163,27 +163,34 @@ describe('deciding what to do with a reading', () => {
   });
 
   it('forwards AbortSignal to the WASM worker pool and stops without CLI fallback when aborted', async () => {
-    const width = 200;
-    const height = 120;
-    const pixels = Buffer.alloc(width * height, 250);
-    for (let y = 20; y < 100; y += 20) {
-      for (let dy = 0; dy < 10; dy++) {
-        for (let x = 20; x < 180; x++) pixels[(y + dy) * width + x] = 15;
+    const savedRunnerEnv = process.env.TESSERACT_RUNNER;
+    process.env.TESSERACT_RUNNER = 'off';
+    try {
+      const width = 200;
+      const height = 120;
+      const pixels = Buffer.alloc(width * height, 250);
+      for (let y = 20; y < 100; y += 20) {
+        for (let dy = 0; dy < 10; dy++) {
+          for (let x = 20; x < 180; x++) pixels[(y + dy) * width + x] = 15;
+        }
       }
+      const png = await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+      const controller = new AbortController();
+      const abortErr = new Error('osd cancelled');
+      const pool = getSharedOcrWorkerPool();
+      const runSpy = vi.spyOn(pool, 'run').mockImplementation((_spec, _job, signal) => {
+        expect(signal).toBe(controller.signal);
+        controller.abort(abortErr);
+        return Promise.reject(abortErr);
+      });
+      await expect(
+        readOrientation(png, { tessdataDir: '/nonexistent', gzip: false, cliPath: '/usr/bin/tesseract' }, controller.signal)
+      ).rejects.toBe(abortErr);
+      expect(runSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (savedRunnerEnv === undefined) delete process.env.TESSERACT_RUNNER;
+      else process.env.TESSERACT_RUNNER = savedRunnerEnv;
     }
-    const png = await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
-    const controller = new AbortController();
-    const abortErr = new Error('osd cancelled');
-    const pool = getSharedOcrWorkerPool();
-    const runSpy = vi.spyOn(pool, 'run').mockImplementation((_spec, _job, signal) => {
-      expect(signal).toBe(controller.signal);
-      controller.abort(abortErr);
-      return Promise.reject(abortErr);
-    });
-    await expect(
-      readOrientation(png, { tessdataDir: '/nonexistent', gzip: false, cliPath: '/usr/bin/tesseract' }, controller.signal)
-    ).rejects.toBe(abortErr);
-    expect(runSpy).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -50,6 +50,7 @@ import { startSandboxLauncher, stopSandboxLauncher } from '../lib/security/sandb
 import { libreOfficePool, probeNativeEngines } from './engines';
 import { startWorkerSandboxSweep, stopWorkerSandboxSweep } from './sandbox-sweep';
 import { startQpdfRunner, stopQpdfRunner } from '../lib/conversions/pdf-postprocess/qpdf-runner';
+import { startTesseractRunner, stopTesseractRunner } from '../lib/conversions/ocr-tesseract-runner';
 import { shutdownPdfTextThreads, warmPdfTextHost } from '../lib/conversions/pdf-text-host';
 import { assertSealingKeyConfigured } from '../lib/security/job-secret-seal';
 import { getFfmpegPath } from '../lib/conversions/media';
@@ -317,6 +318,7 @@ log.info(`[FileFairy OCI Worker] Initializing daemon (Concurrency: ${config.conc
 probeNativeEngines();
 if (readConfigVar('NODE_ENV') !== 'test') {
   void startQpdfRunner();
+  void startTesseractRunner().catch(() => false);
 }
 
 export const ociWorker = new Worker<ConversionJobData, ConversionJobResult>(
@@ -389,6 +391,7 @@ export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOU
   const steps: Array<[string, () => void | Promise<void>]> = [
     ['LibreOffice pool', () => libreOfficePool.shutdown()],
     ['qpdf runner', () => stopQpdfRunner()],
+    ['tesseract runner', () => stopTesseractRunner()],
     ['sandbox launcher', () => stopSandboxLauncher()],
     ['PDF text threads', () => shutdownPdfTextThreads()],
     ['ONNX layout helpers', () => shutdownOnnxLayoutHelpers()],

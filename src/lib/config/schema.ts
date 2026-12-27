@@ -689,6 +689,18 @@ const SCHEMA_ENTRIES = [
     BOTH
   ),
   autoOffSetting(
+    'TESSERACT_RUNNER',
+    'tools',
+    'Whether native Tesseract OCR and orientation detection run in the sandboxed persistent `tesseract-runner` worker pool (native/tesseract-runner) with `libtesseract` loaded already instead of WebAssembly or the `tesseract` CLI. `auto` (the default) uses the runner when it is installed and starts, and falls back to WebAssembly and the CLI otherwise (and for any job the runner declines). `off` disables the native runner.',
+    BOTH
+  ),
+  autoOffSetting(
+    'EASYCONVERT_PDF_JBIG2',
+    'tools',
+    'Whether lossless 1-bit bitonal images embedded into searchable PDF and PDF/A-2b/3b outputs use JBIG2 generic-region compression via the sandboxed `jbig2` encoder (`src/lib/conversions/jbig2-encode.ts`). `auto` (the default) encodes bitonal pages losslessly when `jbig2` is installed and produces a smaller stream than CCITT G4 (skipped for PDF/A-1b, which forbids JBIG2); `off` keeps CCITT G4.',
+    BOTH
+  ),
+  autoOffSetting(
     'EASYCONVERT_OCR_ONNX',
     'tools',
     'Whether Korean pages (`kor`, `kor+eng`) are read by the ONNX OCR engine (PP-OCRv5 models in a sandboxed helper process, `src/lib/conversions/ocr-onnx-helper.ts`). `auto` (the default) uses it when the models, the `onnxruntime-node` package and the helper program are present, and reads Korean with Tesseract otherwise (the result carries `engineFallback`). `off` always reads Korean with Tesseract, and also switches off `EASYCONVERT_OCR_ONNX_ENGLISH`.',
@@ -1145,6 +1157,13 @@ const SCHEMA_ENTRIES = [
     BOTH
   ),
   intSetting(
+    'TESSERACT_RUNNER_MAX_JOBS',
+    'worker',
+    'OCR jobs a persistent `tesseract-runner` worker serves before it is recycled to bound native memory growth.',
+    { min: 1, max: INT32_MAX, default: 50 },
+    BOTH
+  ),
+  intSetting(
     'WORKER_DRAIN_TIMEOUT_MS',
     'worker',
     'Milliseconds a draining worker waits for active jobs before it aborts them.',
@@ -1378,6 +1397,13 @@ const SCHEMA_ENTRIES = [
     'Path of the libqpdf shared library handed to `qpdf-runner` (`--lib`); the runner loads the system libqpdf when unset.',
     BOTH
   ),
+  toolPath('TESSERACT_RUNNER_PATH', 'Path of the `tesseract-runner` executable (native/tesseract-runner) that runs native `libtesseract` OCR and OSD jobs in sandboxed persistent workers; searched in the standard locations when unset. Without it, or when it declines a job, OCR falls back to WebAssembly and the `tesseract` CLI.', BOTH),
+  toolResourcePath(
+    'TESSERACT_RUNNER_LIB',
+    'Path of the `libtesseract` shared library handed to `tesseract-runner` (`--lib`); the runner loads the system `libtesseract` when unset.',
+    BOTH
+  ),
+  toolPath('JBIG2_PATH', 'Path of the `jbig2` (`jbig2enc`) executable that losslessly compresses 1-bit bitonal images for PDF and PDF/A-2b/3b embedding; searched in the standard locations when unset. Without it, bitonal images keep CCITT G4 compression.', BOTH),
   toolPath('FONTFORGE_PATH', 'Path of the FontForge `fontforge` executable (fontforge-nox) that reads PostScript Type 1 fonts (PFA and PFB); searched in the standard locations when unset. A Type 1 font cannot be converted without it (HTTP 503).', BOTH),
   toolPath('RSVG_CONVERT_PATH', 'Path of the librsvg `rsvg-convert` executable that writes an SVG as a vector PDF.', BOTH),
   toolPath('TESSERACT_PATH', 'Path of the `tesseract` executable.', BOTH),

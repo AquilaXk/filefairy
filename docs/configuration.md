@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 212 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 218 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -288,6 +288,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `WORKER_MAX_JOBS` | integer, 0 to 2147483647 | `1000` | no | worker |
 | `WORKER_MAX_RSS_MB` | integer, 0 to 1048576 | `4096` | no | worker |
 | `OCR_POOL_MAX_RSS_MB` | integer, 0 to 1048576 | `1536` | no | web, worker |
+| `TESSERACT_RUNNER_MAX_JOBS` | integer, 1 to 2147483647 | `50` | no | web, worker |
 | `WORKER_DRAIN_TIMEOUT_MS` | integer, 0 to 2147483647 | `60000` | no | worker |
 | `WORKER_HEARTBEAT_INTERVAL_MS` | integer, 1 to 2147483647 | `5000` | no | worker |
 | `WORKER_HEARTBEAT_FILE` | file or directory path | worker-heartbeat.json in the operating system temporary directory | no | worker |
@@ -303,6 +304,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `WORKER_MAX_JOBS`: Jobs after which the worker drains and exits so the container manager restarts it. `0` turns recycling by job count off.
 - `WORKER_MAX_RSS_MB`: Resident memory in MiB above which the worker drains and exits after a job. `0` turns recycling by memory off.
 - `OCR_POOL_MAX_RSS_MB`: Resident memory ceiling in MiB above which a completed Tesseract OCR worker is recycled on release to reclaim WebAssembly linear memory. `0` turns recycling by memory off.
+- `TESSERACT_RUNNER_MAX_JOBS`: OCR jobs a persistent `tesseract-runner` worker serves before it is recycled to bound native memory growth.
 - `WORKER_DRAIN_TIMEOUT_MS`: Milliseconds a draining worker waits for active jobs before it aborts them.
 - `WORKER_HEARTBEAT_INTERVAL_MS`: Milliseconds between heartbeat file updates.
 - `WORKER_HEARTBEAT_FILE`: File the worker writes its heartbeat to; the container health check reads it.
@@ -387,6 +389,8 @@ Generate a secret with `openssl rand -hex 32`.
 | Variable | Type and rule | Default | Required in production | Process |
 | --- | --- | --- | --- | --- |
 | `QPDF_RUNNER` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
+| `TESSERACT_RUNNER` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
+| `EASYCONVERT_PDF_JBIG2` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
 | `EASYCONVERT_OCR_ONNX` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
 | `EASYCONVERT_OCR_ONNX_ENGLISH` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
 | `EASYCONVERT_OCR_LAYOUT_ONNX` | one of `auto`, `off` (any case) | `off` | no | web, worker |
@@ -435,6 +439,9 @@ Generate a secret with `openssl rand -hex 32`.
 | `PID_INIT_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `QPDF_RUNNER_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `QPDF_RUNNER_LIB` | file or directory path | none | no | web, worker |
+| `TESSERACT_RUNNER_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
+| `TESSERACT_RUNNER_LIB` | file or directory path | none | no | web, worker |
+| `JBIG2_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `FONTFORGE_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `RSVG_CONVERT_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `TESSERACT_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
@@ -448,6 +455,8 @@ Generate a secret with `openssl rand -hex 32`.
 | `ENGINE_VERSIONS_ROOT` | file or directory path | none | no | web, worker |
 
 - `QPDF_RUNNER`: Whether the qpdf jobs of the PDF operations run in a child of `qpdf-runner` (native/qpdf-runner) that has libqpdf loaded already, each in a user and network namespace of its own, instead of starting the `qpdf` program. `auto` (the default) uses the runner when it is installed and starts, and starts the program otherwise (and for any job the runner declines or cannot isolate). `off` always starts the program.
+- `TESSERACT_RUNNER`: Whether native Tesseract OCR and orientation detection run in the sandboxed persistent `tesseract-runner` worker pool (native/tesseract-runner) with `libtesseract` loaded already instead of WebAssembly or the `tesseract` CLI. `auto` (the default) uses the runner when it is installed and starts, and falls back to WebAssembly and the CLI otherwise (and for any job the runner declines). `off` disables the native runner.
+- `EASYCONVERT_PDF_JBIG2`: Whether lossless 1-bit bitonal images embedded into searchable PDF and PDF/A-2b/3b outputs use JBIG2 generic-region compression via the sandboxed `jbig2` encoder (`src/lib/conversions/jbig2-encode.ts`). `auto` (the default) encodes bitonal pages losslessly when `jbig2` is installed and produces a smaller stream than CCITT G4 (skipped for PDF/A-1b, which forbids JBIG2); `off` keeps CCITT G4.
 - `EASYCONVERT_OCR_ONNX`: Whether Korean pages (`kor`, `kor+eng`) are read by the ONNX OCR engine (PP-OCRv5 models in a sandboxed helper process, `src/lib/conversions/ocr-onnx-helper.ts`). `auto` (the default) uses it when the models, the `onnxruntime-node` package and the helper program are present, and reads Korean with Tesseract otherwise (the result carries `engineFallback`). `off` always reads Korean with Tesseract, and also switches off `EASYCONVERT_OCR_ONNX_ENGLISH`.
 - `EASYCONVERT_OCR_ONNX_ENGLISH`: Whether an English page that Tesseract still reads below a score of 0.75 after both of its preparations is read again by the ONNX OCR engine with the English recognizer (policy decision 302), which needs the files `rec-eng.onnx` and `dict-eng.txt` of the model directory beside those of Korean. `auto` (the default) reads such a page again when the engine is usable and keeps the Tesseract reading when it is not; `off` leaves English to Tesseract. The second readings of a document are limited to 5% of the time it has run (plus 3 s), and the time a second reading takes does not count against the time limit of its page.
 - `EASYCONVERT_OCR_LAYOUT_ONNX`: Whether the opt-in learned document layout tier (`docling-layout-heron-onnx`, RT-DETR v2 in a sandboxed helper process, `src/lib/conversions/ocr-layout-onnx-helper.ts`, policy decision 548) runs alongside OCR to supply semantic layout regions to DLA fusion. `off` (the default) uses the built-in XY-Cut layout analyzer only; `auto` runs the layout helper when the pinned model files, `onnxruntime-node`, and `ocr-layout-onnx-child.js` are installed, and falls back cleanly to XY-Cut otherwise.
@@ -496,6 +505,9 @@ Generate a secret with `openssl rand -hex 32`.
 - `PID_INIT_PATH`: Path of the `pid-init` executable (native/pid-init) that starts every sandboxed program in a PID namespace of its own, so that one run cannot see or signal another, and refuses them the /proc entries of the other runs (Landlock); searched in the standard locations when unset. Without it, or when the host does not allow a PID namespace, programs run in the user and network namespaces only.
 - `QPDF_RUNNER_PATH`: Path of the `qpdf-runner` executable (native/qpdf-runner) that runs the qpdf jobs of the PDF operations from a process that holds libqpdf already loaded; searched in the standard locations when unset. Without it, or when it cannot start a job, every job runs the `qpdf` program as before.
 - `QPDF_RUNNER_LIB`: Path of the libqpdf shared library handed to `qpdf-runner` (`--lib`); the runner loads the system libqpdf when unset.
+- `TESSERACT_RUNNER_PATH`: Path of the `tesseract-runner` executable (native/tesseract-runner) that runs native `libtesseract` OCR and OSD jobs in sandboxed persistent workers; searched in the standard locations when unset. Without it, or when it declines a job, OCR falls back to WebAssembly and the `tesseract` CLI.
+- `TESSERACT_RUNNER_LIB`: Path of the `libtesseract` shared library handed to `tesseract-runner` (`--lib`); the runner loads the system `libtesseract` when unset.
+- `JBIG2_PATH`: Path of the `jbig2` (`jbig2enc`) executable that losslessly compresses 1-bit bitonal images for PDF and PDF/A-2b/3b embedding; searched in the standard locations when unset. Without it, bitonal images keep CCITT G4 compression.
 - `FONTFORGE_PATH`: Path of the FontForge `fontforge` executable (fontforge-nox) that reads PostScript Type 1 fonts (PFA and PFB); searched in the standard locations when unset. A Type 1 font cannot be converted without it (HTTP 503).
 - `RSVG_CONVERT_PATH`: Path of the librsvg `rsvg-convert` executable that writes an SVG as a vector PDF.
 - `TESSERACT_PATH`: Path of the `tesseract` executable.

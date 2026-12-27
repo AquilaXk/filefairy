@@ -78,15 +78,22 @@ describe('small crops', () => {
     ['tesseract'],
     async () => {
       requireTraineddata('kor');
-      await shutdownOcrWorkerPool();
-      const createSpy = vi.spyOn(getSharedOcrWorkerPool(), 'createWorker');
-      const retries = countSegmentationRetries();
-      // The Tesseract path (the shared worker is what is counted); the ONNX engine reads this label too, below.
-      const { result } = await recognizePage(await textImage('한글', 120, 40, 20, 'monospace'), 'ko', { enginePath: 'neural' });
-      expect(result.text).toContain('한글');
-      expect(retries()).toBe(1);
-      expect([result.imageWidth, result.imageHeight]).toEqual([120, 40]);
-      expect(createSpy).toHaveBeenCalledTimes(1);
+      const savedRunnerEnv = process.env.TESSERACT_RUNNER;
+      process.env.TESSERACT_RUNNER = 'off';
+      try {
+        await shutdownOcrWorkerPool();
+        const createSpy = vi.spyOn(getSharedOcrWorkerPool(), 'createWorker');
+        const retries = countSegmentationRetries();
+        // The Tesseract path (the shared worker is what is counted); the ONNX engine reads this label too, below.
+        const { result } = await recognizePage(await textImage('한글', 120, 40, 20, 'monospace'), 'ko', { enginePath: 'neural' });
+        expect(result.text).toContain('한글');
+        expect(retries()).toBe(1);
+        expect([result.imageWidth, result.imageHeight]).toEqual([120, 40]);
+        expect(createSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        if (savedRunnerEnv === undefined) delete process.env.TESSERACT_RUNNER;
+        else process.env.TESSERACT_RUNNER = savedRunnerEnv;
+      }
     },
     TEST_TIMEOUT_MS
   );
