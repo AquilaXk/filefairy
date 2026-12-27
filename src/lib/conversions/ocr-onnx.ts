@@ -1201,15 +1201,21 @@ function normalizeAngleRadians(angle: number): number {
  * `layoutBox` (the detector's), so that the reading order does not depend on the margin. When `flipped180` is true, the strip was rotated
  * 180 degrees before recognition so word spans, baseline, and angle rotate by `Math.PI` to stay pixel-accurate on the page.
  */
+export interface BuildLineBlockOrientation {
+  flipped180?: boolean;
+  allowVertical?: boolean;
+}
+
 export function buildLineBlock(
   box: RotatedBox,
   line: DecodedLine,
   imageWidth: number,
   imageHeight: number,
   layoutBox: RotatedBox = box,
-  flipped180: boolean = false,
-  allowVertical: boolean = true
+  orientation: boolean | BuildLineBlockOrientation = false
 ): OcrLineBlock | null {
+  const flipped180 = typeof orientation === 'boolean' ? orientation : (orientation.flipped180 ?? false);
+  const allowVertical = typeof orientation === 'boolean' ? true : (orientation.allowVertical ?? true);
   const spans = wordSpans(line).filter((w) => w.text.length > 0);
   if (spans.length === 0) return null;
   const baseOrientedBox = orientCropBox(box, allowVertical);
@@ -1713,8 +1719,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
         width,
         height,
         item.box,
-        flipped,
-        allowVerticals[item.index]
+        { flipped180: flipped, allowVertical: allowVerticals[item.index] }
       );
       const normalized = block && isRtlRecognizer ? normalizeVisualRtlLineBlock(block) : block;
       if (normalized) built.push({ block: normalized, flipped });

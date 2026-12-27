@@ -186,6 +186,56 @@ function paragraphKey(block: number, par: number): string {
   return `${block}/${par}`;
 }
 
+interface AssembledTsvBlocks {
+  textBlocks: string[];
+  parsedBlocks: unknown[];
+  confidenceSum: number;
+  confidenceCount: number;
+  wordCount: number;
+}
+
+function assembleTsvBlocks(
+  blocks: Map<number, Map<number, Map<number, TsvLine>>>,
+  blockBoxes: Map<number, TsvBox>,
+  paragraphBoxes: Map<string, TsvBox>
+): AssembledTsvBlocks {
+  const textBlocks: string[] = [];
+  const parsedBlocks: unknown[] = [];
+  let confidenceSum = 0;
+  let confidenceCount = 0;
+  let wordCount = 0;
+  for (const [blockNumber, paragraphs] of blocks) {
+    const paragraphTexts: string[] = [];
+    const parsedParagraphs: unknown[] = [];
+    for (const [parNumber, lines] of paragraphs) {
+      const lineTexts: string[] = [];
+      const parsedLines: unknown[] = [];
+      for (const line of lines.values()) {
+        if (line.words.length === 0) continue;
+        const text = line.words.map((w) => w.text).join(' ');
+        lineTexts.push(text);
+        parsedLines.push({ text, bbox: line.bbox ?? unionBox(line.words), words: line.words });
+        for (const word of line.words) {
+          wordCount++;
+          if (word.confidence !== undefined) {
+            confidenceSum += word.confidence;
+            confidenceCount++;
+          }
+        }
+      }
+      if (lineTexts.length > 0) {
+        paragraphTexts.push(lineTexts.join('\n'));
+        parsedParagraphs.push({ bbox: paragraphBoxes.get(paragraphKey(blockNumber, parNumber)), lines: parsedLines });
+      }
+    }
+    if (paragraphTexts.length > 0) {
+      textBlocks.push(paragraphTexts.join('\n\n'));
+      parsedBlocks.push({ bbox: blockBoxes.get(blockNumber), paragraphs: parsedParagraphs });
+    }
+  }
+  return { textBlocks, parsedBlocks, confidenceSum, confidenceCount, wordCount };
+}
+
 /**
  * Rebuilds an OCR result (text, block, paragraph, line and word boxes, mean confidence) from
  * `tessedit_create_tsv` output. `language` is the recognition language, recorded on the result.
@@ -264,40 +314,11 @@ export function parseTesseractTsv(tsv: string, language?: string, pageText?: str
 
   const mergeOutcome = pageText === undefined ? undefined : mergeTsvWords(blocks, pageText);
 
-  const textBlocks: string[] = [];
-  const parsedBlocks: unknown[] = [];
-  let confidenceSum = 0;
-  let confidenceCount = 0;
-  let wordCount = 0;
-  for (const [blockNumber, paragraphs] of blocks) {
-    const paragraphTexts: string[] = [];
-    const parsedParagraphs: unknown[] = [];
-    for (const [parNumber, lines] of paragraphs) {
-      const lineTexts: string[] = [];
-      const parsedLines: unknown[] = [];
-      for (const line of lines.values()) {
-        if (line.words.length === 0) continue;
-        const text = line.words.map((w) => w.text).join(' ');
-        lineTexts.push(text);
-        parsedLines.push({ text, bbox: line.bbox ?? unionBox(line.words), words: line.words });
-        for (const word of line.words) {
-          wordCount++;
-          if (word.confidence !== undefined) {
-            confidenceSum += word.confidence;
-            confidenceCount++;
-          }
-        }
-      }
-      if (lineTexts.length > 0) {
-        paragraphTexts.push(lineTexts.join('\n'));
-        parsedParagraphs.push({ bbox: paragraphBoxes.get(paragraphKey(blockNumber, parNumber)), lines: parsedLines });
-      }
-    }
-    if (paragraphTexts.length > 0) {
-      textBlocks.push(paragraphTexts.join('\n\n'));
-      parsedBlocks.push({ bbox: blockBoxes.get(blockNumber), paragraphs: parsedParagraphs });
-    }
-  }
+  const { textBlocks, parsedBlocks, confidenceSum, confidenceCount, wordCount } = assembleTsvBlocks(
+    blocks,
+    blockBoxes,
+    paragraphBoxes
+  );
 
   const text = textBlocks.join('\n\n');
   const { lines, lineBlocks } = parseTesseractBlocks(parsedBlocks, pageWidth, pageHeight, language);

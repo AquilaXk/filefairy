@@ -1075,6 +1075,51 @@ function readingEvidence(result: OcrResult): number {
   return result.unmergedEvidence ?? confidenceWeightedCharacters(result.lineBlocks ?? []);
 }
 
+function buildWasmPageOcrResult(
+  rawText: string,
+  blocks: readonly unknown[] | null | undefined,
+  prepared: OcrPreprocessResult,
+  tesseractLang: string
+): { result: OcrResult; lineBlocks: OcrLineBlock[] } {
+  const fullText = rawText.trim();
+  const imgWidth = prepared.geometry.outputWidth;
+  const imgHeight = prepared.geometry.outputHeight;
+  const { lines: recognizedLines, lineBlocks, wordMerge } = parseTesseractBlocks(
+    blocks,
+    imgWidth,
+    imgHeight,
+    tesseractLang
+  );
+  const projectedTable = projectBorderlessTableText(lineBlocks, imgWidth);
+  const resolvedText = projectedTable ? projectedTable.text : fullText;
+  const words = resolvedText.split(/\s+/).filter(Boolean);
+  let resolvedLines: string[];
+  if (projectedTable) {
+    resolvedLines = projectedTable.lines;
+  } else if (recognizedLines.length > 0) {
+    resolvedLines = recognizedLines;
+  } else {
+    resolvedLines = resolvedText ? resolvedText.split('\n') : [];
+  }
+  const result = trimOverreachingWords(
+    mapOcrResultToSource(
+      {
+        text: resolvedText,
+        confidence: characterWeightedConfidence(lineBlocks),
+        wordCount: words.length,
+        lines: resolvedLines,
+        lineBlocks,
+        imageWidth: imgWidth,
+        imageHeight: imgHeight,
+        language: tesseractLang,
+        wordMerge,
+      },
+      prepared.geometry
+    )
+  );
+  return { result, lineBlocks };
+}
+
 /** Prepares the page (turned by `quarterTurn`) with `steps` and reads it with the WebAssembly engine, then the native tool. */
 async function readPreparedPage(
   attempt: RecognitionAttempt,
@@ -1160,33 +1205,12 @@ async function readPreparedPage(
       );
 
       if (ret && ret.data) {
-        const fullText = (ret.data.text || '').trim();
-        const imgWidth = prepared.geometry.outputWidth;
-        const imgHeight = prepared.geometry.outputHeight;
-        const { lines: recognizedLines, lineBlocks, wordMerge } = parseTesseractBlocks(
+        const { result, lineBlocks } = buildWasmPageOcrResult(
+          ret.data.text || '',
           ret.data.blocks,
-          imgWidth,
-          imgHeight,
+          prepared,
           tesseractLang
         );
-        const projectedTable = projectBorderlessTableText(lineBlocks, imgWidth);
-        const resolvedText = projectedTable ? projectedTable.text : fullText;
-        const words = resolvedText.split(/\s+/).filter(Boolean);
-        const fallbackLines = resolvedText ? resolvedText.split('\n') : [];
-        const result = trimOverreachingWords(mapOcrResultToSource(
-          {
-            text: resolvedText,
-            confidence: characterWeightedConfidence(lineBlocks),
-            wordCount: words.length,
-            lines: projectedTable ? projectedTable.lines : recognizedLines.length > 0 ? recognizedLines : fallbackLines,
-            lineBlocks,
-            imageWidth: imgWidth,
-            imageHeight: imgHeight,
-            language: tesseractLang,
-            wordMerge,
-          },
-          prepared.geometry
-        ));
         const uncoveredRuledTable =
           attempt.onnxSecondReading !== undefined && hasUncoveredRuledTableInk(ocrInput, lineBlocks);
         return {

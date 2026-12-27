@@ -360,15 +360,21 @@ function metric(value: number, what: string): string {
 function hocrLineTitle(box: Box, line: OcrLineBlock): string {
   const parts: string[] = [`bbox ${box.x0} ${box.y0} ${box.x1} ${box.y1}`];
   const baseline = line.baseline;
-  if (baseline && baseline.x1 !== baseline.x0 && Math.abs(baseline.x1 - baseline.x0) >= Math.abs(baseline.y1 - baseline.y0)) {
-    const forward = baseline.x1 > baseline.x0;
-    const x0 = forward ? baseline.x0 : baseline.x1;
-    const y0 = forward ? baseline.y0 : baseline.y1;
-    const x1 = forward ? baseline.x1 : baseline.x0;
-    const y1 = forward ? baseline.y1 : baseline.y0;
-    const slope = (y1 - y0) / (x1 - x0);
-    const offset = y0 + slope * (box.x0 - x0) - box.y1;
-    parts.push(`baseline ${roundedSlope(slope)} ${wholeNumber(offset, 'a baseline')}`);
+  if (baseline) {
+    wholeNumber(baseline.x0, 'a baseline');
+    wholeNumber(baseline.y0, 'a baseline');
+    wholeNumber(baseline.x1, 'a baseline');
+    wholeNumber(baseline.y1, 'a baseline');
+    if (baseline.x1 !== baseline.x0 && Math.abs(baseline.x1 - baseline.x0) >= Math.abs(baseline.y1 - baseline.y0)) {
+      const forward = baseline.x1 > baseline.x0;
+      const x0 = forward ? baseline.x0 : baseline.x1;
+      const y0 = forward ? baseline.y0 : baseline.y1;
+      const x1 = forward ? baseline.x1 : baseline.x0;
+      const y1 = forward ? baseline.y1 : baseline.y0;
+      const slope = (y1 - y0) / (x1 - x0);
+      const offset = y0 + slope * (box.x0 - x0) - box.y1;
+      parts.push(`baseline ${roundedSlope(slope)} ${wholeNumber(offset, 'a baseline')}`);
+    }
   }
   if (line.rowHeight !== undefined) parts.push(`x_size ${metric(line.rowHeight, 'x_size')}`);
   if (line.descenders !== undefined) {
@@ -486,8 +492,9 @@ export function exportHocr(
 
 function altoBaselineAttribute(line: OcrLineBlock): string {
   const baseline = line.baseline;
-  if (!baseline || (baseline.x0 === baseline.x1 && baseline.y0 === baseline.y1)) return '';
+  if (!baseline) return '';
   const points = [baseline.x0, baseline.y0, baseline.x1, baseline.y1].map((v) => wholeNumber(v, 'a baseline'));
+  if (baseline.x0 === baseline.x1 && baseline.y0 === baseline.y1) return '';
   return ` BASELINE="${points[0]},${points[1]} ${points[2]},${points[3]}"`;
 }
 
