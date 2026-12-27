@@ -4,8 +4,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { isPredominantlySideways, performOcr, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
+import {
+  generateSearchablePdf,
+  inferDominantQuarterTurn,
+  isPredominantlySideways,
+  performOcr,
+  recognizePage,
+  shutdownOcrWorkerPool,
+} from '../src/lib/conversions/ocr';
 import { mapBoxToSource, type OcrGeometry } from '../src/lib/conversions/ocr-geometry';
+import * as ocrLanguageData from '../src/lib/conversions/ocr-language-data';
+import * as ocrOnnxHelper from '../src/lib/conversions/ocr-onnx-helper';
+import * as ocrOsd from '../src/lib/conversions/ocr-osd';
 import {
   decideOrientation,
   densestTextWindow,
@@ -16,9 +26,10 @@ import {
   type OsdReading,
 } from '../src/lib/conversions/ocr-osd';
 import { getSharedOcrWorkerPool } from '../src/lib/conversions/ocr-worker-pool';
-import type { OcrBBox } from '../src/lib/conversions/ocr-pdf-combiner';
+import type { OcrBBox, OcrResult } from '../src/lib/conversions/ocr-pdf-combiner';
 import { OcrEngineUnavailableError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
+import { getOracleToolPath } from './helpers/differential-oracle';
 import { characterErrorRatePercent } from './helpers/ocr-cer';
 import {
   fixtureImage,
@@ -523,4 +534,115 @@ describe('isPredominantlySideways', () => {
       )
     ).toBe(false);
   });
+});
+
+describe('inferDominantQuarterTurn and explicit rotated-line fallback', () => {
+  const makeLine = (text: string, angleDegrees?: number) => ({
+    text,
+    bbox: { x: 10, y: 10, width: 100, height: 20 },
+    words: [{ text, bbox: { x: 10, y: 10, width: 100, height: 20 }, confidence: 0.95 }],
+    ...(angleDegrees !== undefined ? { angleDegrees } : {}),
+  });
+
+  it('maps dominant line angles to the clockwise quarter turn that restores upright text', () => {
+    const resultOf = (angles: Array<number | undefined>, language = 'eng'): OcrResult => ({
+      text: angles.map(() => 'line').join('\n'),
+      confidence: 0.95,
+      wordCount: angles.length,
+      lines: angles.map(() => 'line'),
+      language,
+      lineBlocks: angles.map((angle, i) => makeLine(`line${i}`, angle)),
+    });
+
+    expect(inferDominantQuarterTurn(resultOf([180, -179.6, 179.4]), 'eng')).toBe(180);
+    expect(inferDominantQuarterTurn(resultOf([90, 89.5, 90.2]), 'eng')).toBe(270);
+    expect(inferDominantQuarterTurn(resultOf([-90, -89.7, -90.3]), 'eng')).toBe(90);
+    expect(inferDominantQuarterTurn(resultOf([0, 0.2, undefined, 90]), 'eng')).toBeNull();
+    expect(inferDominantQuarterTurn(resultOf([90, -90]), 'eng')).toBeNull();
+    expect(inferDominantQuarterTurn(resultOf([90, 90, 90], 'jpn_vert'), 'jpn_vert')).toBeNull();
+  });
+
+  it('retries with the inferred 180-degree turn when explicit upfront OSD finds too little text but attempt(0) returns flipped lines', async () => {
+    const page = await sharp({ create: { width: 320, height: 120, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const realLocate = ocrLanguageData.locateLanguageData;
+    vi.spyOn(ocrLanguageData, 'locateLanguageData').mockImplementation((lang) =>
+      lang === 'osd' ? { dir: '/tmp', gzip: false } : realLocate(lang)
+    );
+    vi.spyOn(ocrOsd, 'readOrientation').mockResolvedValue(null);
+    const recognizeSpy = vi.spyOn(ocrOnnxHelper, 'recognizePageWithOnnxHelper').mockImplementation(async (_buf, opts) => {
+      if (opts.quarterTurn === 0) {
+        return {
+          text: 'Bottom line\nTop line',
+          confidence: 0.94,
+          wordCount: 4,
+          lines: ['Bottom line', 'Top line'],
+          language: 'kor',
+          imageWidth: 320,
+          imageHeight: 120,
+          lineBlocks: [makeLine('Bottom line', 180), makeLine('Top line', -179.8)],
+        };
+      }
+      return {
+        text: 'Top line\nBottom line',
+        confidence: 0.96,
+        wordCount: 4,
+        lines: ['Top line', 'Bottom line'],
+        language: 'kor',
+        imageWidth: 320,
+        imageHeight: 120,
+        lineBlocks: [makeLine('Top line', 180), makeLine('Bottom line', 180)],
+      };
+    });
+
+    const recognized = await recognizePage(page, 'kor', { detectOrientation: true });
+    expect(recognizeSpy).toHaveBeenCalledTimes(2);
+    expect(recognizeSpy.mock.calls[0][1]).toMatchObject({ quarterTurn: 0 });
+    expect(recognizeSpy.mock.calls[1][1]).toMatchObject({ quarterTurn: 180 });
+    expect(recognized.result.orientation).toMatchObject({
+      status: 'applied',
+      rotationApplied: 180,
+      suggestedRotation: 180,
+    });
+    expect(recognized.result.text).toBe('Top line\nBottom line');
+  });
+});
+
+describe('low-resolution rotated scan orientation and PDF /Rotate', () => {
+  oracleTest(
+    'detects 90, 180, and 270 degree rotations on low-res bench/corpus/scan.png with ocrDetectOrientation: true and CER <= 1%',
+    ['tesseract', 'pdfinfo', 'pdftotext'],
+    async () => {
+      requireTessdata('eng');
+      requireTessdata('osd');
+      const pdfinfo = getOracleToolPath('pdfinfo') as string;
+      const pdftotext = getOracleToolPath('pdftotext') as string;
+      const scanPath = path.resolve(process.cwd(), 'bench/corpus/scan.png');
+      const truthPath = path.resolve(process.cwd(), 'bench/corpus/scan.gt.txt');
+      const scan = fs.readFileSync(scanPath);
+      const truth = fs.readFileSync(truthPath, 'utf8');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocr-lowres-rot-'));
+      try {
+        for (const turn of TURNS) {
+          const expectedRot = (360 - turn) % 360;
+          const rotated = await sharp(scan).rotate(turn).png().toBuffer();
+          const ocr = await performOcr(rotated, 'eng', undefined, true);
+          expect(ocr.orientation?.status, `status turn ${turn}`).toBe('applied');
+          expect(ocr.orientation?.rotationApplied, `rotationApplied turn ${turn}`).toBe(expectedRot);
+          expect(characterErrorRatePercent(truth, ocr.text), `OCR CER turn ${turn}`).toBeLessThanOrEqual(1);
+
+          const pdf = await generateSearchablePdf(rotated, ocr, { ocrDetectOrientation: true });
+          const pdfFile = path.join(dir, `scan-${turn}.pdf`);
+          fs.writeFileSync(pdfFile, pdf);
+          const info = execFileSync(pdfinfo, [pdfFile], { encoding: 'utf8' });
+          expect(info, `pdfinfo turn ${turn}`).toMatch(new RegExp(`Page rot:\\s+${expectedRot}\\b`));
+          const extracted = execFileSync(pdftotext, ['-enc', 'UTF-8', pdfFile, '-'], { encoding: 'utf8' });
+          expect(characterErrorRatePercent(truth, extracted), `PDF CER turn ${turn}`).toBeLessThanOrEqual(1);
+        }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        await shutdownOcrWorkerPool();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 });

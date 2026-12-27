@@ -1,11 +1,13 @@
+import sharp from 'sharp';
 import { OcrEngineUnavailableError } from '../types';
 import { rethrowSandboxUnavailable } from '../security/process-sandbox';
 import { OCR_OEM_LEGACY_ONLY } from './ocr-config';
 import type { OcrQuarterTurn } from './ocr-geometry';
-import { encodePgm } from './pnm';
+import { encodePbm, encodePgm } from './pnm';
 import { getSharedOcrWorkerPool } from './ocr-worker-pool';
 import { runOsdWithCli } from './ocr-cli';
 import { decodeGrayWithPolarity } from './ocr-preprocess';
+import { sauvolaBinarize } from './ocr-sauvola';
 import {
   isTesseractRunnerAvailable,
   runOsdWithTesseractRunner,
@@ -66,7 +68,17 @@ export const OSD_SUSPECT_QUALITY = 0.7;
 export const OSD_MIN_QUALITY_GAIN = 0.05;
 /** Wall-clock limit of one detection. */
 export const OSD_TIMEOUT_MS = 15_000;
+/**
+ * Pages whose longest side is below this pixel count (typically 72-150 dpi scans or small crops)
+ * often carry glyphs shorter than ~24 px, where Tesseract's legacy OSD classifier (`osdetect.cpp`)
+ * fails or drops below OSD_MIN_CONFIDENCE. Their extracted window is upscaled 2x and
+ * Sauvola-binarized before OSD; normal 300 dpi pages (>= 1800 px) stay untouched at zero extra cost.
+ */
+export const OSD_LOW_RES_MAX_SIDE_PX = 1800;
 
+const OSD_LOW_RES_UPSCALE_FACTOR = 2;
+const OSD_LOW_RES_SAUVOLA_WINDOW_PX = 31;
+const GRAY_CHANNELS = 1;
 const QUARTER_TURNS: ReadonlySet<number> = new Set([0, 90, 180, 270]);
 const FULL_TURN_DEGREES = 360;
 const PAPER_LEVEL_MAX = 255;
@@ -183,12 +195,15 @@ function medianLevel(levels: Float64Array): number {
   return sorted[sorted.length >> 1];
 }
 
-/**
- * The window of the page that holds the most ink, as the PGM the engine reads, or null when even
- * the densest window is nearly blank. Ink is the darkness below the paper level, summed over cells
- * of OSD_GRID_CELL_PX; the window is OSD_WINDOW_PX square (smaller at the page edge) at full resolution.
- */
-export async function densestTextWindow(source: Buffer): Promise<{ pgm: Buffer; inkRatio: number } | null> {
+interface ExtractedOsdWindow {
+  data: Buffer;
+  width: number;
+  height: number;
+  pageMaxSide: number;
+  inkRatio: number;
+}
+
+async function extractDensestTextWindow(source: Buffer): Promise<ExtractedOsdWindow | null> {
   const page = await decodeForDetection(source);
   const cell = OSD_GRID_CELL_PX;
   const gridWidth = Math.ceil(page.width / cell);
@@ -251,7 +266,50 @@ export async function densestTextWindow(source: Buffer): Promise<{ pgm: Buffer; 
   for (let y = 0; y < height; y++) {
     page.data.copy(window, y * width, (top + y) * page.width + left, (top + y) * page.width + left + width);
   }
-  return { pgm: encodePgm(window, width, height), inkRatio };
+  return {
+    data: window,
+    width,
+    height,
+    pageMaxSide: Math.max(page.width, page.height),
+    inkRatio,
+  };
+}
+
+/**
+ * The window of the page that holds the most ink, as the PGM the engine reads, or null when even
+ * the densest window is nearly blank. Ink is the darkness below the paper level, summed over cells
+ * of OSD_GRID_CELL_PX; the window is OSD_WINDOW_PX square (smaller at the page edge) at full resolution.
+ */
+export async function densestTextWindow(source: Buffer): Promise<{ pgm: Buffer; inkRatio: number } | null> {
+  const extracted = await extractDensestTextWindow(source);
+  if (extracted === null) return null;
+  return { pgm: encodePgm(extracted.data, extracted.width, extracted.height), inkRatio: extracted.inkRatio };
+}
+
+/**
+ * Encodes an extracted OSD window for Tesseract's legacy OSD classifier. Normal 300 dpi pages
+ * pass through as grayscale PGM with zero extra work; low-resolution pages (< OSD_LOW_RES_MAX_SIDE_PX)
+ * are upscaled 2x with Lanczos and Sauvola-binarized to 1-bit PBM so sub-24 px glyphs and scan grain
+ * separate cleanly into individual character blobs.
+ */
+async function prepareOsdImage(window: ExtractedOsdWindow, signal?: AbortSignal): Promise<Buffer> {
+  if (window.pageMaxSide >= OSD_LOW_RES_MAX_SIDE_PX) {
+    return encodePgm(window.data, window.width, window.height);
+  }
+  const targetWidth = window.width * OSD_LOW_RES_UPSCALE_FACTOR;
+  const targetHeight = window.height * OSD_LOW_RES_UPSCALE_FACTOR;
+  const { data, info } = await sharp(window.data, {
+    raw: { width: window.width, height: window.height, channels: GRAY_CHANNELS },
+  })
+    .resize({ width: targetWidth, height: targetHeight, fit: 'fill', kernel: sharp.kernel.lanczos3 })
+    .toColourspace('b-w')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  signal?.throwIfAborted();
+  const binary = await sauvolaBinarize(data, info.width, info.height, {
+    windowSize: OSD_LOW_RES_SAUVOLA_WINDOW_PX,
+  });
+  return encodePbm(binary, info.width, info.height);
 }
 
 export interface OsdEngines {
@@ -286,14 +344,16 @@ async function readWithWasm(pgm: Buffer, engines: OsdEngines, signal?: AbortSign
  */
 export async function readOrientation(source: Buffer, engines: OsdEngines, signal?: AbortSignal): Promise<OsdReading | null> {
   signal?.throwIfAborted();
-  const window = await densestTextWindow(source);
+  const window = await extractDensestTextWindow(source);
   signal?.throwIfAborted();
   if (window === null) return null;
+  const image = await prepareOsdImage(window, signal);
+  signal?.throwIfAborted();
   if (isTesseractRunnerAvailable()) {
     try {
       return await runOsdWithTesseractRunner({
         tessdataDir: engines.tessdataDir,
-        image: window.pgm,
+        image,
         timeoutMs: OSD_TIMEOUT_MS,
         signal,
       });
@@ -304,7 +364,7 @@ export async function readOrientation(source: Buffer, engines: OsdEngines, signa
     }
   }
   try {
-    return await readWithWasm(window.pgm, engines, signal);
+    return await readWithWasm(image, engines, signal);
   } catch (err) {
     if (signal?.aborted || !engines.cliPath) throw err;
     // Fall back to the native tool below.
@@ -312,7 +372,7 @@ export async function readOrientation(source: Buffer, engines: OsdEngines, signa
   const output = await runOsdWithCli({
     cliPath: engines.cliPath,
     tessdataDir: engines.tessdataDir,
-    image: window.pgm,
+    image,
     timeoutMs: OSD_TIMEOUT_MS,
     signal,
   });

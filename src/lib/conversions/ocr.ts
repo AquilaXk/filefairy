@@ -564,6 +564,7 @@ function resolveScriptSwitch(
 }
 
 const SIDEWAYS_LINE_MIN_ANGLE_DEGREES = 45;
+const UPSIDE_DOWN_LINE_MIN_ANGLE_DEGREES = 135;
 const SIDEWAYS_PAGE_MIN_LINE_SHARE = 0.5;
 const SIDEWAYS_PAGE_MIN_LINES = 2;
 
@@ -582,6 +583,43 @@ export function isPredominantlySideways(result: OcrResult, tesseractLang: string
     }
   }
   return sidewaysCount / blocks.length >= SIDEWAYS_PAGE_MIN_LINE_SHARE;
+}
+
+function lineAngleToQuarterTurn(angleDegrees: number | undefined): OcrQuarterTurn {
+  if (typeof angleDegrees !== 'number' || !Number.isFinite(angleDegrees)) return 0;
+  if (Math.abs(angleDegrees) < SIDEWAYS_LINE_MIN_ANGLE_DEGREES) return 0;
+  if (angleDegrees >= UPSIDE_DOWN_LINE_MIN_ANGLE_DEGREES || angleDegrees <= -UPSIDE_DOWN_LINE_MIN_ANGLE_DEGREES) {
+    return 180;
+  }
+  return angleDegrees > 0 ? 270 : 90;
+}
+
+/**
+ * Infers the dominant clockwise quarter turn (90, 180, or 270) needed to bring a predominantly
+ * rotated OCR result upright from its line block angles, or `null` when lines are upright,
+ * belong to a vertical script (`*_vert`), or do not agree on a dominant rotated quadrant.
+ */
+export function inferDominantQuarterTurn(
+  result: OcrResult,
+  tesseractLang: string
+): Exclude<OcrQuarterTurn, 0> | null {
+  if (tesseractLang.split('+').some((lang) => lang.endsWith('_vert'))) return null;
+  const blocks = result.lineBlocks ?? [];
+  if (blocks.length < SIDEWAYS_PAGE_MIN_LINES) return null;
+  let votes90 = 0;
+  let votes180 = 0;
+  let votes270 = 0;
+  for (const block of blocks) {
+    const turn = lineAngleToQuarterTurn(block.angleDegrees);
+    if (turn === 90) votes90++;
+    else if (turn === 180) votes180++;
+    else if (turn === 270) votes270++;
+  }
+  const threshold = blocks.length * SIDEWAYS_PAGE_MIN_LINE_SHARE;
+  if (votes180 >= threshold && votes180 > votes90 && votes180 > votes270) return 180;
+  if (votes90 >= threshold && votes90 > votes180 && votes90 > votes270) return 90;
+  if (votes270 >= threshold && votes270 > votes180 && votes270 > votes90) return 270;
+  return null;
 }
 
 /**
@@ -665,14 +703,15 @@ export async function recognizePage(
 
   // Explicit orientation detection runs upfront so 90/270-degree scans are rotated before recognition even if Tesseract reads sideways text.
   if (detectOrientation === true) {
-    signal?.throwIfAborted();
-    const detection = await detectPageOrientation(imageBuffer, true, signal);
-    signal?.throwIfAborted();
-    const { switchTo, scriptData } = resolveScriptSwitch(requested, requestedLanguage, detection.orientation);
-    const targetLang = switchTo ?? requestedLanguage;
-    const targetData = switchTo === null ? requestedData : () => scriptData ?? locateLanguagesData(switchTo, [switchTo]);
-    const read = await attempt(detection.quarterTurn, targetLang, targetData);
-    return finish(read, switchTo === null ? detection.orientation : { ...detection.orientation, languageFromScript: switchTo });
+    return recognizeWithExplicitOrientation({
+      imageBuffer,
+      requested,
+      requestedLanguage,
+      requestedData,
+      signal,
+      attempt,
+      finish,
+    });
   }
 
   const first = await attempt(0, requestedLanguage, requestedData);
@@ -701,6 +740,43 @@ export async function recognizePage(
   });
 }
 
+async function recognizeWithExplicitOrientation(params: {
+  imageBuffer: Buffer;
+  requested: { auto: boolean };
+  requestedLanguage: string;
+  requestedData: () => LanguageData;
+  signal: AbortSignal | undefined;
+  attempt: (quarterTurn: OcrQuarterTurn, tesseractLang: string, languageData: () => LanguageData) => Promise<RecognizedPage>;
+  finish: (page: RecognizedPage, orientation: OcrOrientation) => RecognizedPage;
+}): Promise<RecognizedPage> {
+  const { imageBuffer, requested, requestedLanguage, requestedData, signal, attempt, finish } = params;
+  signal?.throwIfAborted();
+  const detection = await detectPageOrientation(imageBuffer, true, signal);
+  signal?.throwIfAborted();
+  const { switchTo, scriptData } = resolveScriptSwitch(requested, requestedLanguage, detection.orientation);
+  const targetLang = switchTo ?? requestedLanguage;
+  const targetData = switchTo === null ? requestedData : () => scriptData ?? locateLanguagesData(switchTo, [switchTo]);
+  const read = await attempt(detection.quarterTurn, targetLang, targetData);
+  const baseOrientation: OcrOrientation =
+    switchTo === null ? detection.orientation : { ...detection.orientation, languageFromScript: switchTo };
+  if (detection.quarterTurn === 0 && isPredominantlySideways(read.result, targetLang)) {
+    const inferredTurn = inferDominantQuarterTurn(read.result, targetLang);
+    if (inferredTurn !== null) {
+      signal?.throwIfAborted();
+      const retried = await attempt(inferredTurn, targetLang, targetData);
+      if (readingQuality(retried.result) >= readingQuality(read.result) - OSD_MIN_QUALITY_GAIN) {
+        return finish(retried, {
+          ...baseOrientation,
+          status: 'applied',
+          rotationApplied: inferredTurn,
+          suggestedRotation: baseOrientation.suggestedRotation ?? inferredTurn,
+        });
+      }
+    }
+  }
+  return finish(read, baseOrientation);
+}
+
 async function tryOrientationRetry(params: {
   imageBuffer: Buffer;
   requested: { auto: boolean };
@@ -718,11 +794,15 @@ async function tryOrientationRetry(params: {
   const detection = await detectPageOrientation(imageBuffer, detectOrientation === true, signal);
   signal?.throwIfAborted();
   const { switchTo, scriptData } = resolveScriptSwitch(requested, requestedLanguage, detection.orientation);
-  if (detection.quarterTurn === 0 && switchTo === null) return finish(first, detection.orientation);
+  let effectiveTurn: OcrQuarterTurn = detection.quarterTurn;
+  if (effectiveTurn === 0 && sideways && detection.orientation.status !== 'unavailable') {
+    effectiveTurn = inferDominantQuarterTurn(first.result, requestedLanguage) ?? 0;
+  }
+  if (effectiveTurn === 0 && switchTo === null) return finish(first, detection.orientation);
   let second: RecognizedPage;
   try {
     second = await attempt(
-      detection.quarterTurn,
+      effectiveTurn,
       switchTo ?? requestedLanguage,
       switchTo === null ? requestedData : () => scriptData ?? locateLanguagesData(switchTo, [switchTo])
     );
@@ -735,10 +815,19 @@ async function tryOrientationRetry(params: {
   const firstQuality = readingQuality(first.result);
   const sidewaysTurnRestored =
     sideways &&
-    detection.quarterTurn !== 0 &&
+    effectiveTurn !== 0 &&
     uprightQuality >= firstQuality - OSD_MIN_QUALITY_GAIN;
   if (uprightQuality >= firstQuality + OSD_MIN_QUALITY_GAIN || sidewaysTurnRestored) {
-    return finish(second, switchTo === null ? detection.orientation : { ...detection.orientation, languageFromScript: switchTo });
+    const appliedOrientation: OcrOrientation =
+      effectiveTurn !== 0 && detection.quarterTurn === 0
+        ? {
+            ...detection.orientation,
+            status: 'applied',
+            rotationApplied: effectiveTurn,
+            suggestedRotation: detection.orientation.suggestedRotation ?? effectiveTurn,
+          }
+        : detection.orientation;
+    return finish(second, switchTo === null ? appliedOrientation : { ...appliedOrientation, languageFromScript: switchTo });
   }
   return finish(first, { ...detection.orientation, status: 'not-better', rotationApplied: 0 });
 }
