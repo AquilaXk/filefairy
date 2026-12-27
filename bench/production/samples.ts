@@ -8,10 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { getAllFormats, getFormatByExtension } from '../../src/lib/registry';
-import { ensureSample, type RemoteManifest, type RemoteSample } from '../corpora';
+import { ensureSample, sha256 as remoteSha256, type PinnedFile, type RemoteManifest, type RemoteSample } from '../corpora';
 import type { DiversityAxis, DiversityExpectation, DiversityManifest } from '../corpus/diversity';
 import { ToolRunError } from '../errors';
-import { ensureCached } from '../realworld/fetch';
+import { ensureCached, testSampleCacheDirectory } from '../realworld/fetch';
 import { FORMAT_ALIASES, remoteFormatOf } from '../realworld/format-coverage';
 import { runTool } from '../tools';
 import type { CorpusFile, CorpusManifest } from '../realworld/manifest';
@@ -21,8 +21,36 @@ import type { SampleRef, UnavailableSample } from './types';
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 /** Committed folders searched for formats the corpus has no file of; the golden files are tiny and well formed. */
 const FIXTURE_ROOTS = ['bench/corpus', 'tests/fixtures/golden'];
-/** Names that are measurement data of a test, not a file of the format they end in. */
-const NOT_A_SAMPLE = /(truth|reference-decoded|manifest|provenance)/i;
+/** Names that are measurement data or ground-truth text labels of a test, not a file of the format they end in. */
+const NOT_A_SAMPLE = /(truth|reference-decoded|manifest|provenance|\.gt\.txt$)/i;
+const MPEG_TS_SYNC_BYTE = 0x47;
+const MPEG_TS_PACKET_SIZE = 188;
+const BDAV_TS_PACKET_SIZE = 192;
+
+/**
+ * Distinguishes a real MPEG-TS transport stream from TypeScript source scripts (`bench/corpus/*.ts`) that share the `.ts` extension.
+ * Standard TS packets carry sync byte 0x47 every 188 bytes; BDAV/M2TS packets carry a 4-byte timestamp before 0x47 every 192 bytes.
+ */
+export function isMpegTsFile(filePath: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const probe = Buffer.alloc(BDAV_TS_PACKET_SIZE + 5);
+    const read = fs.readSync(fd, probe, 0, probe.length, 0);
+    if (read < 4) return false;
+    if (probe[0] === MPEG_TS_SYNC_BYTE && (read <= MPEG_TS_PACKET_SIZE || probe[MPEG_TS_PACKET_SIZE] === MPEG_TS_SYNC_BYTE)) {
+      return true;
+    }
+    if (read >= BDAV_TS_PACKET_SIZE + 5 && probe[4] === MPEG_TS_SYNC_BYTE && probe[BDAV_TS_PACKET_SIZE + 4] === MPEG_TS_SYNC_BYTE) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
 
 export interface SampleCandidate extends SampleRef {
   format: string;
@@ -108,6 +136,7 @@ export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
       const name = path.basename(file);
       const format = SLOT_FIXTURE_FORMATS[rel] ?? (NOT_A_SAMPLE.test(name) ? undefined : formatOfName(name));
       if (format === undefined) continue;
+      if (format === 'ts' && !isMpegTsFile(file)) continue;
       found.push({ id: rel, origin: 'fixture', bytes: fs.statSync(file).size, format, emptyInput: false, path: file });
     }
   }
@@ -250,6 +279,9 @@ const SAMPLE_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   pot: 'ppt',
 };
 
+const compareCandidates = (a: SampleCandidate, b: SampleCandidate): number =>
+  rank(a) - rank(b) || a.bytes - b.bytes || a.id.localeCompare(b.id);
+
 /** The candidates of every format that fit the mode's size cap for that format, best first: not empty, better rank, then smaller. */
 export function indexCandidates(candidates: readonly SampleCandidate[], mode: ProbeMode): Map<string, SampleCandidate[]> {
   const index = new Map<string, SampleCandidate[]>();
@@ -259,13 +291,71 @@ export function indexCandidates(candidates: readonly SampleCandidate[], mode: Pr
     list.push(candidate);
     index.set(candidate.format, list);
   }
-  for (const list of index.values()) list.sort((a, b) => rank(a) - rank(b) || a.bytes - b.bytes || a.id.localeCompare(b.id));
+  for (const list of index.values()) list.sort(compareCandidates);
   for (const [alias, canonical] of Object.entries(SAMPLE_FORMAT_ALIASES)) {
-    if (index.has(alias)) continue;
-    const list = index.get(canonical);
-    if (list !== undefined) index.set(alias, list);
+    const canonicalList = index.get(canonical);
+    if (canonicalList === undefined) continue;
+    const existing = index.get(alias);
+    if (existing === undefined) {
+      index.set(alias, canonicalList);
+      continue;
+    }
+    const seen = new Set(existing.map((candidate) => candidate.id));
+    const merged = [...existing, ...canonicalList.filter((candidate) => !seen.has(candidate.id))];
+    merged.sort(compareCandidates);
+    index.set(alias, merged);
   }
   return index;
+}
+
+/**
+ * Resolves additional read-only remote-sample cache directories (such as `<repo>/.bench-corpora` and, when invoked inside
+ * a git worktree, the primary checkout's `.bench-corpora`) so pre-verified remote samples are reused without re-downloading.
+ */
+export function defaultExtraRemoteCacheDirs(repoRoot: string = REPO_ROOT): string[] {
+  const dirs: string[] = [];
+  const add = (dir: string): void => {
+    const resolved = path.resolve(dir);
+    if (!dirs.includes(resolved) && fs.existsSync(resolved)) dirs.push(resolved);
+  };
+  if (process.env.BENCH_CORPUS_CACHE) add(process.env.BENCH_CORPUS_CACHE);
+  add(path.join(repoRoot, '.bench-corpora'));
+  const gitMarker = path.join(repoRoot, '.git');
+  try {
+    if (fs.existsSync(gitMarker) && fs.statSync(gitMarker).isFile()) {
+      const content = fs.readFileSync(gitMarker, 'utf8');
+      const match = /^gitdir:\s*(.+)$/m.exec(content);
+      if (match?.[1]) {
+        const gitDir = path.resolve(repoRoot, match[1].trim());
+        const parentName = path.basename(path.dirname(gitDir));
+        if (parentName === 'worktrees') {
+          const commonGitDir = path.dirname(path.dirname(gitDir));
+          add(path.join(path.dirname(commonGitDir), '.bench-corpora'));
+        }
+      }
+    }
+  } catch {
+    // Unreadable .git pointer is non-fatal; primary remoteCacheDir still handles downloads.
+  }
+  return dirs;
+}
+
+/**
+ * Checks whether a remote-manifest sample is already stored and SHA-256-verified in any of `cacheDirs`.
+ * Returns the verified path on disk or `undefined` when absent or digest-mismatched.
+ */
+export function findCachedRemoteSample(sample: PinnedFile, cacheDirs: readonly string[]): string | undefined {
+  for (const dir of cacheDirs) {
+    const target = path.join(dir, sample.family, sample.sha256);
+    if (!fs.existsSync(target)) continue;
+    try {
+      if (fs.statSync(target).size !== sample.bytes) continue;
+      if (remoteSha256(fs.readFileSync(target)) === sample.sha256) return target;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
 }
 
 export interface LoadedSample {
@@ -278,6 +368,8 @@ export interface SampleLoaderOptions {
   cacheDir: string;
   /** Optional cache directory for bench/corpus/remote-manifest.json samples (defaults to `<cacheDir>/remote`). */
   remoteCacheDir?: string;
+  /** Optional read-only fallback cache directories for remote samples (defaults to `<repo>/.bench-corpora`). */
+  extraRemoteCacheDirs?: readonly string[];
   /** How many candidates of a format are tried before the format counts as unreachable. */
   attempts: number;
   /** Why a read file does not suit the pairs it is loaded for (a video with no sound for an audio target), or null when it does. */
@@ -311,12 +403,16 @@ export async function loadSample(candidates: readonly SampleCandidate[], options
     if (unavailable.length >= options.attempts || unsuitable.length >= MAX_UNSUITABLE_CANDIDATES) break;
     let file: string;
     try {
-      file =
-        candidate.corpus !== undefined
-          ? await ensureCached(candidate.corpus, options.cacheDir)
-          : candidate.remote !== undefined
-            ? await ensureSample(candidate.remote, { cacheDir: options.remoteCacheDir ?? path.join(options.cacheDir, 'remote') })
-            : candidate.path!;
+      if (candidate.corpus !== undefined) {
+        file = await ensureCached(candidate.corpus, options.cacheDir);
+      } else if (candidate.remote !== undefined) {
+        const primaryRemoteDir = options.remoteCacheDir ?? path.join(options.cacheDir, 'remote');
+        const readOnlyDirs = options.extraRemoteCacheDirs ?? defaultExtraRemoteCacheDirs();
+        const existingRemote = findCachedRemoteSample(candidate.remote, [primaryRemoteDir, ...readOnlyDirs]);
+        file = existingRemote ?? (await ensureSample(candidate.remote, { cacheDir: primaryRemoteDir }));
+      } else {
+        file = candidate.path!;
+      }
       fs.accessSync(file, fs.constants.R_OK);
     } catch (error) {
       unavailable.push({ file: candidate.id, reason: error instanceof Error ? error.message : String(error) });
@@ -447,4 +543,157 @@ export function needsJsonArrayRoot(): (file: string) => string | null {
       return `unreadable as JSON: ${error instanceof Error ? error.message : String(error)}`;
     }
   };
+}
+
+// ---- Deep scenario samples (internet + deterministic generated) ------------------------------------------------------
+
+export const DEEP_SAMPLES_MANIFEST_SCHEMA = 1;
+export const DEEP_SAMPLES_MANIFEST_PATH = path.join(__dirname, 'deep-samples-manifest.json');
+export const DEEP_SAMPLES_CACHE_DIR = path.join(testSampleCacheDirectory(), 'deep-samples');
+const DEEP_SHA256_HEX = /^[0-9a-f]{64}$/;
+
+export interface DeepInternetSample {
+  id: string;
+  filename: string;
+  format: string;
+  scenario: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+  license: string;
+  source: string;
+  description: string;
+  verifiedWith?: string;
+}
+
+export interface DeepGeneratedSample {
+  id: string;
+  filename: string;
+  format: string;
+  scenario: string;
+  generator: string;
+  description: string;
+  params?: Readonly<Record<string, string | number | boolean>>;
+}
+
+export interface DeepSamplesManifest {
+  schema: number;
+  internet: DeepInternetSample[];
+  generated: DeepGeneratedSample[];
+}
+
+export interface ResolvedDeepSample {
+  id: string;
+  kind: 'internet' | 'generated';
+  format: string;
+  scenario: string;
+  filename: string;
+  path: string;
+  bytes: number;
+  sha256?: string;
+  entry: DeepInternetSample | DeepGeneratedSample;
+}
+
+/** Resolves the deep-samples root directory from an optional base or deep-samples cache path. */
+export function deepSamplesCacheDir(cacheDir?: string): string {
+  if (cacheDir === undefined) return path.join(testSampleCacheDirectory(), 'deep-samples');
+  const resolved = path.resolve(cacheDir);
+  if (
+    path.basename(resolved) === 'deep-samples' ||
+    fs.existsSync(path.join(resolved, 'internet')) ||
+    fs.existsSync(path.join(resolved, 'generated'))
+  ) {
+    return resolved;
+  }
+  return path.join(resolved, 'deep-samples');
+}
+
+/** Reads and validates `bench/production/deep-samples-manifest.json`. */
+export function readDeepSamplesManifest(file: string = DEEP_SAMPLES_MANIFEST_PATH): DeepSamplesManifest {
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DeepSamplesManifest>;
+  if (parsed.schema !== DEEP_SAMPLES_MANIFEST_SCHEMA) {
+    throw new Error(`${file}: schema ${String(parsed.schema)}, expected ${DEEP_SAMPLES_MANIFEST_SCHEMA}`);
+  }
+  if (!Array.isArray(parsed.internet) || !Array.isArray(parsed.generated)) {
+    throw new Error(`${file}: manifest must contain internet[] and generated[] arrays`);
+  }
+  const seenIds = new Set<string>();
+  for (const item of parsed.internet) {
+    if (seenIds.has(item.id)) throw new Error(`${file}: duplicate deep sample id ${item.id}`);
+    seenIds.add(item.id);
+    if (!item.url.startsWith('https://')) throw new Error(`${file}: ${item.id} url must be https`);
+    if (!DEEP_SHA256_HEX.test(item.sha256)) throw new Error(`${file}: ${item.id} invalid sha256`);
+    if (!Number.isSafeInteger(item.bytes) || item.bytes <= 0) throw new Error(`${file}: ${item.id} invalid bytes`);
+  }
+  for (const item of parsed.generated) {
+    if (seenIds.has(item.id)) throw new Error(`${file}: duplicate deep sample id ${item.id}`);
+    seenIds.add(item.id);
+  }
+  return parsed as DeepSamplesManifest;
+}
+
+/** Disk path of an internet or generated deep sample under the deep-samples cache directory. */
+export function deepSamplePath(entry: Pick<DeepInternetSample | DeepGeneratedSample, 'filename'>, kind: 'internet' | 'generated', cacheDir?: string): string {
+  return path.join(deepSamplesCacheDir(cacheDir), kind, entry.filename);
+}
+
+/**
+ * Looks up a deep scenario sample by `id`, `scenario`, or `filename`, returning its verified local path or `null` if absent
+ * or digest-mismatched. Internet samples are SHA-256 verified against the manifest (fail-closed).
+ */
+export function findDeepSample(idOrScenario: string, cacheDir?: string, manifest: DeepSamplesManifest = readDeepSamplesManifest()): ResolvedDeepSample | null {
+  const internet = manifest.internet.find((item) => item.id === idOrScenario || item.scenario === idOrScenario || item.filename === idOrScenario);
+  if (internet !== undefined) {
+    const filePath = deepSamplePath(internet, 'internet', cacheDir);
+    if (!fs.existsSync(filePath)) return null;
+    const bytes = fs.readFileSync(filePath);
+    if (bytes.length !== internet.bytes || remoteSha256(bytes) !== internet.sha256) return null;
+    return {
+      id: internet.id,
+      kind: 'internet',
+      format: internet.format,
+      scenario: internet.scenario,
+      filename: internet.filename,
+      path: filePath,
+      bytes: bytes.length,
+      sha256: internet.sha256,
+      entry: internet,
+    };
+  }
+  const generated = manifest.generated.find((item) => item.id === idOrScenario || item.scenario === idOrScenario || item.filename === idOrScenario);
+  if (generated !== undefined) {
+    const filePath = deepSamplePath(generated, 'generated', cacheDir);
+    if (!fs.existsSync(filePath)) return null;
+    const size = fs.statSync(filePath).size;
+    return {
+      id: generated.id,
+      kind: 'generated',
+      format: generated.format,
+      scenario: generated.scenario,
+      filename: generated.filename,
+      path: filePath,
+      bytes: size,
+      entry: generated,
+    };
+  }
+  return null;
+}
+
+/**
+ * Resolves a deep scenario sample by `id`, `scenario`, or `filename` from the local deep-samples cache.
+ * Throws an actionable error if the sample is unknown, missing on disk, or fails SHA-256 verification.
+ */
+export function resolveDeepSample(idOrScenario: string, cacheDir?: string, manifest: DeepSamplesManifest = readDeepSamplesManifest()): ResolvedDeepSample {
+  const knownInternet = manifest.internet.find((item) => item.id === idOrScenario || item.scenario === idOrScenario || item.filename === idOrScenario);
+  const knownGenerated = manifest.generated.find((item) => item.id === idOrScenario || item.scenario === idOrScenario || item.filename === idOrScenario);
+  if (knownInternet === undefined && knownGenerated === undefined) {
+    throw new Error(`Unknown deep sample "${idOrScenario}" (not in ${DEEP_SAMPLES_MANIFEST_PATH})`);
+  }
+  const resolved = findDeepSample(idOrScenario, cacheDir, manifest);
+  if (resolved === null) {
+    throw new Error(
+      `Deep sample "${idOrScenario}" is missing or failed digest verification in ${deepSamplesCacheDir(cacheDir)}. Run: npx tsx bench/production/fetch-samples.ts --deep-only`
+    );
+  }
+  return resolved;
 }
