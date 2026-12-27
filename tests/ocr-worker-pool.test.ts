@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -357,7 +357,11 @@ const hasEnglishData = TESSDATA_DIRS.some(
 // Reuse only speeds up warm workers: the first page still pays for starting one, so the tests
 // assert how many workers are created rather than a latency ratio.
 describe('performOcr worker reuse', () => {
+  beforeEach(() => {
+    vi.stubEnv('TESSERACT_RUNNER', 'off');
+  });
   afterEach(async () => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     await shutdownOcrWorkerPool();
   });
@@ -404,6 +408,10 @@ const REAL_TESSDATA_DIR = TESSDATA_DIRS.find((dir) => fs.existsSync(path.join(di
 
 describe('unreadable language data', () => {
   let tessdataDir = '';
+
+  beforeEach(() => {
+    vi.stubEnv('TESSERACT_RUNNER', 'off');
+  });
 
   /** A real traineddata file cut short, like an interrupted download. */
   function truncatedTessdata(): string {

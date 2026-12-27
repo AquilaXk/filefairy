@@ -161,6 +161,11 @@ export interface OcrResult {
   /** Directory the recognition's language data was read from; for diagnostics, never sent to a client. */
   languageDataDirectory?: string;
   /**
+   * Confidence-weighted character sum computed before CJK word-merging collapses long unbroken lines
+   * to the minimum single-character confidence. Used internally to rank alternative preparations.
+   */
+  unmergedEvidence?: number;
+  /**
    * Set when the result is of a PDF page rendered for recognition: how the page's pixels relate to the PDF page
    * (frame, resolution, size), so the boxes can be placed on the page in user space.
    */

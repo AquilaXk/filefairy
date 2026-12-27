@@ -855,16 +855,18 @@ static bool handle_osd(uint32_t id, const uint8_t *body, size_t len, bool *count
   buf_release(&pbm_scratch);
 
   bool ok;
-  if (!detected) {
+  if (!detected || script_name == NULL || script_name[0] == '\0') {
     ok = send_osd_result(id, KIND_TOO_FEW_CHARS, 0, 0.0f, 0.0f, "", "too few characters for orientation detection");
   } else {
+    /*
+     * Do NOT call TessDeleteText(script_name): TessBaseAPIDetectOrientationScript forwards directly to
+     * TessBaseAPI::DetectOrientationScript (src/api/capi.cpp), which assigns a borrowed pointer into
+     * api->unicharset's internal script table (unicharset.get_script_from_script_id). Freeing it
+     * corrupts the persistent session's unicharset and triggers UAF/double-free on the next OSD call.
+     */
     char safe_script[MAX_STRING_BYTES + 1];
-    safe_script[0] = '\0';
-    if (script_name != NULL) {
-      strncpy(safe_script, script_name, MAX_STRING_BYTES);
-      safe_script[MAX_STRING_BYTES] = '\0';
-      tess.delete_text(script_name);
-    }
+    strncpy(safe_script, script_name, MAX_STRING_BYTES);
+    safe_script[MAX_STRING_BYTES] = '\0';
     ok = send_osd_result(id, KIND_OK, (int32_t)orient_deg, orient_conf, script_conf, safe_script, "");
   }
   tess.clear(api);

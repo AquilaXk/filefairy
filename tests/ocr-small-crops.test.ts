@@ -69,6 +69,7 @@ function countSegmentationRetries(): () => number {
 
 describe('small crops', () => {
   afterEach(async () => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     await shutdownOcrWorkerPool();
   });
@@ -180,6 +181,7 @@ describe('small crops', () => {
     ['tesseract'],
     async () => {
       requireTraineddata('eng');
+      vi.stubEnv('TESSERACT_RUNNER', 'off');
       const retries = countSegmentationRetries();
       const blankPage = await sharp({
         create: { width: 600, height: 400, channels: 3, background: { r: 255, g: 255, b: 255 } },
@@ -202,6 +204,7 @@ describe('small crops', () => {
       ['tesseract'],
       async () => {
         requireTraineddata('eng');
+        vi.stubEnv('TESSERACT_RUNNER', 'off');
         const retries = countSegmentationRetries();
         const result = await performOcr(fs.readFileSync(path.join(FIXTURE_DIR, page)), 'eng');
         expect(retries()).toBe(0);

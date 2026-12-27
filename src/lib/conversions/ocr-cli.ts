@@ -160,6 +160,26 @@ function mergeTsvWords(blocks: Map<number, Map<number, Map<number, TsvLine>>>, p
   return 'aligned';
 }
 
+/**
+ * Computes true per-token confidence-weighted character sum before mergeTsvWords collapses long
+ * unbroken CJK lines to the lowest single-character confidence.
+ */
+function computeUnmergedTsvEvidence(blocks: Map<number, Map<number, Map<number, TsvLine>>>): number {
+  let evidence = 0;
+  for (const paragraphs of blocks.values()) {
+    for (const lines of paragraphs.values()) {
+      for (const line of lines.values()) {
+        for (const w of line.words) {
+          if (w.confidence !== undefined) {
+            evidence += (w.confidence / CONFIDENCE_PERCENT_SCALE) * Array.from(w.text).length;
+          }
+        }
+      }
+    }
+  }
+  return evidence;
+}
+
 /** Key of a paragraph in `paragraphBoxes`; paragraph numbers restart in every block. */
 function paragraphKey(block: number, par: number): string {
   return `${block}/${par}`;
@@ -239,6 +259,8 @@ export function parseTesseractTsv(tsv: string, language?: string, pageText?: str
   }
   if (pageWidth === null) throw malformed('the page row is missing.');
 
+  const unmergedEvidence = computeUnmergedTsvEvidence(blocks);
+
   const mergeOutcome = pageText === undefined ? undefined : mergeTsvWords(blocks, pageText);
 
   const textBlocks: string[] = [];
@@ -282,6 +304,7 @@ export function parseTesseractTsv(tsv: string, language?: string, pageText?: str
     wordMerge: mergeOutcome,
     text,
     confidence: confidenceCount > 0 ? confidenceSum / confidenceCount / CONFIDENCE_PERCENT_SCALE : null,
+    unmergedEvidence,
     wordCount,
     lines,
     lineBlocks,

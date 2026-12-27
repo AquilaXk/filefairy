@@ -1105,6 +1105,93 @@ function assertRecognizeResult(decoded: DecodedResult, timeoutMs: number): void 
   }
 }
 
+const HOCR_LINE_SPAN_RE =
+  /<span\b[^>]*class=['"](?:ocr_line|ocr_header|ocr_caption|ocr_textfloat)['"][^>]*title=['"]([^'"]+)['"]/g;
+const HOCR_BBOX_RE = /\bbbox\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)/;
+const HOCR_BASELINE_RE = /\bbaseline\s+(-?[\d.]+)\s+(-?[\d.]+)/;
+const HOCR_XSIZE_RE = /\bx_size\s+(-?[\d.]+)/;
+const HOCR_XDESC_RE = /\bx_descenders\s+(-?[\d.]+)/;
+const HOCR_XASC_RE = /\bx_ascenders\s+(-?[\d.]+)/;
+
+interface HocrLineMetrics {
+  bboxKey: string;
+  baseline?: { x0: number; y0: number; x1: number; y1: number };
+  rowHeight?: number;
+  ascenders?: number;
+  descenders?: number;
+}
+
+function parseHocrLineMetrics(hocr: string): HocrLineMetrics[] {
+  const out: HocrLineMetrics[] = [];
+  if (!hocr) return out;
+  HOCR_LINE_SPAN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HOCR_LINE_SPAN_RE.exec(hocr)) !== null) {
+    const title = match[1];
+    const bbox = HOCR_BBOX_RE.exec(title);
+    if (!bbox) continue;
+    const left = Number(bbox[1]);
+    const top = Number(bbox[2]);
+    const right = Number(bbox[3]);
+    const bottom = Number(bbox[4]);
+    const entry: HocrLineMetrics = {
+      bboxKey: `${left},${top},${Math.max(1, right - left)},${Math.max(1, bottom - top)}`,
+    };
+    const bl = HOCR_BASELINE_RE.exec(title);
+    if (bl && right > left) {
+      const slope = Number(bl[1]);
+      const offset = Number(bl[2]);
+      if (Number.isFinite(slope) && Number.isFinite(offset)) {
+        entry.baseline = {
+          x0: left,
+          y0: bottom + offset,
+          x1: right,
+          y1: bottom + offset + slope * (right - left),
+        };
+      }
+    }
+    const xs = HOCR_XSIZE_RE.exec(title);
+    if (xs && Number.isFinite(Number(xs[1]))) entry.rowHeight = Number(xs[1]);
+    const xd = HOCR_XDESC_RE.exec(title);
+    if (xd && Number.isFinite(Number(xd[1]))) entry.descenders = Number(xd[1]);
+    const xa = HOCR_XASC_RE.exec(title);
+    if (xa && Number.isFinite(Number(xa[1]))) entry.ascenders = Number(xa[1]);
+    out.push(entry);
+  }
+  return out;
+}
+
+function attachHocrLineMetrics(lineBlocks: OcrResult['lineBlocks'], hocr: string): void {
+  if (!lineBlocks || lineBlocks.length === 0 || !hocr) return;
+  const metrics = parseHocrLineMetrics(hocr);
+  if (metrics.length === 0) return;
+  const byBox = new Map<string, HocrLineMetrics[]>();
+  for (const m of metrics) {
+    let list = byBox.get(m.bboxKey);
+    if (!list) {
+      list = [];
+      byBox.set(m.bboxKey, list);
+    }
+    list.push(m);
+  }
+  for (let i = 0; i < lineBlocks.length; i++) {
+    const block = lineBlocks[i];
+    const key = `${block.bbox.x},${block.bbox.y},${block.bbox.width},${block.bbox.height}`;
+    const list = byBox.get(key);
+    let m: HocrLineMetrics | undefined;
+    if (list && list.length > 0) {
+      m = list.shift();
+    } else if (metrics.length === lineBlocks.length) {
+      m = metrics[i];
+    }
+    if (!m) continue;
+    if (m.baseline) block.baseline = m.baseline;
+    if (m.rowHeight !== undefined) block.rowHeight = m.rowHeight;
+    if (m.ascenders !== undefined) block.ascenders = m.ascenders;
+    if (m.descenders !== undefined) block.descenders = m.descenders;
+  }
+}
+
 async function runSingleRecognition(
   request: TesseractRunnerRecognizeRequest,
   rawPixels: DecodedRawPixels,
@@ -1118,6 +1205,7 @@ async function runSingleRecognition(
   }
   const realDir = safeRealpath(request.tessdataDir);
   const affinityKey = `${realDir}\u0000${request.tesseractLang}\u0000${engineMode}`;
+  const requestedMarkup: OcrEngineMarkupFormat = request.engineMarkup ?? 'hocr';
 
   const frame = await getPool().runJob(
     realDir,
@@ -1130,7 +1218,7 @@ async function runSingleRecognition(
             psm,
             oem: engineMode,
             dpi: request.dpi ?? 0,
-            engineMarkup: request.engineMarkup,
+            engineMarkup: requestedMarkup,
             tessdataDir: realDir,
             lang: request.tesseractLang,
             image: rawPixels,
@@ -1152,6 +1240,9 @@ async function runSingleRecognition(
     request.tesseractLang,
     decoded.utf8
   );
+  if (requestedMarkup === 'hocr' && decoded.markup) {
+    attachHocrLineMetrics(parsed.lineBlocks, decoded.markup);
+  }
   if (request.engineMarkup) {
     return { ...parsed, engineMarkup: { format: request.engineMarkup, content: decoded.markup } };
   }
@@ -1247,6 +1338,7 @@ export async function runOsdWithTesseractRunner(
   if (decoded.kind !== KIND_OK) {
     throw new TesseractRunnerDeclinedError(`Tesseract runner OSD failed (${decoded.kind}): ${decoded.err}`);
   }
+  if (decoded.scriptName.trim() === '') return null;
 
   const normalizedOrient = ((decoded.orientDeg % FULL_TURN_DEGREES) + FULL_TURN_DEGREES) % FULL_TURN_DEGREES;
   const rotateDegrees = (FULL_TURN_DEGREES - normalizedOrient) % FULL_TURN_DEGREES;

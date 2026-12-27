@@ -34,9 +34,11 @@ const PAGE_TIMEOUT_MS = 120_000;
 const MAX_CER_PERCENT = 1;
 
 beforeEach(() => {
+  vi.stubEnv('TESSERACT_RUNNER', 'off');
   poolRun.mockReset();
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 

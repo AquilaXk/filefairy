@@ -986,7 +986,15 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
     signal?.throwIfAborted();
     const candidate = await readPreparedPage(attempt, alternative);
     const evidence = scorePage(candidate);
-    if (evidence >= bestEvidence * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN) {
+    const better = koreanNeural
+      ? evidence >= bestEvidence * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN
+      : isBetterAlternativeCandidate(
+          evidence,
+          bestEvidence,
+          candidate.page.result.confidence,
+          best.page.result.confidence
+        );
+    if (better) {
       best = candidate;
       bestEvidence = evidence;
     }
@@ -1033,9 +1041,34 @@ async function readSecondTimeWithOnnx(read: () => Promise<RecognizedPage | null>
   return selectBetterOnnxReading(await probeOnnxSecondReading(read, signal), tesseract);
 }
 
+/** Near-tied character evidence ratio below which a candidate cannot win on word-confidence tie-break. */
+const OCR_ALTERNATIVE_TIE_EVIDENCE_RATIO = 0.98;
+/** Minimum relative mean word-confidence gain required to break a near-tied character-evidence score. */
+const OCR_ALTERNATIVE_TIE_MIN_CONF_GAIN = 1.15;
+
+function isBetterAlternativeCandidate(
+  candidateEvidence: number,
+  bestEvidence: number,
+  candidateConfidence: number | null,
+  bestConfidence: number | null
+): boolean {
+  if (candidateEvidence >= bestEvidence * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN) return true;
+  if (
+    bestEvidence > 0 &&
+    candidateEvidence >= bestEvidence * OCR_ALTERNATIVE_TIE_EVIDENCE_RATIO &&
+    candidateConfidence !== null &&
+    bestConfidence !== null &&
+    bestConfidence > 0 &&
+    candidateConfidence >= bestConfidence * OCR_ALTERNATIVE_TIE_MIN_CONF_GAIN
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** How much of a page was read, and how well: confident characters recognized (see confidenceWeightedCharacters). */
 function readingEvidence(result: OcrResult): number {
-  return confidenceWeightedCharacters(result.lineBlocks ?? []);
+  return result.unmergedEvidence ?? confidenceWeightedCharacters(result.lineBlocks ?? []);
 }
 
 /** Prepares the page (turned by `quarterTurn`) with `steps` and reads it with the WebAssembly engine, then the native tool. */
@@ -1290,9 +1323,14 @@ function mergeRunnerBandResults(
   const wordCount = countWords(text);
   if (wordCount === 0) return null;
   const wordMerge = combineWordMerge(wordMerges);
+  const allHaveUnmerged = results.every((r) => r.unmergedEvidence !== undefined);
+  const unmergedEvidence = allHaveUnmerged
+    ? results.reduce((sum, r) => sum + (r.unmergedEvidence ?? 0), 0)
+    : undefined;
   return {
     text,
     confidence: characterWeightedConfidence(lineBlocks),
+    ...(unmergedEvidence !== undefined ? { unmergedEvidence } : {}),
     wordCount,
     lines: lines.length > 0 ? lines : text.split('\n'),
     lineBlocks,

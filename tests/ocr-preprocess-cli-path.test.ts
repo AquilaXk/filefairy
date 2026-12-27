@@ -1,4 +1,4 @@
-import { describe, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -40,6 +40,12 @@ function requireEnglishData(): void {
 }
 
 describe('page preparation on the native CLI path', () => {
+  beforeEach(() => {
+    vi.stubEnv('TESSERACT_RUNNER', 'off');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   // en_c is read at 2.0% at 72 dpi (and en_a at 0.8%) without the preparation steps. An unevenly lit page is
   // prepared twice, without and with binarization, and so reaches the engine twice before the CLI reads it.
   for (const [page, variant, engineAttempts] of [

@@ -500,6 +500,14 @@ describe.skipIf(realTesseractMissing)('tesseract-runner native binary CLI, proto
     expect(runnerOsd!.script).toBe(cliOsd.script);
     expect(runnerOsd!.rotateDegrees).toBe(180);
 
+    // Repeat OSD 3 more times on the SAME persistent worker session to verify script_name is never freed/corrupted
+    for (let repeat = 0; repeat < 3; repeat++) {
+      const again = await runOsdWithTesseractRunner({ tessdataDir: tessdataDir!, image: pgm180 });
+      expect(again).not.toBeNull();
+      expect(again!.rotateDegrees).toBe(180);
+      expect(again!.script).toBe('Latin');
+    }
+
     // Blank image -> returns null (KIND_TOO_FEW_CHARS)
     const blankPgm = encodePgm(new Uint8Array(200 * 200).fill(255), 200, 200);
     expect(await runOsdWithTesseractRunner({ tessdataDir: tessdataDir!, image: blankPgm })).toBeNull();
@@ -522,6 +530,8 @@ describe.skipIf(realTesseractMissing)('tesseract-runner native binary CLI, proto
     ]);
     expect(r1.text).toBe(r2.text);
     expect(r2.text).toBe(r3.text);
+    expect(r1.lineBlocks?.[0]?.baseline).toBeDefined();
+    expect(r1.lineBlocks?.[0]?.rowHeight).toBeGreaterThan(0);
     expect(tesseractRunnerState().ran).toBeGreaterThanOrEqual(3);
 
     // Missing traineddata -> OcrEngineUnavailableError (KIND_INIT_FAILED)
