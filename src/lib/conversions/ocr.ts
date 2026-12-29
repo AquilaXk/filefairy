@@ -360,7 +360,7 @@ export async function recognizeEncodedImagePages(
       signal.throwIfAborted();
       const recognizedPage = await recognizePage(image, options.language, {
         steps: illustrated ? ILLUSTRATED_PAGE_STEPS : OCR_PREPROCESS_STEPS,
-        detectOrientation: illustrated ? (options.detectOrientation === true ? true : false) : options.detectOrientation,
+        detectOrientation: illustrated ? options.detectOrientation === true : options.detectOrientation,
         parallelBands: bandsAllowed,
         signal,
         rescue,
