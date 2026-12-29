@@ -2,6 +2,18 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.17.0] - 2026-12-29
+
+### Added
+
+- New FileFairy logo artwork across the web app icon, Open Graph brand mark, docs-site favicon and logo, demo media, and workspace screenshots.
+- Vertical CJK/Korean OCR language packs bundled in the worker and web images, with image-to-PDF deskew enabled by default.
+
+### Fixed
+
+- Vietnamese OCR routing, 1-bit scan duplicate removal, and column, table, and Arabic OCR hardening.
+- Multi-column bordered tables no longer split rows incorrectly during OCR gutter detection.
+
 ## [0.15.7] - 2026-12-25
 
 ### Added
