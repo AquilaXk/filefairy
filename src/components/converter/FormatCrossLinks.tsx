@@ -3,7 +3,7 @@ import { useTranslations } from '#intl';
 import { Link } from '@/i18n/navigation';
 import type { FormatCategory } from '@/lib/types';
 import { formatChipLabel } from '@/lib/format-full-names';
-import { REGISTRY_STATS } from '@/lib/registry-stats';
+import { CLIENT_REGISTRY_STATS } from '@/lib/registry-client';
 
 const CHIP_CLASS =
   'inline-flex items-center rounded-xs border border-rule bg-surface/80 px-2.5 py-1 font-mono text-xs uppercase text-ink transition-colors hover:border-accent/40 hover:bg-accent/5 hover:text-accent-ink';
@@ -83,11 +83,11 @@ export function FormatCrossLinks({ format, targets, sources }: Readonly<FormatCr
 }
 
 /** The category page's list of every format of the category, each linking its own converter. */
-export function CategoryConverters({ category }: Readonly<{ category: FormatCategory }>) {
+export function CategoryConverters({ category, formatIds }: Readonly<{ category: FormatCategory; formatIds?: readonly string[] }>) {
   const t = useTranslations('converterPage.crossLinks.category');
   const tCategory = useTranslations('formatCategories');
-  const stat = REGISTRY_STATS.categories.find((entry) => entry.id === category);
-  if (!stat) {
+  const ids = formatIds ?? CLIENT_REGISTRY_STATS.categories.find((entry) => entry.id === category)?.formats.map((fmt) => fmt.id);
+  if (!ids) {
     return null;
   }
   const label = tCategory(category);
@@ -98,7 +98,7 @@ export function CategoryConverters({ category }: Readonly<{ category: FormatCate
         eyebrow={t('eyebrow')}
         heading={t('heading', { category: label })}
         intro={t('intro')}
-        chips={stat.formats.map((fmt) => ({ href: `/${fmt.id}-converter`, label: formatChipLabel(fmt.id) }))}
+        chips={ids.map((id) => ({ href: `/${id}-converter`, label: formatChipLabel(id) }))}
       />
     </section>
   );

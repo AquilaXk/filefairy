@@ -12,8 +12,11 @@ import {
 import { extractDownloadExtension, resolveCompletedDownloadFilename, sanitizeDownloadLeafFilename } from '@/lib/download-filename';
 import { ConversionQueueItem, ConversionOptions } from '@/lib/types';
 import { isPlainRecord } from '@/lib/type-guards';
-import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
-import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
+import {
+  detectClientUploadedSourceFormat,
+  getAvailableClientTargetFormats,
+  getClientFormatByExtension,
+} from '@/lib/registry-client';
 import { executeItemConversion } from '@/lib/client-converter';
 import { releaseEdgeResultResources } from '@/lib/edge/pipelines/opfs-streaming-pipeline';
 import {
@@ -50,16 +53,16 @@ function createQueueItemId(fileName: string): string {
 }
 
 function isSupportedQueueSource(sourceFormat: string): boolean {
-  return Boolean(getFormatByExtension(sourceFormat)) && getAvailableTargetFormats(sourceFormat).length > 0;
+  return Boolean(getClientFormatByExtension(sourceFormat)) && getAvailableClientTargetFormats(sourceFormat).length > 0;
 }
 
 function resolveInitialTargetFormat(sourceFormat: string, effectiveDefault?: string): string {
   if (!effectiveDefault || effectiveDefault.toLowerCase() === 'any') return '';
   const cleanTarget = effectiveDefault.toLowerCase();
-  if (!getFormatByExtension(sourceFormat)) {
+  if (!getClientFormatByExtension(sourceFormat)) {
     return '';
   }
-  return getAvailableTargetFormats(sourceFormat).some((f) => f.id === cleanTarget) ? cleanTarget : '';
+  return getAvailableClientTargetFormats(sourceFormat).some((f) => f.id === cleanTarget) ? cleanTarget : '';
 }
 
 function extractRawExtension(filename: string): string {
@@ -156,7 +159,7 @@ export function buildUniqueArchiveName(itemName: string, targetFormat: string, u
 
 /** A queue item for a dropped file. Whether it is over the viewer's limit is read when the row renders, since the plan can still change. */
 export function buildQueuedFileItem(file: File, effectiveDefault?: string, operation?: HeroOperation): ConversionQueueItem {
-  const detected = detectUploadedSourceFormat(file.name);
+  const detected = detectClientUploadedSourceFormat(file.name);
   const sourceFormat = detected?.extension.toLowerCase() ?? extractRawExtension(file.name);
   const targetFormat = resolveInitialTargetFormat(sourceFormat, effectiveDefault);
   return {
@@ -423,7 +426,7 @@ export function createQueueMutators(ctx: QueueMutationContext) {
     mutateIdleItems(
       (i) =>
         i.targetFormat.toLowerCase() !== clean &&
-        getAvailableTargetFormats(i.sourceFormat).some((f) => f.id === clean),
+        getAvailableClientTargetFormats(i.sourceFormat).some((f) => f.id === clean),
       (i) => ({
         targetFormat: clean,
         options: sanitizeOptionsForPair(i.options, i.sourceFormat, clean),

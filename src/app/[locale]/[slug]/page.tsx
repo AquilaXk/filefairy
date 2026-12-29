@@ -1,14 +1,17 @@
 import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { getTranslations } from '#intl/server';
-import ConverterPageView from '@/components/pages/ConverterPageView';
+import ConverterPageView, { type ConverterPageServerMeta } from '@/components/pages/ConverterPageView';
 import { localizeSlugCopy } from '@/components/converter/slug-copy';
 import PageMessages from '@/i18n/PageMessages';
 import { localeAlternates, socialMetadata } from '@/i18n/metadata';
 import { getPathname } from '@/i18n/navigation';
 import { resolvePageLocale } from '@/i18n/page';
 import type { AppLocale } from '@/i18n/routing';
-import { aliasRedirectSlug, parseConverterSlug, type ParsedSlug } from '@/lib/slug-parser';
+import { otherFormats } from '@/lib/format-aliases';
+import { FORMAT_REGISTRY } from '@/lib/registry';
+import { REGISTRY_STATS } from '@/lib/registry-stats';
+import { aliasRedirectSlug, offersConversion, parseConverterSlug, type ParsedSlug } from '@/lib/slug-parser';
 import { getAnonymousDailyLimit } from '@/lib/plan-limits';
 import { websiteCaptureEnabled } from '@/lib/capture/capture-enabled';
 
@@ -49,17 +52,46 @@ export async function generateMetadata({ params }: ConverterPageProps): Promise<
   };
 }
 
+function buildConverterPageServerMeta(parsed: ParsedSlug): ConverterPageServerMeta {
+  const srcKey = parsed.sourceFormat.toLowerCase();
+  const tgtKey = parsed.targetFormat.toLowerCase();
+  const targetForReverse = tgtKey !== 'any' ? tgtKey : srcKey;
+  const sourceFormatRegistry = FORMAT_REGISTRY[srcKey];
+  const convertFromTargets =
+    parsed.isInfoPage || !sourceFormatRegistry ? [] : otherFormats(sourceFormatRegistry.targetFormats, [srcKey]);
+  const convertToSources = parsed.isInfoPage
+    ? []
+    : otherFormats(
+        Object.keys(FORMAT_REGISTRY).filter((key) => offersConversion(key, targetForReverse)),
+        [targetForReverse]
+      );
+  const categoryId =
+    parsed.copy.kind === 'format' && parsed.copy.name.kind === 'category' ? parsed.copy.name.id : undefined;
+  const categoryFormatIds = categoryId
+    ? REGISTRY_STATS.categories
+        .find((entry) => entry.id === categoryId)
+        ?.formats.map((fmt) => fmt.id)
+    : undefined;
+  return {
+    totalFormatCount: REGISTRY_STATS.formatCount,
+    convertFromTargets,
+    convertToSources,
+    categoryFormatIds,
+  };
+}
+
 export default async function ConverterPage({ params }: Readonly<ConverterPageProps>) {
   const { slug } = await params;
   const locale = await resolvePageLocale(params);
   const parsed = pageSlug(slug, locale);
+  const serverMeta = buildConverterPageServerMeta(parsed);
   return (
     <PageMessages
       page="converter"
       formatIds={[parsed.sourceFormat, parsed.targetFormat]}
       webAppJsonLd={parsed.isInfoPage ? undefined : { kind: 'converter', locale, parsed }}
     >
-      <ConverterPageView parsed={parsed} dailyLimit={getAnonymousDailyLimit()} />
+      <ConverterPageView parsed={parsed} dailyLimit={getAnonymousDailyLimit()} serverMeta={serverMeta} />
     </PageMessages>
   );
 }

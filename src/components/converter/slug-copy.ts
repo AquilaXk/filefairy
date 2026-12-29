@@ -1,5 +1,5 @@
 import type { Messages, useTranslations } from '#intl';
-import { FORMAT_REGISTRY, getAvailableTargetFormats } from '@/lib/registry';
+import { CLIENT_FORMAT_REGISTRY, getAvailableClientTargetFormats } from '@/lib/registry-client';
 import { otherFormats } from '@/lib/format-aliases';
 import type { FormatCategory } from '@/lib/types';
 import type { AppLocale } from '@/i18n/routing';
@@ -54,7 +54,7 @@ function nameOf(t: SlugCopyTranslator, name: SlugName): string {
 /** What a format page converts: "videos" for a category, "TTF fonts" for a format, by the noun of its family. */
 function formatPageFiles(t: SlugCopyTranslator, name: SlugName): string {
   if (name.kind === 'category') return t(`files.category.${name.id}`);
-  const def = FORMAT_REGISTRY[name.id];
+  const def = CLIENT_FORMAT_REGISTRY[name.id];
   if (!def) return name.display;
   return t(`files.kind.${def.category}`, { name: name.display });
 }
@@ -74,7 +74,7 @@ const LIST_OF: Readonly<Record<AppLocale, (items: readonly string[]) => string>>
 
 /** Formats the registry converts `source` to, each named once by its own name, other than `source` and `target`. */
 function relatedTargets(source: string, target: string): string[] {
-  const ids = getAvailableTargetFormats(source).map(({ id }) => id);
+  const ids = getAvailableClientTargetFormats(source).map(({ id }) => id);
   return otherFormats(ids, [source, target])
     .slice(0, RELATED_FORMAT_COUNT)
     .map((id) => id.toUpperCase());
@@ -124,8 +124,8 @@ export function localizeSlugCopy(t: SlugCopyTranslator, parsed: ParsedSlug, loca
     case 'pair': {
       const [src, tgt] = [copy.src.toUpperCase(), copy.tgt.toUpperCase()];
       const names = { src: t('files.format', { name: src }), tgt, tgtFiles: t('files.format', { name: tgt }) };
-      const sourceCategory = FORMAT_REGISTRY[source].category;
-      const extractsAudio = sourceCategory === 'video' && FORMAT_REGISTRY[target].category === 'audio';
+      const sourceCategory = CLIENT_FORMAT_REGISTRY[source].category;
+      const extractsAudio = sourceCategory === 'video' && CLIENT_FORMAT_REGISTRY[target].category === 'audio';
       const subjects = OPTION_INTRO_CATEGORIES.has(sourceCategory)
         ? optionSubjects(source, target).map((subject) => t(`subjects.${subject}`))
         : [];

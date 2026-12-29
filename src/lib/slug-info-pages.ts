@@ -2,9 +2,9 @@ import { MERGE_FORMATS } from './jobs/graph-operations';
 import { OPTIMIZABLE_FORMATS } from './jobs/optimize-formats';
 import { COMPRESSED_IMAGE_FORMATS } from './image-compression';
 import { isCategoryWord, type CategoryWord } from './category-words';
-import { FORMAT_REGISTRY } from './registry';
+import { CLIENT_FORMAT_REGISTRY } from './registry-client';
 
-const isRegistered = (format: string): boolean => Object.hasOwn(FORMAT_REGISTRY, format);
+const isRegistered = (format: string): boolean => Object.hasOwn(CLIENT_FORMAT_REGISTRY, format);
 
 /**
  * Whether two names are formats of the registry, not category words, and the registry lists the conversion between them.
@@ -17,7 +17,7 @@ export function offersConversion(source: string, target: string): boolean {
     isRegistered(target) &&
     !isCategoryWord(source) &&
     !isCategoryWord(target) &&
-    FORMAT_REGISTRY[source].targetFormats.includes(target)
+    CLIENT_FORMAT_REGISTRY[source].targetFormats.includes(target)
   );
 }
 

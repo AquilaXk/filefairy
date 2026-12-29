@@ -6,7 +6,7 @@ import { ArrowRight } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import type { FormatCategory } from '@/lib/types';
 import { formatChipLabel } from '@/lib/format-full-names';
-import { CategoryRegistryStat, REGISTRY_STATS } from '@/lib/registry-stats';
+import { type ClientCategoryRegistryStat, CLIENT_REGISTRY_STATS } from '@/lib/registry-client';
 import { categoryIcon } from './workbench/FormatIcon';
 import { HighQualityCard, RestApiWorkflowCard, SecurityDataHandlingCard } from './workbench/HomeEditorialSections';
 
@@ -90,7 +90,7 @@ function FormatDirectoryCard({
   activeCategory,
   onSelectCategory,
 }: Readonly<{
-  activeCategory: CategoryRegistryStat;
+  activeCategory: ClientCategoryRegistryStat;
   onSelectCategory: (id: FormatCategory) => void;
 }>) {
   const t = useTranslations('features');
@@ -107,14 +107,14 @@ function FormatDirectoryCard({
         </h2>
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-3">
           {t('directoryIntro', {
-            formats: REGISTRY_STATS.formatCount,
-            categories: REGISTRY_STATS.categoryCount,
-            pairs: format.number(REGISTRY_STATS.pairCount),
+            formats: CLIENT_REGISTRY_STATS.formatCount,
+            categories: CLIENT_REGISTRY_STATS.categoryCount,
+            pairs: format.number(CLIENT_REGISTRY_STATS.pairCount),
           })}
         </p>
 
         <div className="mt-5 flex flex-wrap gap-1.5">
-          {REGISTRY_STATS.categories.map((cat) => {
+          {CLIENT_REGISTRY_STATS.categories.map((cat) => {
             const isSelected = cat.id === activeCategory.id;
             const Icon = categoryIcon(cat.id);
 
@@ -191,8 +191,8 @@ export default function Features({ apiOrigin }: Readonly<{ apiOrigin: string }>)
   const [selectedCategory, setSelectedCategory] = useState<FormatCategory>('document');
 
   const activeCategory =
-    REGISTRY_STATS.categories.find((cat) => cat.id === selectedCategory) ||
-    REGISTRY_STATS.categories[0];
+    CLIENT_REGISTRY_STATS.categories.find((cat) => cat.id === selectedCategory) ||
+    CLIENT_REGISTRY_STATS.categories[0];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 grid grid-cols-1 gap-x-20 gap-y-10 lg:grid-cols-3 items-start">

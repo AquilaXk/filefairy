@@ -1,4 +1,4 @@
-import { FORMAT_REGISTRY } from './registry';
+import { CLIENT_FORMAT_REGISTRY } from './registry-client';
 import { canonicalFormat, isSameFormat } from './format-aliases';
 import { CATEGORY_WORDS, isCategoryWord } from './category-words';
 import {
@@ -39,7 +39,7 @@ function parseFormatConverterSlug(cleanSlug: string): SlugPage | null {
   if (isCategoryWord(word)) {
     return formatPage(CATEGORY_WORDS[word].format, { kind: 'category', id: word, display: CATEGORY_WORDS[word].display });
   }
-  return Object.hasOwn(FORMAT_REGISTRY, word) ? formatPage(word, { kind: 'format', id: word, display: word.toUpperCase() }) : null;
+  return Object.hasOwn(CLIENT_FORMAT_REGISTRY, word) ? formatPage(word, { kind: 'format', id: word, display: word.toUpperCase() }) : null;
 }
 
 /** Names people type for a format the registry knows under another id. */

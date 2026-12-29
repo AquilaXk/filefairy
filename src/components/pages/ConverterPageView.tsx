@@ -7,9 +7,8 @@ import { PairHero, QueueHeader } from '@/components/Hero';
 import { MAIN_FILE_INPUT_ID } from '@/components/hero/useHeroUpload';
 import ConversionQueue from '@/components/ConversionQueue';
 import Footer from '@/components/Footer';
-import { FORMAT_REGISTRY } from '@/lib/registry';
+import { CLIENT_FORMAT_REGISTRY, CLIENT_REGISTRY_STATS } from '@/lib/registry-client';
 import { otherFormats } from '@/lib/format-aliases';
-import { REGISTRY_STATS } from '@/lib/registry-stats';
 import { offersConversion, type ParsedSlug } from '@/lib/slug-parser';
 import { PAGE_TOOL_SLUGS } from '@/lib/slug-info-pages';
 import type { WebTool } from '@/lib/tools/tool-names';
@@ -83,8 +82,20 @@ function toolOf(kind: ParsedSlug['copy']['kind']): WebTool | undefined {
   }
 }
 
+/** Server-computed converter page metadata passed from the page server component to avoid redundant client scans. */
+export interface ConverterPageServerMeta {
+  totalFormatCount: number;
+  convertFromTargets: string[];
+  convertToSources: string[];
+  categoryFormatIds?: string[];
+}
+
 /** A converter, tool or information page, as the server's page parsed its slug; `dailyLimit` is the anonymous daily allowance the server enforces, read on the server. */
-export default function ConverterPageView({ parsed, dailyLimit }: Readonly<{ parsed: ParsedSlug; dailyLimit: number }>) {
+export default function ConverterPageView({
+  parsed,
+  dailyLimit,
+  serverMeta,
+}: Readonly<{ parsed: ParsedSlug; dailyLimit: number; serverMeta?: ConverterPageServerMeta }>) {
   const tool = toolOf(parsed.copy.kind);
   const locale = useLocale();
   const copy = localizeSlugCopy(useTranslations('slugPages'), parsed, locale);
@@ -100,14 +111,18 @@ export default function ConverterPageView({ parsed, dailyLimit }: Readonly<{ par
       />
     );
   }
-  return <ConversionPageView parsed={parsed} dailyLimit={dailyLimit} />;
+  return <ConversionPageView parsed={parsed} dailyLimit={dailyLimit} serverMeta={serverMeta} />;
 }
 
-function ConversionPageView({ parsed, dailyLimit }: Readonly<{ parsed: ParsedSlug; dailyLimit: number }>) {
+function ConversionPageView({
+  parsed,
+  dailyLimit,
+  serverMeta,
+}: Readonly<{ parsed: ParsedSlug; dailyLimit: number; serverMeta?: ConverterPageServerMeta }>) {
   const locale = useLocale();
   const tSlug = useTranslations('slugPages');
   const copy = localizeSlugCopy(tSlug, parsed, locale);
-  const totalFormatCount = REGISTRY_STATS.formatCount;
+  const totalFormatCount = serverMeta?.totalFormatCount ?? CLIENT_REGISTRY_STATS.formatCount;
 
   const bundlePrefix = `filefairy_${parsed.sourceFormat}_to_${parsed.targetFormat || 'files'}`;
   const operation = operationOf(parsed.copy.kind);
@@ -135,21 +150,24 @@ function ConversionPageView({ parsed, dailyLimit }: Readonly<{ parsed: ParsedSlu
   const isCategorySlug = parsed.copy.kind === 'format' && parsed.copy.name.kind === 'category';
   const targetForReverse = tgtKey !== 'any' ? tgtKey : srcKey;
 
-  const sourceFormatRegistry = FORMAT_REGISTRY[srcKey];
+  const sourceFormatRegistry = CLIENT_FORMAT_REGISTRY[srcKey];
   const convertFromTargets = React.useMemo(
-    () => (parsed.isInfoPage || !sourceFormatRegistry ? [] : otherFormats(sourceFormatRegistry.targetFormats, [srcKey])),
-    [parsed.isInfoPage, sourceFormatRegistry, srcKey]
+    () =>
+      serverMeta?.convertFromTargets ??
+      (parsed.isInfoPage || !sourceFormatRegistry ? [] : otherFormats(sourceFormatRegistry.targetFormats, [srcKey])),
+    [serverMeta?.convertFromTargets, parsed.isInfoPage, sourceFormatRegistry, srcKey]
   );
 
   const convertToSources = React.useMemo(
     () =>
-      parsed.isInfoPage
+      serverMeta?.convertToSources ??
+      (parsed.isInfoPage
         ? []
         : otherFormats(
-            Object.keys(FORMAT_REGISTRY).filter((key) => offersConversion(key, targetForReverse)),
+            Object.keys(CLIENT_FORMAT_REGISTRY).filter((key) => offersConversion(key, targetForReverse)),
             [targetForReverse]
-          ),
-    [parsed.isInfoPage, targetForReverse]
+          )),
+    [serverMeta?.convertToSources, parsed.isInfoPage, targetForReverse]
   );
 
   if (parsed.isInfoPage) {
@@ -212,7 +230,7 @@ function ConversionPageView({ parsed, dailyLimit }: Readonly<{ parsed: ParsedSlu
             {!isCategorySlug && <FormatCards ids={isPair ? [srcKey, tgtKey] : [srcKey]} />}
 
             {parsed.copy.kind === 'format' && parsed.copy.name.kind === 'category' && (
-              <CategoryConverters category={parsed.copy.name.id} />
+              <CategoryConverters category={parsed.copy.name.id} formatIds={serverMeta?.categoryFormatIds} />
             )}
             {parsed.copy.kind === 'format' && parsed.copy.name.kind !== 'category' && (
               <FormatCrossLinks format={parsed.sourceFormat} targets={convertFromTargets} sources={convertToSources} />

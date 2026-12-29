@@ -1,4 +1,4 @@
-import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
+import { getAvailableClientTargetFormats, getClientFormatByExtension } from '@/lib/registry-client';
 import type { ConversionQueueItem } from '@/lib/types';
 
 /** Why a queued file cannot be converted at all, whatever target it gets. The first reason that applies is the one named. */
@@ -10,6 +10,6 @@ export function unconvertibleReason(
 ): UnconvertibleReason | null {
   if (item.size > maxFileBytes) return 'oversize';
   if (item.size <= 0) return 'empty';
-  if (!getFormatByExtension(item.sourceFormat) || getAvailableTargetFormats(item.sourceFormat).length === 0) return 'unsupported';
+  if (!getClientFormatByExtension(item.sourceFormat) || getAvailableClientTargetFormats(item.sourceFormat).length === 0) return 'unsupported';
   return null;
 }

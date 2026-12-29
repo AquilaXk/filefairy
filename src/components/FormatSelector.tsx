@@ -3,16 +3,19 @@
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from '#intl';
-import type { FormatDefinition } from '@/lib/types';
-import { FORMAT_REGISTRY, getAllFormats } from '@/lib/registry';
-import { CATEGORY_ORDER } from '@/lib/registry-stats';
+import {
+  CATEGORY_ORDER,
+  CLIENT_FORMAT_REGISTRY,
+  getAllClientFormats,
+  type ClientFormatSummary,
+} from '@/lib/registry-client';
 import { canonicalFormat, collapseAliases } from '@/lib/format-aliases';
 import { FormatSelectorBody, formatLabel } from './workbench/FormatSelectorView';
 import { usePopoverDismiss } from './workbench/usePopoverDismiss';
 
 /** What a picker offers and reports, which the button that opens it takes as its own props. */
 export interface FormatChoiceProps {
-  availableFormats?: readonly FormatDefinition[]; selectedFormatId?: string; sourceFormat?: string;
+  availableFormats?: readonly ClientFormatSummary[]; selectedFormatId?: string; sourceFormat?: string;
   onSelect: (formatId: string) => void; title?: string;
 }
 
@@ -42,26 +45,26 @@ function sortFormatCategories(keys: Iterable<string>): string[] {
   });
 }
 
-function resolveInitialCategory(currentFormatId: string | undefined, sourceFormat: string | undefined, allFormats: FormatDefinition[], categories: string[]): string {
+function resolveInitialCategory(currentFormatId: string | undefined, sourceFormat: string | undefined, allFormats: ClientFormatSummary[], categories: string[]): string {
   const valid = (cat: string | undefined) => (cat && categories.includes(cat) ? cat : null);
   const source = sourceFormat?.toLowerCase();
   return (
     valid(allFormats.find((f) => f.id === currentFormatId)?.category) ??
-    valid(source ? FORMAT_REGISTRY[source]?.category : undefined) ??
+    valid(source ? CLIENT_FORMAT_REGISTRY[source]?.category : undefined) ??
     categories[0] ??
     'document'
   );
 }
 
-const byLabel = (a: FormatDefinition, b: FormatDefinition) => {
+const byLabel = (a: ClientFormatSummary, b: ClientFormatSummary) => {
   const [labelA, labelB] = [formatLabel(a), formatLabel(b)];
   if (labelA === labelB) return 0;
   return labelA < labelB ? -1 : 1;
 };
 
 /** The formats of each category, alphabetically by label, as the reference lists them. */
-function groupFormatsByCategory(allFormats: FormatDefinition[]): Map<string, FormatDefinition[]> {
-  const map = new Map<string, FormatDefinition[]>();
+function groupFormatsByCategory(allFormats: ClientFormatSummary[]): Map<string, ClientFormatSummary[]> {
+  const map = new Map<string, ClientFormatSummary[]>();
   for (const fmt of allFormats) {
     const cat = fmt.category || 'document';
     const group = map.get(cat);
@@ -73,7 +76,7 @@ function groupFormatsByCategory(allFormats: FormatDefinition[]): Map<string, For
 }
 
 /** The formats a search names: by id, extension or name, and an alias offered alone by the format it stands for (tgz finds TAR.GZ). */
-function filterDisplayedFormats(allFormats: FormatDefinition[], byCategory: Map<string, FormatDefinition[]>, activeCategory: string, search: string): FormatDefinition[] {
+function filterDisplayedFormats(allFormats: ClientFormatSummary[], byCategory: Map<string, ClientFormatSummary[]>, activeCategory: string, search: string): ClientFormatSummary[] {
   const q = search.trim().toLowerCase();
   if (!q) return byCategory.get(activeCategory) || [];
   const named = canonicalFormat(q);
@@ -273,7 +276,7 @@ export default function FormatSelector({
   const [search, setSearch] = useState('');
   const popoverRef = useRef<HTMLDialogElement>(null);
 
-  const allFormats = useMemo(() => collapseAliases(availableFormats ?? getAllFormats(), (format) => format.id), [availableFormats]);
+  const allFormats = useMemo(() => collapseAliases(availableFormats ?? getAllClientFormats(), (format) => format.id), [availableFormats]);
   const categoriesWithFormats = useMemo(() => groupFormatsByCategory(allFormats), [allFormats]);
   const categories = useMemo(() => sortFormatCategories(categoriesWithFormats.keys()), [categoriesWithFormats]);
   const currentFormatId = selectedFormatId ? canonicalFormat(selectedFormatId.toLowerCase()) : undefined;

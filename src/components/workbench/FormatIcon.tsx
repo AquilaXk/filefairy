@@ -3,7 +3,7 @@ import {
   Archive, BookOpen, Captions, Compass, Database, FileImage, FileText, Layers, Music, Presentation, Type, Video, type LucideIcon,
 } from 'lucide-react';
 import type { FormatCategory } from '@/lib/types';
-import { FORMAT_REGISTRY } from '@/lib/registry';
+import { CLIENT_FORMAT_REGISTRY } from '@/lib/registry-client';
 
 /** The glyph of each format category: the one-colour icons of the catalogue tabs. */
 const CATEGORY_ICONS: Readonly<Record<FormatCategory, LucideIcon>> = {
@@ -66,7 +66,7 @@ export function FormatIcon({ format, className }: Readonly<{ format: string; cla
   if (id === 'any') return <Layers aria-hidden="true" className={className} />;
   const name = Object.hasOwn(FORMAT_FILE_ICONS, id)
     ? FORMAT_FILE_ICONS[id]
-    : CATEGORY_FILE_ICONS[(FORMAT_REGISTRY[id]?.category ?? 'document') as FormatCategory] ?? CATEGORY_FILE_ICONS.document;
+    : CATEGORY_FILE_ICONS[(CLIENT_FORMAT_REGISTRY[id]?.category ?? 'document') as FormatCategory] ?? CATEGORY_FILE_ICONS.document;
   // eslint-disable-next-line @next/next/no-img-element -- a 24-unit vector file: the image optimiser has nothing to do for it.
   return <img src={`/format-icons/${name}.svg`} alt="" aria-hidden="true" width={24} height={24} className={className} draggable={false} />;
 }

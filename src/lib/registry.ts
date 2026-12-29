@@ -1,24 +1,58 @@
 import { FormatCategory, FormatDefinition } from './types';
-import { AV_DOC_FORMAT_DEFINITIONS } from './registry-formats-av-doc';
-import { OFFICE_MEDIA_FORMAT_DEFINITIONS } from './registry-formats-office-media';
-import { ARCHIVE_EXTENDED_FORMAT_DEFINITIONS } from './registry-formats-archive-extended';
-import { LOTUS_RELEASE3_DEFINITIONS } from './registry-lotus';
+import { CATEGORY_LABELS, CATEGORY_ORDER, CLIENT_FORMAT_REGISTRY } from './registry-client';
+import type { ServerFormatMetadata } from './registry-server-types';
+import { AV_DOC_FORMAT_METADATA } from './registry-formats-av-doc';
+import { OFFICE_MEDIA_FORMAT_METADATA } from './registry-formats-office-media';
+import { ARCHIVE_EXTENDED_FORMAT_METADATA } from './registry-formats-archive-extended';
+import { LOTUS_RELEASE3_METADATA } from './registry-lotus';
 import { SUBTITLE_DEFINITIONS } from 'filefairy-subtitles';
 
-export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(
-  Object.create(null) as Record<string, FormatDefinition>,
-  AV_DOC_FORMAT_DEFINITIONS,
-  OFFICE_MEDIA_FORMAT_DEFINITIONS,
-  ARCHIVE_EXTENDED_FORMAT_DEFINITIONS,
-  SUBTITLE_DEFINITIONS,
-  LOTUS_RELEASE3_DEFINITIONS
+export { CATEGORY_LABELS, CATEGORY_ORDER };
+
+const SERVER_FORMAT_METADATA: Record<string, ServerFormatMetadata> = Object.assign(
+  Object.create(null) as Record<string, ServerFormatMetadata>,
+  AV_DOC_FORMAT_METADATA,
+  OFFICE_MEDIA_FORMAT_METADATA,
+  ARCHIVE_EXTENDED_FORMAT_METADATA,
+  LOTUS_RELEASE3_METADATA
 );
 
-export const CATEGORY_LABELS: Record<FormatCategory, string> = {
-  image: 'Images', document: 'Documents', archive: 'Archives', video: 'Video', audio: 'Audio', subtitle: 'Subtitles', ebook: 'Ebooks',
-  spreadsheet: 'Spreadsheets', presentation: 'Presentations', data: 'Data & Tables', vector: 'Vector', font: 'Fonts', cad: 'CAD & 3D',
-};
-export const CATEGORY_ORDER = Object.keys(CATEGORY_LABELS) as FormatCategory[];
+function buildFormatRegistry(): Record<string, FormatDefinition> {
+  const registry = Object.create(null) as Record<string, FormatDefinition>;
+  const subtitleDefs = SUBTITLE_DEFINITIONS as unknown as Record<string, FormatDefinition>;
+  for (const summary of Object.values(CLIENT_FORMAT_REGISTRY)) {
+    if (Object.hasOwn(subtitleDefs, summary.id)) {
+      registry[summary.id] = subtitleDefs[summary.id];
+      continue;
+    }
+    const meta = SERVER_FORMAT_METADATA[summary.id];
+    if (!meta) {
+      throw new Error(`Missing server format metadata for '${summary.id}'`);
+    }
+    const def: FormatDefinition = {
+      id: summary.id,
+      name: summary.name,
+      extension: summary.extension,
+      mimeType: meta.mimeType,
+      category: summary.category,
+      description: meta.description,
+      targetFormats: [...summary.targetFormats],
+    };
+    if (meta.optionsSchema !== undefined) def.optionsSchema = meta.optionsSchema;
+    if (meta.available !== undefined) def.available = meta.available;
+    if (meta.resourceClass !== undefined) def.resourceClass = meta.resourceClass;
+    registry[summary.id] = def;
+  }
+  for (const [id, def] of Object.entries(subtitleDefs)) {
+    if (!Object.hasOwn(registry, id)) {
+      registry[id] = def;
+    }
+  }
+  return registry;
+}
+
+export const FORMAT_REGISTRY: Record<string, FormatDefinition> = buildFormatRegistry();
+
 const categoryCounts = new Map<FormatCategory, number>();
 for (const f of Object.values(FORMAT_REGISTRY)) categoryCounts.set(f.category, (categoryCounts.get(f.category) ?? 0) + 1);
 export const CATEGORIES: { id: FormatCategory; label: string; count: number }[] = CATEGORY_ORDER.map((id) => ({ id, label: CATEGORY_LABELS[id], count: categoryCounts.get(id) ?? 0 }));

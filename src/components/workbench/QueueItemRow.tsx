@@ -5,7 +5,7 @@ import { useTranslations } from '#intl';
 import { ArrowRight, ChevronDown, Download, Eye, Sliders, X } from 'lucide-react';
 import type { ConversionFailure } from '@/lib/conversion-failure';
 import { ConversionQueueItem } from '@/lib/types';
-import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
+import { getAvailableClientTargetFormats, getClientFormatByExtension } from '@/lib/registry-client';
 import { resolveCompletedDownloadFilename } from '@/lib/download-filename';
 import { maxFileBytes } from '@/lib/plan-limits';
 import { conversionWarningMessageKey } from '@/lib/api/conversion-warnings';
@@ -182,8 +182,8 @@ export default function QueueItemRow({
   const isBusy = item.status === 'uploading' || item.status === 'converting';
   const plan = useViewerPlan();
   const isIdle = !isBusy && item.status !== 'completed';
-  const sourceDef = getFormatByExtension(item.sourceFormat);
-  const availableFormats = getAvailableTargetFormats(item.sourceFormat);
+  const sourceDef = getClientFormatByExtension(item.sourceFormat);
+  const availableFormats = getAvailableClientTargetFormats(item.sourceFormat);
   // Read at render, not when the file was dropped: the plan of the session may answer after the drop.
   const unconvertible = isIdle ? unconvertibleReason(item, maxFileBytes(plan)) : null;
   const isOversize = unconvertible === 'oversize';

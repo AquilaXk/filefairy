@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { conversionFailureOf, type ConversionFailure } from '@/lib/conversion-failure';
 import { SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';
 import { useBeforeUnloadWhileBusy } from '@/lib/queue-session-persistence';
-import { getFormatByExtension } from '@/lib/registry';
+import { getClientFormatByExtension } from '@/lib/registry-client';
 import { releaseToolResult, runToolRequest, type ToolResult } from '@/lib/tools/tool-client';
 import { defaultToolOptions, type MetadataEditsMap, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 
@@ -67,7 +67,7 @@ export function toolAccepts(tool: WebTool, name: string): boolean {
   if (tool === 'extract-audio') return EXTRACT_AUDIO_NAME.test(name);
   if (tool === 'create-thumbnail') {
     const ext = name.split('.').pop()?.toLowerCase() ?? '';
-    const def = getFormatByExtension(ext);
+    const def = getClientFormatByExtension(ext);
     return (
       def !== undefined &&
       (def.category === 'image' || def.category === 'video' || def.targetFormats.includes('png'))

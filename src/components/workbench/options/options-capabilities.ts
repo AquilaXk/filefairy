@@ -1,5 +1,5 @@
 import { AudioCodec, ConversionOptions, FormatCategory } from '@/lib/types';
-import { FORMAT_REGISTRY } from '@/lib/registry';
+import { CLIENT_FORMAT_REGISTRY } from '@/lib/registry-client';
 import { isVectorizePair, sanitizeVectorizeOptions } from '@/lib/conversions/raster-vectorize-options';
 import {
   FFMPEG_VIDEO_CONTAINERS,
@@ -218,8 +218,8 @@ function computeDataCaps(
 export function computeVisibleSections(sourceFormat: string, targetFormat: string, operation?: string) {
   const src = sourceFormat.toLowerCase();
   const tgt = targetFormat.toLowerCase();
-  const sourceCategory = FORMAT_REGISTRY[src]?.category;
-  const targetCategory = tgt ? FORMAT_REGISTRY[tgt]?.category : undefined;
+  const sourceCategory = CLIENT_FORMAT_REGISTRY[src]?.category;
+  const targetCategory = tgt ? CLIENT_FORMAT_REGISTRY[tgt]?.category : undefined;
   const showVectorize = isVectorizePair(src, tgt);
   const media = computeMediaCaps(sourceCategory, targetCategory, tgt, showVectorize);
   const doc = computeDocumentCaps({ src, tgt, sourceCategory, targetCategory, operation });

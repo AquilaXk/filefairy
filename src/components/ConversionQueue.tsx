@@ -3,8 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from '#intl';
 import { ChevronDown, CircleCheck, Loader2, Package, Trash2, X } from 'lucide-react';
-import { ConversionQueueItem, ConversionOptions, FormatDefinition } from '@/lib/types';
-import { getAvailableTargetFormats } from '@/lib/registry';
+import { ConversionQueueItem, ConversionOptions } from '@/lib/types';
+import { getAvailableClientTargetFormats, type ClientFormatSummary } from '@/lib/registry-client';
 import { maxFileBytes } from '@/lib/plan-limits';
 import { useViewerPlan } from '@/hooks/useViewerPlan';
 import FormatPickerButton from './workbench/FormatPickerButton';
@@ -70,10 +70,10 @@ function getQueueStatusSummary(
   return t('status.ready', { count: readyCount });
 }
 
-function collectBatchTargetFormats(items: ConversionQueueItem[]): FormatDefinition[] {
-  const seen = new Map<string, FormatDefinition>();
+function collectBatchTargetFormats(items: ConversionQueueItem[]): ClientFormatSummary[] {
+  const seen = new Map<string, ClientFormatSummary>();
   for (const item of items) {
-    for (const fmt of getAvailableTargetFormats(item.sourceFormat)) {
+    for (const fmt of getAvailableClientTargetFormats(item.sourceFormat)) {
       if (!seen.has(fmt.id)) seen.set(fmt.id, fmt);
     }
   }
@@ -82,7 +82,7 @@ function collectBatchTargetFormats(items: ConversionQueueItem[]): FormatDefiniti
 
 interface QueueBatchHeaderProps {
   itemCount: number; canBatchSelect: boolean; effectiveBusy: boolean; batchTargetLabel: string;
-  batchAvailableFormats: FormatDefinition[]; onUpdateAllTargets?: (targetFormat: string) => void;
+  batchAvailableFormats: ClientFormatSummary[]; onUpdateAllTargets?: (targetFormat: string) => void;
   onSelectBatchTarget: (fmt: string) => void; onClearAll: () => void;
 }
 

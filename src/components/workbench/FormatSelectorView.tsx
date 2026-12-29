@@ -3,8 +3,8 @@
 import React, { useEffect, useRef } from 'react';
 import { useTranslations } from '#intl';
 import { ChevronRight, Search } from 'lucide-react';
-import type { FormatCategory, FormatDefinition } from '@/lib/types';
-import { CATEGORY_ORDER } from '@/lib/registry-stats';
+import type { FormatCategory } from '@/lib/types';
+import { CATEGORY_ORDER, type ClientFormatSummary } from '@/lib/registry-client';
 import { canonicalFormat } from '@/lib/format-aliases';
 
 export interface FormatSelectorBodyProps {
@@ -14,7 +14,7 @@ export interface FormatSelectorBodyProps {
   categories: string[];
   activeCategory: string;
   onSelectCategory: (cat: string) => void;
-  displayedFormats: FormatDefinition[];
+  displayedFormats: ClientFormatSummary[];
   hasNoSupportedFormats: boolean;
   /** The format the trigger shows, by its own name (an alias already folded). */
   currentFormatId?: string;
@@ -41,7 +41,7 @@ function formatCategoryLabel(tCategory: CategoryTranslator, category: string): s
  * shares the extension of a JPEG. A label is never cut short: the reference lets a long name overflow its button, and ours
  * wraps inside it, so ULTRAHDR and WEBPVIDEO read whole at any width and on touch.
  */
-export const formatLabel = (fmt: FormatDefinition) => fmt.id.toUpperCase();
+export const formatLabel = (fmt: Pick<ClientFormatSummary, 'id'>) => fmt.id.toUpperCase();
 
 /** The format a key moves focus to from `current` in a grid of `count`, or 'search' above the first row, or null. */
 function gridTarget(key: string, current: number, count: number): number | 'search' | null {

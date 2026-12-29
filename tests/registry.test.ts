@@ -6,6 +6,13 @@ import {
   getAvailableTargetFormats,
   getAllFormats,
 } from '@/lib/registry';
+import {
+  CLIENT_FORMAT_REGISTRY,
+  CLIENT_REGISTRY_STATS,
+  getAllClientFormats,
+  getAvailableClientTargetFormats,
+} from '@/lib/registry-client';
+import { REGISTRY_STATS } from '@/lib/registry-stats';
 
 describe('Format Registry & Lookup Tests', () => {
   it('should have all key format categories defined', () => {
@@ -44,5 +51,34 @@ describe('Format Registry & Lookup Tests', () => {
 
   it('should return empty targets for unknown format', () => {
     expect(getAvailableTargetFormats('nonexistent_format')).toEqual([]);
+  });
+
+  it('keeps CLIENT_FORMAT_REGISTRY and CLIENT_REGISTRY_STATS strictly aligned with FORMAT_REGISTRY', () => {
+    const serverIds = Object.keys(FORMAT_REGISTRY);
+    const clientIds = Object.keys(CLIENT_FORMAT_REGISTRY);
+    expect(clientIds).toEqual(serverIds);
+    expect(getAllClientFormats().length).toBe(getAllFormats().length);
+
+    for (const id of serverIds) {
+      const server = FORMAT_REGISTRY[id];
+      const client = CLIENT_FORMAT_REGISTRY[id];
+      expect(client).toEqual({
+        id: server.id,
+        name: server.name,
+        extension: server.extension,
+        category: server.category,
+        targetFormats: server.targetFormats,
+      });
+      expect(getAvailableClientTargetFormats(id).map((f) => f.id)).toEqual(
+        getAvailableTargetFormats(id).map((f) => f.id)
+      );
+    }
+
+    expect(CLIENT_REGISTRY_STATS.formatCount).toBe(REGISTRY_STATS.formatCount);
+    expect(CLIENT_REGISTRY_STATS.categoryCount).toBe(REGISTRY_STATS.categoryCount);
+    expect(CLIENT_REGISTRY_STATS.pairCount).toBe(REGISTRY_STATS.pairCount);
+    expect(CLIENT_REGISTRY_STATS.categories.map((c) => [c.id, c.count, c.formats.map((f) => f.id)])).toEqual(
+      REGISTRY_STATS.categories.map((c) => [c.id, c.count, c.formats.map((f) => f.id)])
+    );
   });
 });
