@@ -57,6 +57,8 @@ export const STRICT_WESTERN_NUMERIC_PATTERN = /^(?:%?[0-9]+(?:[.,:/-][0-9]+)*|[0
 const MIN_PROTECT_RADIUS_PX = 4;
 const MAX_PROTECT_RADIUS_PX = 14;
 const PITCH_RADIUS_SHARE = 0.35;
+/** Maximum columns to expand a consumed character mask along contiguous ink (`columnInk >= 1`) to cover overhanging Arabic glyph strokes without crossing whitespace gaps. */
+const MAX_CONSUMED_INK_EXPAND_PX = 16;
 
 export interface InkIsland {
   /** Inclusive left strip column of the unconsumed ink island. */
@@ -92,7 +94,7 @@ function estimateProtectionRadiusPx(line: DecodedLine, stripWidth: number): numb
   return Math.min(MAX_PROTECT_RADIUS_PX, Math.max(MIN_PROTECT_RADIUS_PX, PITCH_RADIUS_SHARE * pitchPx));
 }
 
-function buildConsumedColumnMask(line: DecodedLine, stripWidth: number): Uint8Array {
+function buildConsumedColumnMask(line: DecodedLine, stripWidth: number, columnInk?: Int32Array): Uint8Array {
   const consumed = new Uint8Array(stripWidth);
   if (line.chars.length === 0 || line.steps <= 0) return consumed;
   const radius = estimateProtectionRadiusPx(line, stripWidth);
@@ -102,6 +104,18 @@ function buildConsumedColumnMask(line: DecodedLine, stripWidth: number): Uint8Ar
     const x0 = Math.max(0, Math.floor(cx - radius));
     const x1 = Math.min(stripWidth - 1, Math.ceil(cx + radius));
     for (let x = x0; x <= x1; x++) consumed[x] = 1;
+    // Expand into contiguous ink columns belonging to the same recognized Arabic glyph (stopping at any zero-ink gap)
+    // so overhanging glyph tips are never severed and bridged into an adjacent numeric island.
+    if (columnInk && columnInk.length >= stripWidth) {
+      let lx = x0 - 1;
+      for (let steps = 0; lx >= 0 && steps < MAX_CONSUMED_INK_EXPAND_PX && columnInk[lx] >= 1; lx--, steps++) {
+        consumed[lx] = 1;
+      }
+      let rx = x1 + 1;
+      for (let steps = 0; rx < stripWidth && steps < MAX_CONSUMED_INK_EXPAND_PX && columnInk[rx] >= 1; rx++, steps++) {
+        consumed[rx] = 1;
+      }
+    }
   }
   return consumed;
 }
@@ -145,7 +159,7 @@ export function detectUnconsumedInkIslands(
   const hi = Math.max(lo, stripWidth - margin);
   if (hi - lo < ARABIC_DIGIT_MIN_WIDTH_SHARE * STRIP_HEIGHT) return [];
 
-  const consumed = precomputedConsumed ?? buildConsumedColumnMask(line, stripWidth);
+  const consumed = precomputedConsumed ?? buildConsumedColumnMask(line, stripWidth, columnInk);
   const bridgeGap = Math.floor(ARABIC_DIGIT_BRIDGE_GAP_SHARE * STRIP_HEIGHT);
   const thinBridgeGap = Math.floor(ARABIC_DIGIT_THIN_BRIDGE_GAP_SHARE * STRIP_HEIGHT);
   const islands: InkIsland[] = [];
@@ -470,7 +484,7 @@ function collectPendingPageIslands(
     const columnInk = crop.columnInk ?? measureColumnInk(crop.data, crop.width);
     const remaining = MAX_ARABIC_DIGIT_ISLANDS_PER_PAGE - pending.length;
     const perLineCap = Math.min(MAX_ARABIC_DIGIT_ISLANDS_PER_LINE, remaining);
-    const consumed = buildConsumedColumnMask(line, crop.width);
+    const consumed = buildConsumedColumnMask(line, crop.width, columnInk);
     const islands = detectUnconsumedInkIslands(line, columnInk, crop.width, perLineCap, consumed);
     for (const island of islands) {
       pending.push({

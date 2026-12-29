@@ -1,7 +1,7 @@
 import sharp, { type Metadata, type Sharp } from 'sharp';
 import { OcrPreprocessFaultError } from '../types';
 import { oddWindow, SAUVOLA_INK, SAUVOLA_PAPER, sauvolaBinarize } from './ocr-sauvola';
-import { estimateSkew, lineHeightFromProfile } from './ocr-text-metrics';
+import { estimateSkew, horizontalProjection, lineHeightFromProfile } from './ocr-text-metrics';
 import { identityGeometry, type OcrGeometry, type OcrQuarterTurn } from './ocr-geometry';
 import { ocrQueue } from './ocr-cli';
 import { Semaphore } from '../workers/semaphore';
@@ -603,15 +603,17 @@ interface PageAnalysis {
   lineHeightPx: number | null;
 }
 
-async function analyzePage(page: GrayPage, needPaper: boolean): Promise<PageAnalysis> {
+async function analyzePage(page: GrayPage, needPaper: boolean, sourceBitonal: boolean): Promise<PageAnalysis> {
   const analysis = await analysisCopy(page);
   const analysisScale = analysis.width / page.width;
-  const unevenBackground = measureUnevenBackground(analysis);
+  // A bitonal page holds only binary 0/255 pixels with no illumination gradient; re-running adaptive Sauvola
+  // over a downsampled halftone scan distorts halftone patterns into false skew and forces redundant retries.
+  const unevenBackground = sourceBitonal ? 0 : measureUnevenBackground(analysis);
   const analysisCells =
     Math.floor(analysis.width / OCR_BACKGROUND_CELL_PX) * Math.floor(analysis.height / OCR_BACKGROUND_CELL_PX);
   let rough: Uint8Array;
   let paper: number;
-  if (analysisCells >= OCR_BACKGROUND_MIN_CELLS && unevenBackground < OCR_UNIFORM_BACKGROUND_MAX_RATIO) {
+  if (sourceBitonal || (analysisCells >= OCR_BACKGROUND_MIN_CELLS && unevenBackground < OCR_UNIFORM_BACKGROUND_MAX_RATIO)) {
     const otsu = otsuAnalysisMask(analysis.data);
     rough = otsu.binary;
     paper = needPaper ? otsu.paper : 0;
@@ -621,10 +623,12 @@ async function analyzePage(page: GrayPage, needPaper: boolean): Promise<PageAnal
     });
     paper = needPaper ? paperLevel(analysis) : 0;
   }
-  // The skew is always measured: line heights are read off the levelled row profile, because a
-  // skewed page's lines run into each other when projected along its rows.
+  // The skew is always measured: line heights are read off the levelled row profile when skew is trusted,
+  // and off the upright 0-degree profile otherwise so an untrusted skew never triggers false upscaling.
   const skew = await estimateSkew(rough, analysis.width, analysis.height);
-  const measured = lineHeightFromProfile(skew.profile);
+  const skewTrusted = Math.abs(skew.degrees) >= OCR_DESKEW_MIN_DEGREES && skew.improvement >= OCR_DESKEW_MIN_IMPROVEMENT;
+  const profileForLineHeight = skewTrusted ? skew.profile : horizontalProjection(rough, analysis.width, analysis.height);
+  const measured = lineHeightFromProfile(profileForLineHeight);
   const lineHeightPx = measured === null ? null : measured / analysisScale;
   return { unevenBackground, paper, skew, lineHeightPx };
 }
@@ -763,7 +767,7 @@ async function prepare(
     const turnedPage = await turnByQuarters({ ...page, channels: GRAY_CHANNELS }, quarterTurn);
     page = { data: turnedPage.data, width: turnedPage.width, height: turnedPage.height, inverted: polarityInverted };
   }
-  const { unevenBackground, paper, skew, lineHeightPx } = await analyzePage(page, steps.deskew);
+  const { unevenBackground, paper, skew, lineHeightPx } = await analyzePage(page, steps.deskew, sourceBitonal === true);
 
   const transformed = await applyScaleAndRotation(page, steps, lineHeightPx, skew, paper);
   page = transformed.page;

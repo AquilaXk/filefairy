@@ -28,6 +28,8 @@ const MIN_V_RULE_HEIGHT_SHARE = 0.35;
 const MIN_H_RULES = 3;
 const MIN_V_RULES = 2;
 const RULE_CLUSTER_GAP_PX = 6;
+/** Maximum stroke thickness (in pixels) for a table ruling line; thicker bands are solid scanner margins or filled blocks. */
+const MAX_RULE_THICKNESS_PX = 20;
 const RULE_MASK_MARGIN_PX = 3;
 const GRID_INNER_MARGIN_PX = 4;
 const WORD_COVER_PAD_PX = 6;
@@ -129,20 +131,34 @@ function isDarkPixel(v: PnmView, x: number, y: number): boolean {
 
 function clusterRuleBands(raw: RuleBand[]): RuleBand[] {
   if (raw.length === 0) return [];
-  const merged: RuleBand[] = [{ ...raw[0] }];
-  let count = 1;
+  interface RuleCluster {
+    startPos: number;
+    endPos: number;
+    spanStart: number;
+    spanEnd: number;
+  }
+  const clusters: RuleCluster[] = [
+    { startPos: raw[0].pos, endPos: raw[0].pos, spanStart: raw[0].spanStart, spanEnd: raw[0].spanEnd },
+  ];
   for (let i = 1; i < raw.length; i++) {
-    const prev = merged[merged.length - 1];
+    const prev = clusters[clusters.length - 1];
     const cur = raw[i];
-    if (cur.pos - prev.pos <= RULE_CLUSTER_GAP_PX) {
-      prev.pos = ((prev.pos * count + cur.pos) / (count + 1)) | 0;
+    if (cur.pos - prev.endPos <= RULE_CLUSTER_GAP_PX) {
+      prev.endPos = cur.pos;
       prev.spanStart = Math.min(prev.spanStart, cur.spanStart);
       prev.spanEnd = Math.max(prev.spanEnd, cur.spanEnd);
-      count++;
     } else {
-      merged.push({ ...cur });
-      count = 1;
+      clusters.push({ startPos: cur.pos, endPos: cur.pos, spanStart: cur.spanStart, spanEnd: cur.spanEnd });
     }
+  }
+  const merged: RuleBand[] = [];
+  for (const c of clusters) {
+    if (c.endPos - c.startPos + 1 > MAX_RULE_THICKNESS_PX) continue;
+    merged.push({
+      pos: Math.round((c.startPos + c.endPos) * 0.5),
+      spanStart: c.spanStart,
+      spanEnd: c.spanEnd,
+    });
   }
   return merged;
 }

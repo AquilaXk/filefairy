@@ -861,4 +861,51 @@ describe('preprocessOcrImage', () => {
     // Truncated RIFF/WEBP chunk must fail closed to null.
     expect(readDeclaredDpi(Buffer.from('RIFF\xff\x00\x00\x00WEBPEXIF\xff\xff\x00\x00', 'binary'))).toBeNull();
   });
+
+  it('keeps bitonal halftone pages at unevenBackground=0 without false skew/rescale while still deskewing truly skewed bitonal scans (policy 648)', async () => {
+    const width = 1200;
+    const height = 900;
+    const rand = mulberry32(648);
+    // Left half: dense 1-bit dithered halftone + solid photo block; right half: upright 36 px text bands.
+    const halftonePage = new Uint8Array(width * height).fill(SAUVOLA_PAPER);
+    for (let y = 40; y < height - 40; y++) {
+      for (let x = 20; x < 540; x++) {
+        if (rand() < 0.45 || (y > 680 && x < 500)) halftonePage[y * width + x] = SAUVOLA_INK;
+      }
+    }
+    for (let line = 0; line < 10; line++) {
+      const top = 60 + line * 75;
+      for (let y = top; y < top + 36; y++) {
+        for (let x = 600; x < 1140; x++) {
+          if (x % 14 < 10) halftonePage[y * width + x] = SAUVOLA_INK;
+        }
+      }
+    }
+    const bitonalPng = await sharp(Buffer.from(halftonePage), { raw: { width, height, channels: 1 } })
+      .toColourspace('b-w')
+      .png()
+      .toBuffer();
+    const res = await preprocessOcrImage(bitonalPng, { rescale: true, deskew: true, binarize: false });
+    expect(res.sourceBitonal).toBe(true);
+    expect(res.unevenBackground).toBe(0);
+    expect(res.applied.deskew).toBe(false);
+    expect(res.applied.rescale).toBe(false);
+    expect([res.geometry.outputWidth, res.geometry.outputHeight]).toEqual([width, height]);
+
+    // When no rotated projection beats 0 deg, estimateSkew reverts to 0 deg with improvement === 1.
+    const skewCheck = await estimateSkew(halftonePage, width, height);
+    expect(skewCheck.degrees).toBe(0);
+    expect(skewCheck.improvement).toBe(1);
+
+    // A genuinely 3-degree skewed 1-bit scan still detects and corrects skew cleanly.
+    const { binary: skewedBin, width: sw, height: sh } = await rotatedBandPage(3);
+    const skewedBitonalPng = await sharp(Buffer.from(skewedBin), { raw: { width: sw, height: sh, channels: 1 } })
+      .toColourspace('b-w')
+      .png()
+      .toBuffer();
+    const skewedRes = await preprocessOcrImage(skewedBitonalPng, { rescale: false, deskew: true, binarize: false });
+    expect(skewedRes.sourceBitonal).toBe(true);
+    expect(skewedRes.applied.deskew).toBe(true);
+    expect(Math.abs(skewedRes.geometry.rotationDegrees + 3)).toBeLessThanOrEqual(0.3);
+  });
 });

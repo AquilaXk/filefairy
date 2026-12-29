@@ -114,4 +114,39 @@ describe('placeWords on a tilted line, with no option', () => {
     const placedUpsideDown = placeWords(upsideDown, PAGE_SCALE, PAGE_SCALE, PAGE_HEIGHT_PT);
     expect(Math.abs(Math.abs(placedUpsideDown[0].angle) - Math.PI)).toBeLessThan(1e-6);
   });
+
+  it('places vertical *_vert columns top-to-bottom at -90 degrees on a shared column baseline without gentle-slope y crushing (policy 648)', () => {
+    const makeVertCol = (x: number, chars: string[]): OcrLineBlock => ({
+      text: chars.join(' '),
+      bbox: { x, y: 60, width: 28, height: chars.length * 42 },
+      words: chars.map((ch, idx) => ({
+        text: ch,
+        bbox: { x: x + (idx % 2), y: 60 + idx * 42, width: 26, height: 32 },
+      })),
+    });
+
+    for (const language of ['kor_vert', 'jpn_vert', 'chi_sim_vert', undefined]) {
+      const result: OcrResult = {
+        text: '대한민국\n모든권력\n세로쓰기',
+        language,
+        lineBlocks: [
+          makeVertCol(246, ['대', '한', '민', '국']),
+          makeVertCol(156, ['모', '든', '권', '력']),
+          makeVertCol(66, ['세', '로', '쓰', '기']),
+        ],
+        imageWidth: 360,
+        imageHeight: 620,
+      } as OcrResult;
+      const placed = placeWords(result, PAGE_SCALE, PAGE_SCALE, 620 * PAGE_SCALE);
+      expect(placed).toHaveLength(12);
+      for (let col = 0; col < 3; col++) {
+        const slice = placed.slice(col * 4, col * 4 + 4);
+        for (let i = 0; i < slice.length; i++) {
+          expect(slice[i].angle).toBeCloseTo(-Math.PI / 2, 6);
+          expect(slice[i].x).toBeCloseTo(slice[0].x, 6);
+          if (i > 0) expect(slice[i].y).toBeLessThan(slice[i - 1].y - 5);
+        }
+      }
+    }
+  });
 });

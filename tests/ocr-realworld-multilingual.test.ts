@@ -158,6 +158,34 @@ describe('OCR parity unit contracts (Arabic hyphenated dates, vertical guard, Bi
       isAcceptedWesternNumericRescue(mkLine('2026-12-27', [0.99, 0.99, 0.99, 0.69, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99]))
     ).toBe(false);
     expect(isAcceptedWesternNumericRescue(mkLine('12 34', [0.99, 0.99, 0.99, 0.99, 0.99]))).toBe(false);
+
+    // Policy 648: overhanging Arabic glyph ink contiguous with a consumed character (`x=285..286` next to peak `x=291`)
+    // is masked as consumed without crossing the inter-word whitespace gap (`x=274..284`), so `2026-12-27` stays clean.
+    const line3Ink = new Int32Array(383);
+    for (let x = 20; x <= 80; x++) line3Ink[x] = 10; // left Arabic word
+    for (let x = 91; x <= 273; x++) line3Ink[x] = 14; // embedded date "2026-12-27"
+    // 11-px inter-word blank gap at x=274..284 (<= 12 px bridgeGap), followed by Arabic word starting at x=285
+    for (let x = 285; x <= 358; x++) line3Ink[x] = 11;
+    const arLine = {
+      text: 'يئاهنخيراتلا',
+      confidence: 0.98,
+      steps: 48,
+      chars: [
+        { char: 'ي', step: 3, probability: 0.99 },
+        { char: 'ئ', step: 5, probability: 0.99 },
+        { char: 'ا', step: 6, probability: 0.99 },
+        { char: 'ه', step: 7, probability: 0.99 },
+        { char: 'ن', step: 9, probability: 0.99 },
+        { char: 'خ', step: 36, probability: 0.99 }, // cx ~ 291 -> radius 4 covers [287..295]; contiguous expand covers [285..286]
+        { char: 'ي', step: 38, probability: 0.99 },
+        { char: 'ر', step: 40, probability: 0.99 },
+        { char: 'ا', step: 41, probability: 0.99 },
+        { char: 'ت', step: 42, probability: 0.99 },
+        { char: 'ل', step: 43, probability: 0.99 },
+        { char: 'ا', step: 45, probability: 0.99 },
+      ],
+    };
+    expect(detectUnconsumedInkIslands(arLine, line3Ink, 383)).toEqual([{ start: 91, end: 274 }]);
   });
 
   it('guards vertical box rotation by script/height, merges tight Arabic row fragments, and disables RTL tategaki mode', () => {

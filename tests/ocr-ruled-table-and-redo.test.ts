@@ -641,4 +641,32 @@ describe('Borderless table column recovery via whitespace-gutter projection (ocr
       'Source: Games',
     ]);
   });
+
+  it('ignores thick solid scanner margins and filled halftone blocks (> 20 px) instead of splitting them into fake table rules (policy 648)', () => {
+    const width = 800;
+    const height = 600;
+    const gray = new Uint8Array(width * height).fill(255);
+    // Top 8 px edge, 120 px solid black bottom scanner margin, and 45 px solid black right margin + dark photo strips.
+    for (let y = 4; y < 12; y++) gray.fill(0, y * width + 4, y * width + width - 4);
+    for (let y = 470; y < 590; y++) gray.fill(0, y * width + 4, y * width + width - 4);
+    for (let y = 12; y < 470; y++) {
+      for (let x = 750; x < 795; x++) gray[y * width + x] = 0;
+      for (let x = 180; x < 210; x++) gray[y * width + x] = 0;
+    }
+    const pnm = encodePgm(gray, width, height);
+    const proseBlocks: OcrLineBlock[] = [
+      {
+        text: 'Magazine column line one',
+        bbox: { x: 260, y: 120, width: 220, height: 22 },
+        words: [{ text: 'Magazine', bbox: { x: 260, y: 120, width: 100, height: 22 }, confidence: 0.96 }],
+      },
+      {
+        text: 'Magazine column line two',
+        bbox: { x: 260, y: 160, width: 220, height: 22 },
+        words: [{ text: 'Magazine', bbox: { x: 260, y: 160, width: 100, height: 22 }, confidence: 0.96 }],
+      },
+    ];
+    expect(hasUncoveredRuledTableInk(pnm, proseBlocks)).toBe(false);
+    expect(tagRuledTableCells(pnm, proseBlocks).taggedCount).toBe(0);
+  });
 });

@@ -1371,8 +1371,14 @@ async function decodePdfPages(
   options: ConversionOptions,
   sourceFormat: string | undefined, statesDensity: boolean
 ): Promise<{ pages: PdfPageImage[]; sourceFrameCount?: number; frameUsed?: number }> {
-  const toPage = async (pipeline: Sharp, density: PrintDensity = DEFAULT_PRINT_DENSITY): Promise<PdfPageImage> => {
-    const { data, info } = await pipeline.rotate().png().toBuffer({ resolveWithObject: true });
+  const toPage = async (
+    pipeline: Sharp,
+    density: PrintDensity = DEFAULT_PRINT_DENSITY,
+    preserveGray = false
+  ): Promise<PdfPageImage> => {
+    const rotated = pipeline.rotate();
+    const encoded = preserveGray ? rotated.toColourspace('b-w').png() : rotated.png();
+    const { data, info } = await encoded.toBuffer({ resolveWithObject: true });
     return { png: data, width: info.width, height: info.height, density };
   };
 
@@ -1392,13 +1398,30 @@ async function decodePdfPages(
     const pages: PdfPageImage[] = [];
     for (const page of selection.zipPages) {
       const pageInput = { page: page - 1 };
-      await assertEncodedImageWithinLimit(activeBuffer, undefined, pageInput);
-      pages.push(await toPage(openLimitedSharp(activeBuffer, pageInput), await pictureDensity(activeBuffer, pageInput, statesDensity)));
+      const pageMeta = await assertEncodedImageWithinLimit(activeBuffer, undefined, pageInput);
+      const preserveGray = (pageMeta.space === 'b-w' || pageMeta.space === 'grey16') && !pageMeta.hasAlpha;
+      pages.push(
+        await toPage(
+          openLimitedSharp(activeBuffer, pageInput),
+          await pictureDensity(activeBuffer, pageInput, statesDensity),
+          preserveGray
+        )
+      );
     }
     return { pages, ...frameFields };
   }
-  await assertEncodedImageWithinLimit(selection.source, undefined, selection.input);
-  return { pages: [await toPage(openLimitedSharp(selection.source, selection.input), await pictureDensity(selection.source, selection.input, statesDensity))], ...frameFields };
+  const pageMeta = await assertEncodedImageWithinLimit(selection.source, undefined, selection.input);
+  const preserveGray = (pageMeta.space === 'b-w' || pageMeta.space === 'grey16') && !pageMeta.hasAlpha;
+  return {
+    pages: [
+      await toPage(
+        openLimitedSharp(selection.source, selection.input),
+        await pictureDensity(selection.source, selection.input, statesDensity),
+        preserveGray
+      ),
+    ],
+    ...frameFields,
+  };
 }
 
 /** True when the declared source or leading magic bytes identify an OpenEXR file. */

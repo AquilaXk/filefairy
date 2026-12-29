@@ -744,4 +744,42 @@ describe('RTL searchable PDF, CJK spacing, CIDToGIDMap, rotated scans, and EXIF 
     },
     TEST_TIMEOUT_MS
   );
+
+  oracleTest(
+    'extracts vertical kor_vert searchable-PDF columns right-to-left top-to-bottom via pdftotext (policy 648)',
+    ['pdftotext'],
+    async () => {
+      const pdftotext = getOracleToolPath('pdftotext') as string;
+      const png = await sharp({ create: { width: 360, height: 620, channels: 3, background: '#ffffff' } })
+        .withMetadata({ density: 300 })
+        .png()
+        .toBuffer();
+      const makeCol = (x: number, chars: string[]) => ({
+        text: chars.join(' '),
+        bbox: { x, y: 60, width: 28, height: chars.length * 42 },
+        words: chars.map((ch, idx) => ({
+          text: ch,
+          bbox: { x: x + (idx % 2), y: 60 + idx * 42, width: 26, height: 32 },
+        })),
+      });
+      const result: OcrResult = {
+        text: '대한민국 헌법 제1조\n모든 권력은 국민으로부터\n세로쓰기 문서 인식 시험',
+        confidence: 0.94,
+        wordCount: 25,
+        lines: ['대 한 민 국 헌 법 제 1 조', '모 든 권 력 은 국 민 으 로 부 터', '세 로 쓰 기 문 서 인 식 시 험'],
+        imageWidth: 360,
+        imageHeight: 620,
+        language: 'kor_vert',
+        lineBlocks: [
+          makeCol(246, ['대', '한', '민', '국', '헌', '법', '제', '1', '조']),
+          makeCol(156, ['모', '든', '권', '력', '은', '국', '민', '으', '로', '부', '터']),
+          makeCol(66, ['세', '로', '쓰', '기', '문', '서', '인', '식', '시', '험']),
+        ],
+      };
+      const pdf = await createLosslessSandwichPdfFromImage(png, result);
+      const extracted = withPdf(pdf, (file) => execFileSync(pdftotext, ['-enc', 'UTF-8', file, '-'], { encoding: 'utf8' }));
+      expect(extracted.replace(/\s+/g, '')).toBe('대한민국헌법제1조모든권력은국민으로부터세로쓰기문서인식시험');
+    },
+    TEST_TIMEOUT_MS
+  );
 });

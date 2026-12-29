@@ -188,11 +188,59 @@ function unit(dx: number, dy: number): Vector | null {
 }
 
 /** Direction the text of a line runs in the page as scanned (y down). */
-function lineDirection(block: OcrLineBlock): Vector {
+function isVerticalLanguage(language: string | undefined): boolean {
+  if (!language) return false;
+  return language.split('+').some((part) => part.trim().endsWith('_vert'));
+}
+
+function isVerticalColumnLine(block: OcrLineBlock, words: readonly OcrWord[], language: string | undefined): boolean {
+  if (block.baseline || block.angleDegrees !== undefined) return false;
+  if (block.bbox.height <= block.bbox.width) return false;
+  if (isVerticalLanguage(language)) return true;
+  if (words.length < 2 || block.bbox.height <= block.bbox.width * 1.3) return false;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const w of words) {
+    const cx = w.bbox.x + w.bbox.width * 0.5;
+    const cy = w.bbox.y + w.bbox.height * 0.5;
+    if (cx < minX) minX = cx;
+    if (cx > maxX) maxX = cx;
+    if (cy < minY) minY = cy;
+    if (cy > maxY) maxY = cy;
+  }
+  const firstY = words[0].bbox.y + words[0].bbox.height * 0.5;
+  const lastY = words[words.length - 1].bbox.y + words[words.length - 1].bbox.height * 0.5;
+  return maxY - minY > maxX - minX && lastY > firstY;
+}
+
+function resolveEffectiveLineBlock(
+  block: OcrLineBlock,
+  words: readonly OcrWord[],
+  language: string | undefined
+): { block: OcrLineBlock; verticalColumn: boolean } {
+  const verticalColumn = isVerticalColumnLine(block, words, language);
+  if (!verticalColumn) return { block, verticalColumn: false };
+  // Align vertical-script column words (Tesseract *_vert PSM 5 omits baseline) to one shared column baseline so
+  // viewers and Poppler pdftotext keep every character of the column in top-to-bottom column reading order.
+  const baselineX = block.bbox.x + (1 - ASCENT_FRACTION) * block.bbox.width;
+  return {
+    verticalColumn: true,
+    block: {
+      ...block,
+      baseline: { x0: baselineX, y0: block.bbox.y, x1: baselineX, y1: block.bbox.y + block.bbox.height },
+      rowHeight: block.bbox.width,
+    },
+  };
+}
+
+function lineDirection(block: OcrLineBlock, verticalColumn: boolean): Vector {
   if (block.baseline) {
     const fromBaseline = unit(block.baseline.x1 - block.baseline.x0, block.baseline.y1 - block.baseline.y0);
     if (fromBaseline) return fromBaseline;
   }
+  if (verticalColumn) return { x: 0, y: 1 };
   const radians = (block.angleDegrees ?? 0) * DEGREES_TO_RADIANS;
   return { x: Math.cos(radians), y: Math.sin(radians) };
 }
@@ -345,7 +393,7 @@ function resolveGentleSlopeSnapY(params: {
   originX: number;
 }): number | null {
   const { frames, d, rawAngle, scaleX, scaleY, pageHeight, originX } = params;
-  if (frames.length === 0 || d.x <= 0 || Math.abs(rawAngle) >= Math.PI / 4) return null;
+  if (frames.length === 0 || d.x <= 0 || Math.abs(rawAngle) < 1e-6 || Math.abs(rawAngle) >= Math.PI / 4) return null;
   if (Math.abs(Math.tan(rawAngle)) >= GENTLE_SLOPE_MAX_TAN) return null;
   const first = frames[0];
   const last = frames[frames.length - 1];
@@ -390,13 +438,16 @@ export function placeWords(
       if (block.text.trim() === '') continue;
       throw new OcrGeometryUnavailableError(`The line '${block.text.trim().slice(0, 40)}' has no word boxes, so its text cannot be placed.`);
     }
-    const d = lineDirection(block);
+    const { block: effectiveBlock, verticalColumn } = resolveEffectiveLineBlock(block, words, result.language);
+    const d = lineDirection(effectiveBlock, verticalColumn);
     const n: Vector = { x: -d.y, y: d.x };
+    const scaleAlong = Math.hypot(d.x * scaleX, d.y * scaleY);
+    const scaleAcross = Math.hypot(n.x * scaleX, n.y * scaleY);
     const rawAngle = -Math.atan2(d.y * scaleY, d.x * scaleX);
     const rtlLine = isRtlLine(words);
     const baseDir = rtlLine ? 'rtl' : 'auto';
     const trimmedTexts = words.map((word) => word.text.trim());
-    const frames = words.map((word) => frameOf(word, block, d, n));
+    const frames = words.map((word) => frameOf(word, effectiveBlock, d, n));
     const snappedMidY = resolveGentleSlopeSnapY({ frames, d, rawAngle, scaleX, scaleY, pageHeight, originX });
     const angle = snappedMidY !== null ? 0 : rawAngle;
     for (let index = 0; index < words.length; index++) {
@@ -404,7 +455,7 @@ export function placeWords(
       characters += text.length + 1;
       assertWithinLimits(placed.length + 1, characters);
       const frame = frames[index];
-      const fontSize = frame.across * scaleY;
+      const fontSize = frame.across * scaleAcross;
       const advance = (advanceUnits(text) / GLYPH_UNITS_PER_EM) * fontSize;
       const visual = toPdfVisualText(text, baseDir);
       let spaceAfter = false;
@@ -419,7 +470,7 @@ export function placeWords(
           rtlLine
         );
         if (spaceAfter) {
-          spaceHorizontalScaling = spaceScalingForGap(gapPx * scaleX, fontSize);
+          spaceHorizontalScaling = spaceScalingForGap(gapPx * scaleAlong, fontSize);
         }
       }
       placed.push({
@@ -432,7 +483,7 @@ export function placeWords(
         angle,
         fontSize,
         // Exactly as wide as the box; a word with no advance (combining marks only) has nothing to scale.
-        horizontalScaling: advance > 0 ? ((frame.along * scaleX) / advance) * PERCENT : PERCENT,
+        horizontalScaling: advance > 0 ? ((frame.along * scaleAlong) / advance) * PERCENT : PERCENT,
       });
     }
   }

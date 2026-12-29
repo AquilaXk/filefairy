@@ -282,5 +282,9 @@ export async function estimateSkew(binary: Uint8Array, width: number, height: nu
   const budget = { scoredSinceYield: 0 };
   for (const stage of DESKEW_STAGES) degrees = await searchStage(points, counts, stage, degrees, budget);
   const score = projectionScore(points, degrees, counts, 1);
+  if (degrees !== 0 && score <= baseline) {
+    projectionScore(points, 0, counts, 1);
+    return { degrees: 0, improvement: 1, profile: counts, points: points.count };
+  }
   return { degrees, improvement: baseline > 0 ? score / baseline : 1, profile: counts, points: points.count };
 }
