@@ -1960,21 +1960,22 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   const scaleX = width / plan.width;
   const scaleY = height / plan.height;
   let boxes = extractTextBoxes(map, plan.width, plan.height).map((box) => scaleBox(box, scaleX, scaleY));
-  // When a marked page yields zero boxes at 0.6 (e.g., faint cursive or low-contrast strokes), retry in-memory
-  // on the already-computed probability map at 0.45 with zero extra ONNX inference (policy decision 649).
-  if (boxes.length === 0 && rgbExceedsSpread(input.detector.rgb, ONNX_BLANK_SPREAD_THRESHOLD)) {
-    boxes = extractTextBoxes(map, plan.width, plan.height, { scoreThreshold: DB_BOX_RETRY_SCORE_THRESHOLD }).map((box) =>
-      scaleBox(box, scaleX, scaleY)
-    );
-  }
   // A label or a cropped line (the same images that Tesseract reads as one block) is enlarged by the detector's minimum size until it is a
   // blur that finds no text: when nothing is found in such an image, the whole image is the line, which is how the recogniser is used on a crop.
+  // Small line crops must take the whole-strip fallback before the 0.45 probability-map retry so blurred short strips do not shatter into per-glyph fragments.
   const isSmallLineCrop =
     (height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) ||
     (height <= 128 && width >= 2 * height) ||
     (height <= ONNX_WIDE_LINE_CROP_MAX_HEIGHT_PX && width >= ONNX_WIDE_LINE_CROP_MIN_ASPECT * height);
   if (boxes.length === 0 && isSmallLineCrop) {
     boxes = [{ cx: width / 2, cy: height / 2, width, height, angle: 0, score: 1 }];
+  }
+  // When a full-size marked page yields zero boxes at 0.6 (e.g., faint cursive or low-contrast strokes), retry in-memory
+  // on the already-computed probability map at 0.45 with zero extra ONNX inference (policy decision 649).
+  if (boxes.length === 0 && rgbExceedsSpread(input.detector.rgb, ONNX_BLANK_SPREAD_THRESHOLD)) {
+    boxes = extractTextBoxes(map, plan.width, plan.height, { scoreThreshold: DB_BOX_RETRY_SCORE_THRESHOLD }).map((box) =>
+      scaleBox(box, scaleX, scaleY)
+    );
   }
   // Zero text boxes on a full-size page: skip loading and running the recognizer session completely.
   if (boxes.length === 0) {

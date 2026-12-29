@@ -816,8 +816,35 @@ function isBorderlessTableCovered(regionPairs: readonly BlockPair[], targetPairs
   return covered >= targetPairs.length * BORDERLESS_TABLE_COVER_SHARE;
 }
 
-function hasWideSpanningBlock(pairs: readonly BlockPair[], minSpanWidth: number): boolean {
-  return pairs.some((p) => p.geo.bbox.width >= minSpanWidth);
+function isPureWideEdgeBand(
+  pairs: readonly BlockPair[],
+  minSpanWidth: number,
+  edgeY: number,
+  edgeTol: number,
+  edge: 'bottom' | 'top'
+): boolean {
+  let wideCount = 0;
+  let bandMinY = Infinity;
+  let bandMaxY = -Infinity;
+  for (const p of pairs) {
+    const top = p.geo.bbox.y;
+    const bottom = top + p.geo.bbox.height;
+    const touchesEdge = edge === 'bottom' ? bottom >= edgeY - edgeTol : top <= edgeY + edgeTol;
+    if (!touchesEdge) continue;
+    if (p.geo.bbox.width < minSpanWidth) return false;
+    wideCount++;
+    if (top < bandMinY) bandMinY = top;
+    if (bottom > bandMaxY) bandMaxY = bottom;
+  }
+  if (wideCount === 0) return false;
+  // Reject if a narrow column block vertically overlaps the wide edge band (e.g., an inline column line alongside a banner).
+  for (const p of pairs) {
+    if (p.geo.bbox.width >= minSpanWidth) continue;
+    const top = p.geo.bbox.y;
+    const bottom = top + p.geo.bbox.height;
+    if (bottom > bandMinY && top < bandMaxY) return false;
+  }
+  return true;
 }
 
 function findStructuralYCut(
@@ -833,6 +860,7 @@ function findStructuralYCut(
   const minYGap = Math.max(12, medianLineH * XY_CUT_Y_GAP_LINE_FACTOR);
   const strongYGap = Math.max(32, medianLineH * XY_CUT_STRONG_Y_GAP_LINE_FACTOR);
   const wideThreshold = spanWidth * XY_CUT_SPANNING_BAND_WIDTH_SHARE;
+  const edgeTol = Math.max(4, medianLineH * 0.5);
 
   let maxBottom = sorted[0].geo.bbox.y + sorted[0].geo.bbox.height;
   let bestSplitIndex = -1;
@@ -845,9 +873,9 @@ function findStructuralYCut(
     if (gap < minYGap || gap <= bestGap) continue;
     const above = sorted.slice(0, i + 1);
     const below = sorted.slice(i + 1);
-    const aboveSpan = hasWideSpanningBlock(above, wideThreshold);
-    const belowSpan = hasWideSpanningBlock(below, wideThreshold);
-    if (aboveSpan !== belowSpan) {
+    const aboveEdgeWide = isPureWideEdgeBand(above, wideThreshold, maxBottom, edgeTol, 'bottom');
+    const belowEdgeWide = isPureWideEdgeBand(below, wideThreshold, nextTop, edgeTol, 'top');
+    if (aboveEdgeWide !== belowEdgeWide) {
       bestGap = gap;
       bestSplitIndex = i + 1;
       continue;
@@ -889,7 +917,7 @@ function sortRegionXyCut(
   const medianLineH = medianBlockHeight(regionPairs);
   const minColGap = computeXyCutMinColGap(spanWidth, medianLineH);
 
-  // Split strong structural horizontal bands (e.g., spanning header/footer box vs multi-column body) before X-projection,
+  // Split strong structural horizontal bands (e.g., pure wide header/footer band vs multi-column body) before X-projection,
   // unless the region is a borderless table that must stay intact in row-wise reading order.
   const yCut = findStructuralYCut(regionPairs, minX, maxX, spanWidth, medianLineH, minColGap);
   if (yCut && !isBorderlessTableCovered(regionPairs, regionPairs, spanWidth)) {
