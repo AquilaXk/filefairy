@@ -25,6 +25,8 @@ import {
 } from '../src/lib/conversions/ocr-config';
 import { readDeclaredDpi } from '../src/lib/conversions/ocr-dpi';
 import {
+  flattenUnevenIlluminationGray,
+  flattenUnevenIlluminationRgb,
   OCR_MAX_UPSCALE,
   OCR_PREPROCESS_MAX_CONCURRENCY,
   OCR_PREPROCESS_MAX_PIXELS,
@@ -907,5 +909,43 @@ describe('preprocessOcrImage', () => {
     expect(skewedRes.sourceBitonal).toBe(true);
     expect(skewedRes.applied.deskew).toBe(true);
     expect(Math.abs(skewedRes.geometry.rotationDegrees + 3)).toBeLessThanOrEqual(0.3);
+  });
+
+  it('flattens shadowed light-paper scans via Leptonica tile normalization while leaving flat and colorful scenes untouched (policy 649)', () => {
+    const w = 512;
+    const h = 256;
+    // 1. Uniform flat page stays untouched.
+    const flat = new Uint8Array(w * h).fill(236);
+    for (let y = 100; y < 120; y++) flat.fill(20, y * w + 60, y * w + 200);
+    expect(flattenUnevenIlluminationGray(flat, w, h)).toBe(false);
+    expect(flat[0]).toBe(236);
+
+    // 2. Shaded light-paper ramp (115 -> 240) with dark text strokes flattens smoothly near 240 while keeping ink dark.
+    const shaded = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        shaded[y * w + x] = Math.round(115 + (125 * x) / (w - 1));
+      }
+    }
+    for (let y = 100; y < 120; y++) shaded.fill(15, y * w + 60, y * w + 200);
+    expect(flattenUnevenIlluminationGray(shaded, w, h)).toBe(true);
+    // Dark left edge background (~119) lifts smoothly above 200 toward 240, bright right edge stays > 225, ink stays dark (< 45).
+    expect(shaded[10 * w + 16]).toBeGreaterThan(200);
+    expect(shaded[10 * w + (w - 16)]).toBeGreaterThan(225);
+    expect(shaded[110 * w + 100]).toBeLessThan(45);
+
+    // 3. Colorful outdoor scene photo with high chroma gradient is rejected by the neutral light-paper guard.
+    const colorfulRgb = new Uint8Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 3;
+        colorfulRgb[p] = Math.round(40 + (180 * x) / (w - 1));
+        colorfulRgb[p + 1] = 190;
+        colorfulRgb[p + 2] = 30;
+      }
+    }
+    const copyBefore = colorfulRgb.slice();
+    expect(flattenUnevenIlluminationRgb(colorfulRgb, w, h)).toBe(false);
+    expect(Buffer.from(colorfulRgb).equals(Buffer.from(copyBefore))).toBe(true);
   });
 });

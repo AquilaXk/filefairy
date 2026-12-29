@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Curated permissive-licensed (Apache-2.0 and Public Domain) real-world multilingual and edge-case OCR fixtures.",
+  "description": "Curated permissive-licensed (Apache-2.0, MIT, and Public Domain) real-world multilingual, handwriting, curved/perspective, multi-column, table, and scanned-PDF OCR fixtures.",
   "samples": [
     {
       "file": "arabic.png",
@@ -172,6 +172,204 @@
       "license": "Public Domain (OCRmyPDF REUSE.toml)",
       "category": "scanned-pdf",
       "expectedHighlights": ["192", "the"]
+    },
+    {
+      "file": "handwritten_en_omz.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/openvinotoolkit/open_model_zoo/master/models/intel/handwritten-english-recognition-0001/assets/handwritten-english-recognition-0001.jpg",
+      "sha256": "66fe2d38a2c2854e9836f602e90bc93f6756b859bae62fa11190e7989a68acdc",
+      "bytes": 121844,
+      "license": "Apache-2.0",
+      "category": "handwriting-en",
+      "expectedHighlights": ["Picture", "Passport", "photo"]
+    },
+    {
+      "file": "handwritten_ja_omz.png",
+      "sourceUrl": "https://raw.githubusercontent.com/openvinotoolkit/open_model_zoo/master/models/intel/handwritten-japanese-recognition-0001/assets/handwritten-japanese-recognition-0001.png",
+      "sha256": "a27c1e63527bedfbffde52dd548b15cd52ef88cb109418dd857f4d5f33bcc9b1",
+      "bytes": 13298,
+      "license": "Apache-2.0",
+      "category": "handwriting-ja",
+      "expectedHighlights": ["菊池朋子"]
+    },
+    {
+      "file": "handwritten_zh_omz.png",
+      "sourceUrl": "https://raw.githubusercontent.com/openvinotoolkit/open_model_zoo/master/models/intel/handwritten-simplified-chinese-recognition-0001/assets/handwritten-simplified-chinese-recognition-0001.png",
+      "sha256": "8acb097f5349572a4996a33c0b281995eb06a0e7baf8bcd64273bb90e44b6fde",
+      "bytes": 76306,
+      "license": "Apache-2.0",
+      "category": "handwriting-zh",
+      "expectedHighlights": ["的人不一了是他有为在责新中任自之我们"]
+    },
+    {
+      "file": "clara_barton_cursive.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/caltechlibrary/handprint/main/tests/data/public-domain/images/clara-barton-life-of-my-childhood-p90.jpg",
+      "sha256": "a54f45b6cd939e5dae30c7a12f71b300f10f450830561c598fc1c9557db210fe",
+      "bytes": 173502,
+      "license": "Public Domain (LoC / Caltech Handprint)",
+      "category": "handwriting-cursive-pd",
+      "expectedHighlights": ["90", "91", "Before", "family"]
+    },
+    {
+      "file": "handwritten_pd_h96566k.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/caltechlibrary/handprint/main/tests/data/public-domain/images/H96566k.jpg",
+      "sha256": "511c63bee9bd062ef8280ca98fb00fbe5d00df0b97ba95ca6ad2bf01f55dd292",
+      "bytes": 91609,
+      "license": "Public Domain (Caltech Handprint)",
+      "category": "handwriting-historical-pd",
+      "expectedHighlights": ["Relay", "First", "actual", "case"]
+    },
+    {
+      "file": "curved_book.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/tests/test_files/book.jpg",
+      "sha256": "782cc71a2730020ea8da815de3e40a964b7f150c183d1f8c01dd211de9dcbcc4",
+      "bytes": 256618,
+      "license": "Apache-2.0",
+      "category": "curved-camera-book",
+      "expectedHighlights": ["disappearing", "Veronica", "Look!", "bottom"]
+    },
+    {
+      "file": "curved_en_img623.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/release/2.7/doc/imgs_en/img623.jpg",
+      "sha256": "0cf065709746c4288fd98d77aad9070ca18e1e9563452f4d12527190d81418dd",
+      "bytes": 253494,
+      "license": "Apache-2.0",
+      "category": "curved-scene-en",
+      "expectedHighlights": ["SINCE", "1966", "BARBECUES"]
+    },
+    {
+      "file": "perspective_en_img10.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/release/2.7/doc/imgs_en/img_10.jpg",
+      "sha256": "eb2fd6496072cbdad3f00e38b42bb24549860c196de345ef2196017b38a5c4c0",
+      "bytes": 179855,
+      "license": "Apache-2.0",
+      "category": "perspective-tilted-en",
+      "expectedHighlights": ["Please", "volume", "residential", "areas"]
+    },
+    {
+      "file": "curved_seal.png",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/tests/test_files/seal.png",
+      "sha256": "be29cb91999450742958c62ead08f93825b92e5fa4290c063cc7991259da6c24",
+      "bytes": 184275,
+      "license": "Apache-2.0",
+      "category": "curved-circular-seal",
+      "expectedHighlights": ["发票专用章", "5263647368706"]
+    },
+    {
+      "file": "camera_french_easyocr.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/JaidedAI/EasyOCR/master/examples/french.jpg",
+      "sha256": "549784c349af8a87d53e2fec897d03aa800ed73a64bb9d8de60485cdd71d1e98",
+      "bytes": 168376,
+      "license": "Apache-2.0",
+      "category": "camera-sign-perspective-fr",
+      "expectedHighlights": ["Palais", "LOUVRE", "ARTS", "Musée"]
+    },
+    {
+      "file": "deslant.tif",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/deslant.tif",
+      "sha256": "d8f4339fdc982da05a66df30f6dce2ebc75aa0a64c653fc95470f771bcc73cfd",
+      "bytes": 122298,
+      "license": "Apache-2.0",
+      "category": "slanted-italic-scan",
+      "expectedHighlights": ["test", "deslant", "correction"]
+    },
+    {
+      "file": "8071_093.3B.tif",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/8071_093.3B.tif",
+      "sha256": "d4f01cba19c99f8894d94a6d43eb8ed8013f8cf17fc08af9346bb9fb3697d452",
+      "bytes": 112194,
+      "license": "Apache-2.0",
+      "category": "multi-column-4col-magazine",
+      "expectedHighlights": ["SHE MOPED", "Kathleen Kilpatrick", "Ray Guarendi", "What Kids Need Most in a Dad"]
+    },
+    {
+      "file": "8071_093.3B.txt",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/8071_093.3B.txt",
+      "sha256": "29f290e47012a809f5139c796493b3c693e44e009dd8fb3dafe15420e8b4c7d5",
+      "bytes": 3837,
+      "license": "Apache-2.0",
+      "category": "ground-truth",
+      "expectedHighlights": ["SHE MOPED", "What Kids Need Most in a Dad"]
+    },
+    {
+      "file": "8087_054.3B.tif",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/8087_054.3B.tif",
+      "sha256": "dab6db0f4c32296f313c7f1e7e139b13d7c69be65c64d6016f85ea67ebca9102",
+      "bytes": 86066,
+      "license": "Apache-2.0",
+      "category": "multi-column-2col-wrap",
+      "expectedHighlights": ["Dubrovnik", "Adriatic Sea", "Vinko Milutinovitch", "Nautika"]
+    },
+    {
+      "file": "8087_054.3B.txt",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/8087_054.3B.txt",
+      "sha256": "9965c66f974f85c25e51041b47aceed287dd2302abd64d7e969af674dca83edb",
+      "bytes": 4206,
+      "license": "Apache-2.0",
+      "category": "ground-truth",
+      "expectedHighlights": ["Dubrovnik", "Adriatic Sea"]
+    },
+    {
+      "file": "docling_2305_03393_pg9.pdf",
+      "sourceUrl": "https://raw.githubusercontent.com/docling-project/docling/main/tests/data/pdf/sources/2305.03393v1-pg9.pdf",
+      "sha256": "a07f5c34601ba2c234d898cbfaa9e29a7045996ccd82ccab3012516220a1f3a4",
+      "bytes": 162131,
+      "license": "MIT (docling-project/docling)",
+      "category": "academic-multi-column-pdf",
+      "expectedHighlights": ["Optimized Table Tokenization", "Hyper Parameter Optimization", "PubTabNet"]
+    },
+    {
+      "file": "ocrmypdf_overlay.pdf",
+      "sourceUrl": "https://raw.githubusercontent.com/ocrmypdf/OCRmyPDF/main/tests/resources/overlay.pdf",
+      "sha256": "5f70d517728964c92db344b86f09b79c678b36c3f8f5c7f33e98f5709838e92d",
+      "bytes": 38153,
+      "license": "MIT (OCRmyPDF REUSE.toml)",
+      "category": "scanned-overlay-pdf",
+      "expectedHighlights": ["Payed", "2017-Jan-22"]
+    },
+    {
+      "file": "receipt_11.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/release/2.7/doc/imgs/11.jpg",
+      "sha256": "2bb78629be3a6b29025d85db3677642c267d0ff176706ab963e8cb0c132df10b",
+      "bytes": 48680,
+      "license": "Apache-2.0",
+      "category": "receipt-invoice-photo",
+      "expectedHighlights": ["纯臻营养护发素", "YM-X-3011", "220ml", "OEM ODM"]
+    },
+    {
+      "file": "medal_table.png",
+      "sourceUrl": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/tests/test_files/medal_table.png",
+      "sha256": "6d50148ceccb2d5cecc50b084b5105e3167f2d55a8899b29e04c3ebe46e88fa8",
+      "bytes": 191475,
+      "license": "Apache-2.0",
+      "category": "dense-bordered-table",
+      "expectedHighlights": ["名次", "中国", "CHN", "USA", "100"]
+    },
+    {
+      "file": "hebrew.png",
+      "sourceUrl": "https://raw.githubusercontent.com/tesseract-ocr/test/main/testing/hebrew.png",
+      "sha256": "285ff8d01331ea4946293130088a1dda3aae48d47384ba21540b6c07fc2c70c1",
+      "bytes": 193942,
+      "license": "Apache-2.0",
+      "category": "hebrew-rtl-nikud",
+      "expectedHighlights": ["שמואל", "יהודה", "התורה"]
+    },
+    {
+      "file": "devanagari.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/devanagari.jpg",
+      "sha256": "3309e0ee6d76f8fbfd680bceeea7e5fb4b2d0f42dcb22cdd7be3a66156caf0a9",
+      "bytes": 56984,
+      "license": "Apache-2.0",
+      "category": "multi-script-devanagari",
+      "expectedHighlights": ["मराठी", "कथा", "चारोळी"]
+    },
+    {
+      "file": "th_rec.jpg",
+      "sourceUrl": "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/tests/test_files/th_rec.jpg",
+      "sha256": "f2c1ddffea8d0add788e4cc364c20ecf42daacc45521013139ab18ad2e169ad7",
+      "bytes": 31655,
+      "license": "Apache-2.0",
+      "category": "multi-script-thai",
+      "expectedHighlights": ["การแพทย์แผนจีน"]
     }
   ]
 }

@@ -15,7 +15,8 @@ const log = createLogger('conversions/ocr-onnx-route');
  */
 
 const ONNX_LANGUAGES: ReadonlySet<string> = new Set(['kor', 'eng']);
-// Japanese (`jpn`) stays on Tesseract primary because Chinese-first `ch_PP-OCRv5_rec_mobile` regressed degraded Japanese pages (`ja_b`) to 3.7%–14.8% CER.
+// Japanese (`jpn`) stays excluded from ONNX primary and rescue because Chinese-first `ch_PP-OCRv5_rec_mobile`
+// regressed degraded printed `ja_b` (`dpi72`: 4.32% -> 16.05%, `skew3`: 3.09% -> 3.70%, `shade`: 3.09% -> 5.56% on Lima VM; policy decision 649).
 const CJK_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['chi_sim', 'chi_tra']);
 // Vietnamese (`vie`) stays on Tesseract primary because `ppocrv5_latin_dict.txt` lacks 51/69 stacked-diacritic Vietnamese characters while `tesseract-ocr-vie` is bundled (policy decision 647).
 const LATIN_ONNX_LANGUAGES: ReadonlySet<string> = new Set([
@@ -86,9 +87,10 @@ export function onnxRecognizerRecoverSpaces(recognizer: OnnxRecognizer): boolean
 }
 
 /**
- * The recognizer that gives the second reading of a page Tesseract read poorly (ruled tables or heavy noise),
+ * The recognizer that gives the second reading of a page Tesseract read poorly (ruled tables, handwriting, or heavy noise),
  * or null when no compatible ONNX recognizer exists for the requested language set.
- * Japanese (`jpn`) stays excluded because Chinese-first `rec-cjk.onnx` regressed degraded `ja_b` (`dpi72`: 14.8% CER, `skew3`: 3.1% CER).
+ * Japanese (`jpn`) remains excluded because real-engine Lima VM evaluation (policy decision 649) confirmed
+ * `rec-cjk.onnx` regresses degraded printed `ja_b` (`dpi72`: 16.05%, `skew3`: 3.70%) and fragments `handwritten_ja_omz`.
  */
 export function onnxSecondReadingRecognizer(traineddata: readonly string[]): OnnxRecognizer | null {
   if (traineddata.length === 0) return null;

@@ -16,7 +16,7 @@ import {
 } from 'pdf-lib';
 import { ConversionFailedError, OcrEngineUnavailableError } from '../types';
 import type { ConversionRefusalCode } from '../refusal-codes';
-import type { OcrLineBlock, OcrResult, OcrWord } from './ocr-pdf-combiner';
+import type { OcrLayoutGroup, OcrLineBlock, OcrResult, OcrWord } from './ocr-pdf-combiner';
 import {
   GLYPH_UNITS_PER_EM,
   GLYPHLESS_ASCENT,
@@ -65,6 +65,10 @@ const GENTLE_SLOPE_MAX_TAN = 0.03;
 const GENTLE_SLOPE_MAX_RISE_FONT_FACTOR = 1.25;
 /** Maximum gap (as a share of row height) between adjacent Han/Kana tokens that suppresses a spurious ASCII space. */
 const CJK_TIGHT_GAP_SHARE = 0.25;
+/** Sibling line height agreement bounds (`0.7x..1.4x` of paragraph median) for Poppler-safe uniform rowHeight (policy decision 649). */
+const PARAGRAPH_ROW_HEIGHT_MIN_RATIO = 0.7;
+const PARAGRAPH_ROW_HEIGHT_MAX_RATIO = 1.4;
+const HORIZONTAL_BASELINE_MAX_ANGLE_DEG = 0.25;
 /** Strong right-to-left scripts (Hebrew, Arabic, Syriac, Thaana, N'Ko, presentation forms). */
 const STRONG_RTL_CHAR =
   /[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
@@ -215,22 +219,78 @@ function isVerticalColumnLine(block: OcrLineBlock, words: readonly OcrWord[], la
   return maxY - minY > maxX - minX && lastY > firstY;
 }
 
+function computeParagraphMedianRowHeights(lines: readonly OcrLineBlock[]): Map<OcrLayoutGroup, number> {
+  const heightsByPar = new Map<OcrLayoutGroup, number[]>();
+  for (const block of lines) {
+    if (!block.paragraph || block.baseline) continue;
+    if (block.angleDegrees !== undefined && Math.abs(block.angleDegrees) >= HORIZONTAL_BASELINE_MAX_ANGLE_DEG) continue;
+    const h = block.rowHeight && block.rowHeight > 0 ? block.rowHeight : block.bbox.height;
+    if (!(h > 0) || !Number.isFinite(h)) continue;
+    let list = heightsByPar.get(block.paragraph);
+    if (!list) {
+      list = [];
+      heightsByPar.set(block.paragraph, list);
+    }
+    list.push(h);
+  }
+  const medians = new Map<OcrLayoutGroup, number>();
+  for (const [par, list] of heightsByPar) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a - b);
+    medians.set(par, list[list.length >> 1]);
+  }
+  return medians;
+}
+
 function resolveEffectiveLineBlock(
   block: OcrLineBlock,
   words: readonly OcrWord[],
-  language: string | undefined
+  language: string | undefined,
+  paragraphMedians: ReadonlyMap<OcrLayoutGroup, number>
 ): { block: OcrLineBlock; verticalColumn: boolean } {
   const verticalColumn = isVerticalColumnLine(block, words, language);
-  if (!verticalColumn) return { block, verticalColumn: false };
-  // Align vertical-script column words (Tesseract *_vert PSM 5 omits baseline) to one shared column baseline so
-  // viewers and Poppler pdftotext keep every character of the column in top-to-bottom column reading order.
-  const baselineX = block.bbox.x + (1 - ASCENT_FRACTION) * block.bbox.width;
+  if (verticalColumn) {
+    // Align vertical-script column words (Tesseract *_vert PSM 5 omits baseline) to one shared column baseline so
+    // viewers and Poppler pdftotext keep every character of the column in top-to-bottom column reading order.
+    const baselineX = block.bbox.x + (1 - ASCENT_FRACTION) * block.bbox.width;
+    return {
+      verticalColumn: true,
+      block: {
+        ...block,
+        baseline: { x0: baselineX, y0: block.bbox.y, x1: baselineX, y1: block.bbox.y + block.bbox.height },
+        rowHeight: block.bbox.width,
+      },
+    };
+  }
+  const isHorizontalWithoutBaseline =
+    !block.baseline &&
+    (block.angleDegrees === undefined || Math.abs(block.angleDegrees) < HORIZONTAL_BASELINE_MAX_ANGLE_DEG);
+  if (!isHorizontalWithoutBaseline) return { block, verticalColumn: false };
+
+  const parMedian = block.paragraph ? paragraphMedians.get(block.paragraph) : undefined;
+  // Synthesize a shared horizontal line baseline and paragraph-median rowHeight on multi-word TSV lines (and
+  // trailing single-word lines inside a multi-line paragraph) so Poppler's 5% `maxBlockFontSizeDelta1` keeps
+  // multi-column lines unified, while preserving standalone single-word box placement (policy decision 649).
+  if (words.length < 2 && parMedian === undefined) return { block, verticalColumn: false };
+  const rawH = block.rowHeight && block.rowHeight > 0 ? block.rowHeight : block.bbox.height;
+  if (!(rawH > 0) || !Number.isFinite(rawH)) return { block, verticalColumn: false };
+  const withinParagraphScale =
+    parMedian !== undefined &&
+    rawH >= parMedian * PARAGRAPH_ROW_HEIGHT_MIN_RATIO &&
+    rawH <= parMedian * PARAGRAPH_ROW_HEIGHT_MAX_RATIO;
+  const unifiedRowHeight = withinParagraphScale ? parMedian : rawH;
+  const baselineY = block.bbox.y + ASCENT_FRACTION * block.bbox.height;
   return {
-    verticalColumn: true,
+    verticalColumn: false,
     block: {
       ...block,
-      baseline: { x0: baselineX, y0: block.bbox.y, x1: baselineX, y1: block.bbox.y + block.bbox.height },
-      rowHeight: block.bbox.width,
+      baseline: {
+        x0: block.bbox.x,
+        y0: baselineY,
+        x1: block.bbox.x + Math.max(1, block.bbox.width),
+        y1: baselineY,
+      },
+      rowHeight: unifiedRowHeight,
     },
   };
 }
@@ -430,6 +490,7 @@ export function placeWords(
       'The OCR result has text but no line or word boxes, so a text layer cannot be placed on the page.'
     );
   }
+  const paragraphMedians = computeParagraphMedianRowHeights(lines);
   const placed: PlacedWord[] = [];
   let characters = 0;
   for (const block of lines) {
@@ -438,7 +499,7 @@ export function placeWords(
       if (block.text.trim() === '') continue;
       throw new OcrGeometryUnavailableError(`The line '${block.text.trim().slice(0, 40)}' has no word boxes, so its text cannot be placed.`);
     }
-    const { block: effectiveBlock, verticalColumn } = resolveEffectiveLineBlock(block, words, result.language);
+    const { block: effectiveBlock, verticalColumn } = resolveEffectiveLineBlock(block, words, result.language, paragraphMedians);
     const d = lineDirection(effectiveBlock, verticalColumn);
     const n: Vector = { x: -d.y, y: d.x };
     const scaleAlong = Math.hypot(d.x * scaleX, d.y * scaleY);

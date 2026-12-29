@@ -31,6 +31,17 @@ const STRONG_LTR_CHAR = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\uAC00-\uD7AF\u3040-\u
 const DIGIT_TOKEN_CHAR = /[0-9\u0660-\u0669\u06F0-\u06F9]/;
 const BORDERLESS_TABLE_COVER_SHARE = 0.8;
 const EXPLICIT_TABLE_COVER_SHARE = 0.5;
+/** Maximum recursion depth for clean-room bounded recursive XY-cut multi-column ordering (policy decision 649). */
+const XY_CUT_MAX_DEPTH = 4;
+const XY_CUT_MIN_COL_GAP_FLOOR = 10;
+const XY_CUT_MIN_COL_GAP_CAP = 28;
+const XY_CUT_MIN_COL_GAP_LINE_FACTOR = 0.35;
+const XY_CUT_MIN_COL_GAP_SPAN_SHARE = 0.02;
+const XY_CUT_SPANNING_BAND_WIDTH_SHARE = 0.55;
+const XY_CUT_Y_GAP_LINE_FACTOR = 0.9;
+const XY_CUT_STRONG_Y_GAP_LINE_FACTOR = 1.8;
+/** Minimum share of region span a middle spanning block must cover to slice columns vertically (narrow inset captions stay floating). */
+const MIDDLE_BAND_SLICE_MIN_WIDTH_SHARE = 0.45;
 
 function isRtlText(text: string): boolean {
   let rtl = 0;
@@ -758,10 +769,183 @@ function computePairsEnvelope(pairs: BlockPair[], pageWidth?: number): {
   return { minX, maxX, docWidth, docHeight };
 }
 
+function medianBlockHeight(pairs: readonly BlockPair[]): number {
+  const heights: number[] = [];
+  for (const p of pairs) {
+    const h = p.geo.bbox.height;
+    if (Number.isFinite(h) && h > 0) heights.push(h);
+  }
+  if (heights.length === 0) return 20;
+  heights.sort((a, b) => a - b);
+  return heights[heights.length >> 1];
+}
+
+function computeXyCutMinColGap(spanWidth: number, medianLineH: number): number {
+  return Math.max(
+    XY_CUT_MIN_COL_GAP_FLOOR,
+    Math.min(
+      XY_CUT_MIN_COL_GAP_CAP,
+      medianLineH * XY_CUT_MIN_COL_GAP_LINE_FACTOR,
+      spanWidth * XY_CUT_MIN_COL_GAP_SPAN_SHARE
+    )
+  );
+}
+
+function isExplicitTablePairs(pairs: readonly BlockPair[]): boolean {
+  let tagged = 0;
+  for (const pair of pairs) {
+    if (pair.original.tableId !== undefined || pair.original.bbox.tableCell !== undefined) tagged++;
+  }
+  return tagged >= 2 && tagged >= pairs.length * EXPLICIT_TABLE_COVER_SHARE;
+}
+
+function isBorderlessTableCovered(regionPairs: readonly BlockPair[], targetPairs: readonly BlockPair[], spanWidth: number): boolean {
+  if (targetPairs.length === 0) return false;
+  const borderlessTables = detectBorderlessTablesFromLines(regionPairs.map((p) => p.geo), spanWidth);
+  if (borderlessTables.length === 0) return false;
+  const tablePairSet = new Set<BlockPair>();
+  for (const table of borderlessTables) {
+    for (const idx of table.lineIndices) {
+      if (idx >= 0 && idx < regionPairs.length) tablePairSet.add(regionPairs[idx]);
+    }
+  }
+  let covered = 0;
+  for (const pair of targetPairs) {
+    if (tablePairSet.has(pair)) covered++;
+  }
+  return covered >= targetPairs.length * BORDERLESS_TABLE_COVER_SHARE;
+}
+
+function hasWideSpanningBlock(pairs: readonly BlockPair[], minSpanWidth: number): boolean {
+  return pairs.some((p) => p.geo.bbox.width >= minSpanWidth);
+}
+
+function findStructuralYCut(
+  regionPairs: readonly BlockPair[],
+  minX: number,
+  maxX: number,
+  spanWidth: number,
+  medianLineH: number,
+  minColGap: number
+): { above: BlockPair[]; below: BlockPair[] } | null {
+  if (regionPairs.length < 4 || spanWidth <= minColGap * 2) return null;
+  const sorted = [...regionPairs].sort((a, b) => a.geo.bbox.y - b.geo.bbox.y);
+  const minYGap = Math.max(12, medianLineH * XY_CUT_Y_GAP_LINE_FACTOR);
+  const strongYGap = Math.max(32, medianLineH * XY_CUT_STRONG_Y_GAP_LINE_FACTOR);
+  const wideThreshold = spanWidth * XY_CUT_SPANNING_BAND_WIDTH_SHARE;
+
+  let maxBottom = sorted[0].geo.bbox.y + sorted[0].geo.bbox.height;
+  let bestSplitIndex = -1;
+  let bestGap = -1;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const bottom = sorted[i].geo.bbox.y + sorted[i].geo.bbox.height;
+    if (bottom > maxBottom) maxBottom = bottom;
+    const nextTop = sorted[i + 1].geo.bbox.y;
+    const gap = nextTop - maxBottom;
+    if (gap < minYGap || gap <= bestGap) continue;
+    const above = sorted.slice(0, i + 1);
+    const below = sorted.slice(i + 1);
+    const aboveSpan = hasWideSpanningBlock(above, wideThreshold);
+    const belowSpan = hasWideSpanningBlock(below, wideThreshold);
+    if (aboveSpan !== belowSpan) {
+      bestGap = gap;
+      bestSplitIndex = i + 1;
+      continue;
+    }
+    if (gap >= strongYGap && above.length >= 2 && below.length >= 2) {
+      const aboveCols = detectColumnGutters(above.map((p) => p.geo), minColGap, { minX, maxX, docWidth: spanWidth }).length > 0;
+      const belowCols = detectColumnGutters(below.map((p) => p.geo), minColGap, { minX, maxX, docWidth: spanWidth }).length > 0;
+      if (aboveCols !== belowCols) {
+        bestGap = gap;
+        bestSplitIndex = i + 1;
+      }
+    }
+  }
+  if (bestSplitIndex <= 0) return null;
+  return { above: sorted.slice(0, bestSplitIndex), below: sorted.slice(bestSplitIndex) };
+}
+
+interface XyCutContext {
+  isVerticalMode: boolean;
+  isRtl: boolean;
+  sortIntra: (items: BlockPair[]) => OcrLineBlock[];
+}
+
+function sortRegionXyCut(
+  regionPairs: BlockPair[],
+  depth: number,
+  ctx: XyCutContext,
+  rootPageWidth?: number
+): OcrLineBlock[] {
+  if (regionPairs.length <= 1 || depth >= XY_CUT_MAX_DEPTH) return ctx.sortIntra(regionPairs);
+  if (isExplicitTablePairs(regionPairs)) return ctx.sortIntra(regionPairs);
+
+  const { minX, maxX, docWidth: spanWidth, docHeight } = computePairsEnvelope(
+    regionPairs,
+    depth === 0 ? rootPageWidth : undefined
+  );
+  if (spanWidth <= 0 || docHeight <= 0) return ctx.sortIntra(regionPairs);
+
+  const medianLineH = medianBlockHeight(regionPairs);
+  const minColGap = computeXyCutMinColGap(spanWidth, medianLineH);
+
+  // Split strong structural horizontal bands (e.g., spanning header/footer box vs multi-column body) before X-projection,
+  // unless the region is a borderless table that must stay intact in row-wise reading order.
+  const yCut = findStructuralYCut(regionPairs, minX, maxX, spanWidth, medianLineH, minColGap);
+  if (yCut && !isBorderlessTableCovered(regionPairs, regionPairs, spanWidth)) {
+    return [
+      ...sortRegionXyCut(yCut.above, depth + 1, ctx),
+      ...sortRegionXyCut(yCut.below, depth + 1, ctx),
+    ];
+  }
+
+  const gutters = detectColumnGutters(regionPairs.map((p) => p.geo), minColGap, { minX, maxX, docWidth: spanWidth });
+  if (gutters.length === 0) return ctx.sortIntra(regionPairs);
+
+  gutters.sort((a, b) => a.start - b.start);
+  const { spanningPairs, columnPairs } = partitionPairsByColumns(regionPairs, gutters, spanWidth);
+  const allColPairs = columnPairs.flat();
+  if (allColPairs.length === 0) return ctx.sortIntra(regionPairs);
+
+  // Explicitly tagged ruled-table cells and borderless tables must read row-wise rather than column-wise.
+  if (isExplicitTablePairs(allColPairs) || isBorderlessTableCovered(regionPairs, allColPairs, spanWidth)) {
+    return ctx.sortIntra(regionPairs);
+  }
+
+  spanningPairs.sort((a, b) => a.geo.bbox.y - b.geo.bbox.y);
+  const classified = classifySpanningPairs(spanningPairs, allColPairs);
+  const headerPairs = classified.headerPairs;
+  const footerPairs = [...classified.footerPairs];
+  const middleSpanningPairs: BlockPair[] = [];
+  const minSliceWidth = spanWidth * MIDDLE_BAND_SLICE_MIN_WIDTH_SHARE;
+  for (const sp of classified.middleSpanningPairs) {
+    if (sp.geo.bbox.width >= minSliceWidth) {
+      middleSpanningPairs.push(sp);
+    } else {
+      // Narrow floating inset callout/caption straddling a gutter reads after the wrapping columns instead of slicing them.
+      footerPairs.push(sp);
+    }
+  }
+
+  const columnCount = gutters.length + 1;
+  const colIndices = ctx.isVerticalMode || ctx.isRtl
+    ? Array.from({ length: columnCount }, (_, i) => columnCount - 1 - i)
+    : Array.from({ length: columnCount }, (_, i) => i);
+  const sortSub = (items: BlockPair[]): OcrLineBlock[] => sortRegionXyCut(items, depth + 1, ctx);
+
+  const result: OcrLineBlock[] = [...sortSub(headerPairs)];
+  if (middleSpanningPairs.length === 0) {
+    for (const c of colIndices) result.push(...sortSub(columnPairs[c]));
+  } else {
+    appendSlicedColumns(result, columnPairs, middleSpanningPairs, colIndices, sortSub);
+  }
+  result.push(...sortSub(footerPairs));
+  return result;
+}
+
 /**
- * Sorts OCR line blocks into topologically correct reading order
- * by detecting multi-column layouts, column gutters, and spanning elements.
- * Prevents horizontal interleaving of lines in 2-column or multi-column documents.
+ * Sorts OCR line blocks into topologically correct reading order using clean-room bounded recursive XY-cut
+ * (up to `XY_CUT_MAX_DEPTH` levels) with em-scaled column gutters while preserving table, RTL, and vertical guards.
  */
 export function sortLineBlocksTopological(
   blocks: OcrLineBlock[],
@@ -789,61 +973,13 @@ export function sortLineBlocksTopological(
   const verticalCount = validBlocks.filter((b) => b.bbox.height > b.bbox.width * 1.3).length;
   const isRtl = isRtlDocument(validBlocks);
   const isVerticalMode = !isRtl && verticalCount > validBlocks.length * 0.5;
-  const sortIntra = (items: BlockPair[]): OcrLineBlock[] => sortIntraColumnPairs(items, isVerticalMode, hasSkew, isRtl);
+  const ctx: XyCutContext = {
+    isVerticalMode,
+    isRtl,
+    sortIntra: (items: BlockPair[]): OcrLineBlock[] => sortIntraColumnPairs(items, isVerticalMode, hasSkew, isRtl),
+  };
 
-  const { minX, maxX, docWidth, docHeight } = computePairsEnvelope(pairs, pageWidth);
-  if (docWidth <= 0 || docHeight <= 0) return [...sortIntra(pairs), ...invalidBlocks];
-
-  const minColGap = Math.max(12, Math.min(36, docWidth * 0.025));
-  const gutters = detectColumnGutters(pairs.map((p) => p.geo), minColGap, { minX, maxX, docWidth });
-  if (gutters.length === 0) return [...sortIntra(pairs), ...invalidBlocks];
-
-  gutters.sort((a, b) => a.start - b.start);
-  const { spanningPairs, columnPairs } = partitionPairsByColumns(pairs, gutters, docWidth);
-  const allColPairs = columnPairs.flat();
-  if (allColPairs.length === 0) return [...sortIntra(pairs), ...invalidBlocks];
-
-  // Explicitly tagged ruled-table cells must read row-wise via sortTableBlocksReadingOrder rather than prose columns.
-  const taggedTableColPairs = allColPairs.filter(
-    (pair) => pair.original.tableId !== undefined || pair.original.bbox.tableCell !== undefined
-  ).length;
-  if (taggedTableColPairs >= 2 && taggedTableColPairs >= allColPairs.length * EXPLICIT_TABLE_COVER_SHARE) {
-    return [...sortIntra(pairs), ...invalidBlocks];
-  }
-
-  // Borderless tables project vertical whitespace gutters like prose columns, yet must read row-wise rather than column-wise.
-  const borderlessTables = detectBorderlessTablesFromLines(pairs.map((p) => p.geo), docWidth);
-  if (borderlessTables.length > 0) {
-    const tablePairSet = new Set<BlockPair>();
-    for (const table of borderlessTables) {
-      for (const idx of table.lineIndices) {
-        if (idx >= 0 && idx < pairs.length) tablePairSet.add(pairs[idx]);
-      }
-    }
-    let coveredColPairs = 0;
-    for (const pair of allColPairs) {
-      if (tablePairSet.has(pair)) coveredColPairs++;
-    }
-    if (coveredColPairs >= allColPairs.length * BORDERLESS_TABLE_COVER_SHARE) {
-      return [...sortIntra(pairs), ...invalidBlocks];
-    }
-  }
-
-  spanningPairs.sort((a, b) => a.geo.bbox.y - b.geo.bbox.y);
-  const { headerPairs, footerPairs, middleSpanningPairs } = classifySpanningPairs(spanningPairs, allColPairs);
-
-  const columnCount = gutters.length + 1;
-  const colIndices = isVerticalMode || isRtl
-    ? Array.from({ length: columnCount }, (_, i) => columnCount - 1 - i)
-    : Array.from({ length: columnCount }, (_, i) => i);
-
-  const result: OcrLineBlock[] = [...sortIntra(headerPairs)];
-  if (middleSpanningPairs.length === 0) {
-    for (const c of colIndices) result.push(...sortIntra(columnPairs[c]));
-  } else {
-    appendSlicedColumns(result, columnPairs, middleSpanningPairs, colIndices, sortIntra);
-  }
-  result.push(...sortIntra(footerPairs));
+  const result = sortRegionXyCut(pairs, 0, ctx, pageWidth);
   if (invalidBlocks.length > 0) result.push(...invalidBlocks);
   return result;
 }

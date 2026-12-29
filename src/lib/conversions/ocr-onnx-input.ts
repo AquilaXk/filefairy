@@ -4,6 +4,7 @@ import { ConversionFailedError, OcrEngineUnavailableError } from '../types';
 import { assertEncodedImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit } from './image-input-limits';
 import { isDarkBackgroundRgb } from './ocr-config';
 import { mapOcrResultToSource, type OcrGeometry } from './ocr-geometry';
+import { flattenUnevenIlluminationRgb } from './ocr-preprocess';
 import {
   ONNX_DETECTOR_MAX_SIDE,
   ONNX_DETECTOR_MIN_SIDE,
@@ -127,6 +128,10 @@ export async function prepareOnnxInput(imageBuffer: Buffer, options: OnnxPrepare
       rgb = new Uint8Array(reduced.data.buffer, reduced.data.byteOffset, reduced.data.length);
       width = reduced.info.width;
       height = reduced.info.height;
+    }
+    // Clean-room Leptonica tile-smoothed illumination flattening on shadowed light-paper photos (0 ms on flat/colorful scenes).
+    if (!flattened.flattenedLightOnTransparent) {
+      flattenUnevenIlluminationRgb(rgb, width, height);
     }
     const geometry: OcrGeometry = {
       sourceWidth,

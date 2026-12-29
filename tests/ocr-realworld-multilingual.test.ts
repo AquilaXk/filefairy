@@ -6,12 +6,15 @@ import sharp from 'sharp';
 import { afterAll, describe, expect, it } from 'vitest';
 import { convertDocument, extractTextFromPdf } from '../src/lib/conversions/document';
 import {
+  alphanumericReadingEvidence,
   performOcr,
   performSmartMultiPagePdfOcr,
   recognizePage,
+  selectBetterOnnxReading,
   shutdownOcrWorkerPool,
 } from '../src/lib/conversions/ocr';
 import { exportAlto, exportHocr } from '../src/lib/conversions/ocr-export';
+import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import {
   mergeHorizontalRowFragments,
   normalizeVisualRtlLineBlock,
@@ -32,7 +35,13 @@ import {
 import { onnxOcrModelDirectory, onnxOcrUnavailableReason } from '../src/lib/conversions/ocr-onnx-helper';
 import { prepareOnnxInput, recognizePageOnnx } from '../src/lib/conversions/ocr-onnx-input';
 import { createLosslessSandwichPdfFromPdf } from '../src/lib/conversions/ocr-pdf-sandwich';
-import { sortLineBlocksTopological, type OcrLineBlock } from '../src/lib/conversions/ocr-pdf-combiner';
+import {
+  createLosslessSandwichPdfFromImage,
+  sortLineBlocksTopological,
+  type OcrLayoutGroup,
+  type OcrLineBlock,
+} from '../src/lib/conversions/ocr-pdf-combiner';
+import { placeWords } from '../src/lib/conversions/ocr-text-layer';
 import { characterErrorRatePercent } from './helpers/ocr-cer';
 import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 import { validateAlto44 } from './helpers/xml-oracle';
@@ -77,10 +86,10 @@ afterAll(async () => {
 });
 
 describe('realworld OCR fixture manifest integrity and licensing', () => {
-  it('verifies SHA-256, byte count, compact size, and permissive Apache-2.0 / Public Domain provenance for every fixture', () => {
+  it('verifies SHA-256, byte count, compact size, and permissive Apache-2.0 / MIT / Public Domain provenance for all 41 fixtures', () => {
     const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) as RealworldManifest;
     expect(manifest.schemaVersion).toBe(1);
-    expect(manifest.samples.length).toBeGreaterThanOrEqual(18);
+    expect(manifest.samples.length).toBeGreaterThanOrEqual(41);
     let totalBytes = 0;
     for (const entry of manifest.samples) {
       const fullPath = path.join(REALWORLD_DIR, entry.file);
@@ -91,12 +100,12 @@ describe('realworld OCR fixture manifest integrity and licensing', () => {
       const digest = crypto.createHash('sha256').update(data).digest('hex');
       expect(digest, `${entry.file} sha256`).toBe(entry.sha256);
       expect(entry.sourceUrl).toMatch(/^https:\/\/raw\.githubusercontent\.com\//);
-      expect(entry.license).toMatch(/^(Apache-2\.0|Public Domain)/);
+      expect(entry.license).toMatch(/^(Apache-2\.0|MIT|Public Domain)/);
       expect(entry.license).not.toMatch(/CC-BY-SA|GPL/i);
       expect(entry.expectedHighlights.length).toBeGreaterThan(0);
       totalBytes += data.length;
     }
-    expect(totalBytes).toBeLessThanOrEqual(1_600_000);
+    expect(totalBytes).toBeLessThanOrEqual(3_400_000);
   });
 });
 
@@ -439,6 +448,147 @@ describe('OCR parity unit contracts (Arabic hyphenated dates, vertical guard, Bi
     expect(loadedUnchanged.getPage(0).getRotation().angle).toBe(0);
     expect(loadedUnchanged.getPage(1).getRotation().angle).toBe(90);
   });
+
+  it('orders 4-column magazine spreads + spanning box via recursive XY-cut, unifies TSV paragraph baselines/rowHeight, and prefers clean ONNX over cursive noise (policy 649)', () => {
+    const mkLine = (x: number, y: number, w: number, h: number, text: string, paragraph?: OcrLayoutGroup): OcrLineBlock => ({
+      text,
+      bbox: { x, y, width: w, height: h },
+      paragraph,
+      words: text.split(' ').map((word, idx) => ({
+        text: word,
+        bbox: { x: x + idx * 50, y, width: 42, height: h },
+      })),
+    });
+    // 4-column magazine spread with 16 px / 13 px intra-page gutters, 224 px center spine, and 68% bottom spanning box.
+    const magazine: OcrLineBlock[] = [
+      mkLine(144, 160, 672, 32, 'C1L1'),
+      mkLine(832, 160, 667, 32, 'C2L1'),
+      mkLine(1723, 160, 667, 32, 'C3L1'),
+      mkLine(2403, 160, 685, 32, 'C4L1'),
+      mkLine(144, 210, 672, 32, 'C1L2'),
+      mkLine(832, 210, 667, 32, 'C2L2'),
+      mkLine(1723, 210, 667, 32, 'C3L2'),
+      mkLine(2403, 210, 685, 32, 'C4L2'),
+      mkLine(886, 400, 2013, 40, 'BOTTOM SPANNING BOX'),
+    ];
+    const sortedMag = sortLineBlocksTopological(magazine, 3312, 2550);
+    expect(sortedMag.map((b) => b.text)).toEqual([
+      'C1L1',
+      'C1L2',
+      'C2L1',
+      'C2L2',
+      'C3L1',
+      'C3L2',
+      'C4L1',
+      'C4L2',
+      'BOTTOM SPANNING BOX',
+    ]);
+
+    // 2-column wrap around a narrow inset caption (22% width) keeps both columns continuous and places the caption after them.
+    const wrap2Col: OcrLineBlock[] = [
+      mkLine(280, 100, 980, 36, 'L-top1'),
+      mkLine(1288, 100, 980, 36, 'R-top1'),
+      mkLine(280, 145, 980, 36, 'L-top2'),
+      mkLine(1288, 145, 980, 36, 'R-top2'),
+      mkLine(280, 195, 740, 36, 'L-mid'),
+      mkLine(1053, 210, 447, 30, 'INSET CAPTION'),
+      mkLine(1520, 195, 740, 36, 'R-mid'),
+      mkLine(280, 260, 980, 36, 'L-bot1'),
+      mkLine(1288, 260, 980, 36, 'R-bot1'),
+      mkLine(280, 305, 980, 36, 'L-bot2'),
+      mkLine(1288, 305, 980, 36, 'R-bot2'),
+    ];
+    const sortedWrap = sortLineBlocksTopological(wrap2Col, 2560, 3300);
+    expect(sortedWrap.map((b) => b.text)).toEqual([
+      'L-top1',
+      'L-top2',
+      'L-mid',
+      'L-bot1',
+      'L-bot2',
+      'R-top1',
+      'R-top2',
+      'R-mid',
+      'R-bot1',
+      'R-bot2',
+      'INSET CAPTION',
+    ]);
+
+    // TSV lines lacking baseline share one horizontal baseline and unified paragraph-median rowHeight (0% fontSize delta).
+    const par: OcrLayoutGroup = {};
+    const tsvResult = {
+      text: 'a puppy\nshe ran',
+      confidence: 0.95,
+      wordCount: 4,
+      lines: ['a puppy', 'she ran'],
+      imageWidth: 1000,
+      imageHeight: 1000,
+      lineBlocks: [
+        {
+          text: 'a puppy',
+          bbox: { x: 100, y: 200, width: 300, height: 32 },
+          paragraph: par,
+          words: [
+            { text: 'a', bbox: { x: 100, y: 210, width: 20, height: 18 } },
+            { text: 'puppy', bbox: { x: 130, y: 200, width: 120, height: 32 } },
+          ],
+        },
+        {
+          text: 'she ran',
+          bbox: { x: 100, y: 250, width: 300, height: 30 },
+          paragraph: par,
+          words: [
+            { text: 'she', bbox: { x: 100, y: 250, width: 70, height: 30 } },
+            { text: 'ran', bbox: { x: 180, y: 258, width: 65, height: 20 } },
+          ],
+        },
+      ],
+    };
+    const placed = placeWords(tsvResult, 0.24, 0.24, 240);
+    expect(placed).toHaveLength(4);
+    expect(placed[0].y).toBeCloseTo(placed[1].y, 6);
+    expect(placed[2].y).toBeCloseTo(placed[3].y, 6);
+    expect(placed[0].fontSize).toBeCloseTo(placed[1].fontSize, 6);
+    expect(placed[0].fontSize).toBeCloseTo(placed[2].fontSize, 6);
+
+    // Alphanumeric-weighted evidence + confidence superiority tie-break rescues clean ONNX over Tesseract cursive noise.
+    const tessNoise = {
+      enginePath: 'wasm' as const,
+      result: {
+        text: '|~^_ ||~_ `\\ lll ~^_|',
+        confidence: 0.55,
+        wordCount: 5,
+        lines: ['|~^_ ||~_ `\\ lll ~^_|'],
+        lineBlocks: [
+          {
+            text: '|~^_ ||~_ `\\ lll ~^_|',
+            bbox: { x: 0, y: 0, width: 300, height: 40 },
+            words: [
+              { text: '|~^_||~_`\\|~^_|', confidence: 0.55, bbox: { x: 0, y: 0, width: 180, height: 40 } },
+              { text: 'lllill', confidence: 0.52, bbox: { x: 190, y: 0, width: 100, height: 40 } },
+            ],
+          },
+        ],
+      },
+    };
+    const onnxClean = {
+      enginePath: 'onnx' as const,
+      result: {
+        text: 'Passport',
+        confidence: 0.92,
+        wordCount: 1,
+        lines: ['Passport'],
+        lineBlocks: [
+          {
+            text: 'Passport',
+            bbox: { x: 0, y: 0, width: 200, height: 40 },
+            words: [{ text: 'Passport', confidence: 0.92, bbox: { x: 0, y: 0, width: 200, height: 40 } }],
+          },
+        ],
+      },
+    };
+    expect(alphanumericReadingEvidence(onnxClean.result)).toBeGreaterThan(alphanumericReadingEvidence(tessNoise.result));
+    expect(selectBetterOnnxReading(onnxClean, tessNoise)).toBe(onnxClean);
+  });
 });
 
 describe.skipIf(multilingualModelsMissing)('real-engine multilingual ONNX OCR suite on verified permissive fixtures', () => {
@@ -696,5 +846,136 @@ describe.skipIf(pdfToolsMissing)('real-engine rotated images, Public Domain scan
     const twocol = await performOcr(fs.readFileSync(path.join(__dirname, 'fixtures/ocr/twocol__clean300.png')), 'eng');
     const twocolGt = fs.readFileSync(path.join(__dirname, 'fixtures/ocr/twocol.gt.txt'), 'utf8');
     expect(characterErrorRatePercent(twocolGt, twocol.text)).toBeLessThan(2);
+  }, TIMEOUT_MS);
+
+  it('orders complex multi-column UNLV magazine spreads (8071_093.3B & 8087_054.3B) and handles academic/overlay PDFs and deslant/multi-script fixtures (policy 649)', async () => {
+    const gt8071 = readRealworld('8071_093.3B.txt').toString('utf8');
+    const page8071 = await recognizePage(readRealworld('8071_093.3B.tif'), 'eng', { detectOrientation: false });
+    expect(characterErrorRatePercent(gt8071, page8071.result.text)).toBeLessThan(12);
+    const lines8071 = (page8071.result.lineBlocks ?? []).map((b) => b.text).join('\n');
+    expect(characterErrorRatePercent(gt8071, lines8071)).toBeLessThan(6);
+    const png8071 = await sharp(readRealworld('8071_093.3B.tif')).png().toBuffer();
+    const pdf8071 = await createLosslessSandwichPdfFromImage(png8071, page8071.result);
+    const pdfText8071 = await extractTextFromPdf(pdf8071);
+    expect(pdfText8071).toContain('Kathleen Kilpatrick');
+    expect(pdfText8071).toContain('What Kids Need Most in a Dad');
+
+    const gt8087 = readRealworld('8087_054.3B.txt').toString('utf8');
+    const page8087 = await recognizePage(readRealworld('8087_054.3B.tif'), 'eng', { detectOrientation: false });
+    expect(characterErrorRatePercent(gt8087, page8087.result.text)).toBeLessThan(10);
+    const lines8087 = (page8087.result.lineBlocks ?? []).map((b) => b.text).join('\n');
+    // Recursive XY-cut reduces 8087_054.3B lineBlocks reading-order CER from 43.06% to ~3.5%.
+    expect(characterErrorRatePercent(gt8087, lines8087)).toBeLessThan(6);
+
+    const deslant = await recognizePage(readRealworld('deslant.tif'), 'eng', { detectOrientation: false });
+    expect(deslant.result.text.toLowerCase()).toContain('deslant');
+    expect(deslant.result.text.toLowerCase()).toContain('correction');
+
+    // Academic multi-column digital PDF skips OCR in skip_text mode and preserves text; overlay PDF processes cleanly.
+    const doclingPdf = await performSmartMultiPagePdfOcr(readRealworld('docling_2305_03393_pg9.pdf'), {
+      ocrLanguage: 'eng',
+      ocrMode: 'skip_text',
+      ocrDetectOrientation: false,
+    });
+    expect(doclingPdf.pageDecisions.length).toBe(1);
+    expect(doclingPdf.pageDecisions[0].skipped).toBe(true);
+    const doclingText = await extractTextFromPdf(readRealworld('docling_2305_03393_pg9.pdf'));
+    expect(doclingText).toContain('Optimized Table Tokenization');
+
+    const overlayPdf = await performSmartMultiPagePdfOcr(readRealworld('ocrmypdf_overlay.pdf'), {
+      ocrLanguage: 'eng',
+      ocrMode: 'force',
+      ocrDetectOrientation: false,
+    });
+    expect(overlayPdf.ocrResults.size).toBe(1);
+    expect(overlayPdf.combinedOcrResult.text).toContain('Payed');
+    expect(overlayPdf.combinedOcrResult.text).toContain('Jan-22');
+
+    // Optional multi-script Tesseract packs when installed locally/in VM.
+    for (const [file, lang, token] of [
+      ['hebrew.png', 'heb', 'שמואל'],
+      ['devanagari.jpg', 'hin', 'कथा'],
+      ['th_rec.jpg', 'tha', 'การ'],
+    ] as const) {
+      if (locateLanguageData(lang) !== undefined) {
+        const res = await recognizePage(readRealworld(file), lang, { detectOrientation: false });
+        expect(res.result.text, `${file} (${lang})`).toContain(token);
+      }
+    }
+  }, TIMEOUT_MS);
+});
+
+describe.skipIf(multilingualModelsMissing)('real-engine handwriting, curved/perspective/camera, and dense table Policy 649 fixtures', () => {
+  it('reads handwritten ZH/EN/cursive, perspective/curved/camera scenes, receipt, and dense medal table via ONNX rescue and warp/illumination upgrades', async () => {
+    const hwZh = await recognizePageOnnx(readRealworld('handwritten_zh_omz.png'), {
+      modelDir,
+      recognizer: 'cjk',
+      language: 'chi_sim',
+      detectorMaxSide: 1280,
+    });
+    expect(characterErrorRatePercent('的人不一了是他有为在责新中任自之我们', hwZh.text)).toBeLessThan(2);
+
+    const hwEn = await recognizePage(readRealworld('handwritten_en_omz.jpg'), 'eng', { detectOrientation: false });
+    expect(hwEn.enginePath).toBe('onnx');
+    expect(hwEn.result.wordCount).toBeGreaterThanOrEqual(2);
+
+    const clara = await recognizePage(readRealworld('clara_barton_cursive.jpg'), 'eng', { detectOrientation: false });
+    expect(clara.enginePath).toBe('onnx');
+    expect(clara.result.wordCount).toBeGreaterThan(100);
+    expect(clara.result.text.toLowerCase()).toContain('before');
+
+    // Perspective tilted outdoor sign rescued from >1200% Tesseract noise to <15% CER via quad homography + rescue tie-break.
+    const persp = await recognizePage(readRealworld('perspective_en_img10.jpg'), 'eng', { detectOrientation: false });
+    expect(persp.enginePath).toBe('onnx');
+    expect(
+      characterErrorRatePercent('Please lower your volume when you pass by residential areas.', persp.result.text)
+    ).toBeLessThan(15);
+
+    // Shadowed curved open book recovered cleanly via Leptonica illumination flattening + 5-slice curve unbending.
+    const book = await recognizePage(readRealworld('curved_book.jpg'), 'eng', { detectOrientation: false });
+    expect(book.enginePath).toBe('onnx');
+    expect(book.result.text).toContain('Veronica');
+    expect(book.result.text).toContain('bottom');
+
+    const curvedSign = await recognizePageOnnx(readRealworld('curved_en_img623.jpg'), {
+      modelDir,
+      recognizer: 'eng',
+      language: 'eng',
+      detectorMaxSide: 1280,
+    });
+    expect(curvedSign.text.toLowerCase()).toContain('flavoursofiloilo');
+
+    const frSign = await recognizePageOnnx(readRealworld('camera_french_easyocr.jpg'), {
+      modelDir,
+      recognizer: 'latin',
+      language: 'fra',
+      detectorMaxSide: 1280,
+    });
+    expect(frSign.text).toContain('Palais');
+    expect(frSign.text).toContain('LOUVRE');
+    expect(frSign.text).toContain('ARTS');
+    expect(frSign.text).toContain('Musée');
+
+    const receipt = await recognizePageOnnx(readRealworld('receipt_11.jpg'), {
+      modelDir,
+      recognizer: 'cjk',
+      language: 'chi_sim',
+      detectorMaxSide: 1280,
+    });
+    expect(receipt.text).toContain('纯臻营养护发素');
+    expect(receipt.text).toContain('YM-X-3011');
+    expect(receipt.text).toContain('220ml');
+
+    const medal = await recognizePageOnnx(readRealworld('medal_table.png'), {
+      modelDir,
+      recognizer: 'cjk',
+      language: 'chi_sim',
+      detectorMaxSide: 1280,
+    });
+    expect(medal.text).toContain('名次');
+    expect(medal.text).toContain('CHN');
+    expect(medal.text).toContain('USA');
+    expect(medal.text).toContain('100');
+    expect(medal.text).toContain('112');
   }, TIMEOUT_MS);
 });

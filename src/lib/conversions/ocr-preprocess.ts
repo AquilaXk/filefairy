@@ -85,6 +85,14 @@ export const OCR_UNEVEN_BACKGROUND_RATIO = 0.25;
 export const OCR_UNIFORM_BACKGROUND_MAX_RATIO = 0.08;
 /** Spread between the darkest and lightest channel sample under which an image is flat (no ink). */
 export const OCR_BLANK_IMAGE_MAX_SPREAD = 24;
+/** Clean-room Leptonica `pixBackgroundNorm` (`src/adaptmap.c`, BSD-2-Clause) light-paper illumination guards (policy decision 649). */
+const ILLUMINATION_TARGET_PAPER = 240;
+const ILLUMINATION_MIN_BG_DIVISOR = 32;
+const ILLUMINATION_MIN_MEDIAN_TILE = 110;
+/** Bright-sky/white-backdrop scenes (`medianTile > 230`) already have white paper; skip so dark signs are not washed out. */
+const ILLUMINATION_MAX_MEDIAN_TILE = 230;
+const ILLUMINATION_MIN_NEUTRAL_BRIGHT_SHARE = 0.6;
+const ILLUMINATION_MAX_NEUTRAL_CHROMA = 45;
 const GRAY_MID_LEVEL = 128;
 const GRAY_CHANNELS = 1;
 const RGB_CHANNELS = 3;
@@ -375,6 +383,206 @@ function percentileOfHistogram(histogram: Uint32Array, total: number, fraction: 
   return GRAY_LEVELS - 1;
 }
 
+interface TileBackgroundGrid {
+  cellsAcross: number;
+  cellsDown: number;
+  tiles: Uint8Array;
+  medianTile: number;
+  brightNeutralShare: number;
+  unevenBackground: number;
+}
+
+function computeTileBackgroundGrid(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  channels: 1 | 3
+): TileBackgroundGrid | null {
+  const cellsAcross = Math.floor(width / OCR_BACKGROUND_CELL_PX);
+  const cellsDown = Math.floor(height / OCR_BACKGROUND_CELL_PX);
+  const cellCount = cellsAcross * cellsDown;
+  if (cellCount < OCR_BACKGROUND_MIN_CELLS) return null;
+  const tiles = new Uint8Array(cellCount);
+  const pageHistogram = new Uint32Array(GRAY_LEVELS);
+  const cellHistogram = new Uint32Array(GRAY_LEVELS);
+  const cellPixels = OCR_BACKGROUND_CELL_PX * OCR_BACKGROUND_CELL_PX;
+  let cellIndex = 0;
+  let brightNeutralCount = 0;
+  for (let cy = 0; cy < cellsDown; cy++) {
+    const yStart = cy * OCR_BACKGROUND_CELL_PX;
+    const yEnd = yStart + OCR_BACKGROUND_CELL_PX;
+    for (let cx = 0; cx < cellsAcross; cx++) {
+      const xStart = cx * OCR_BACKGROUND_CELL_PX;
+      cellHistogram.fill(0);
+      let chromaSum = 0;
+      for (let y = yStart; y < yEnd; y++) {
+        const row = y * width + xStart;
+        if (channels === 1) {
+          for (let x = 0; x < OCR_BACKGROUND_CELL_PX; x++) cellHistogram[pixels[row + x]]++;
+        } else {
+          for (let x = 0; x < OCR_BACKGROUND_CELL_PX; x++) {
+            const p = (row + x) * 3;
+            const r = pixels[p];
+            const g = pixels[p + 1];
+            const b = pixels[p + 2];
+            const lum = (LUMA_R * r + LUMA_G * g + LUMA_B * b) >> 8;
+            cellHistogram[lum]++;
+            const hi = Math.max(r, g, b);
+            const lo = Math.min(r, g, b);
+            chromaSum += hi - lo;
+          }
+        }
+      }
+      const level = percentileOfHistogram(cellHistogram, cellPixels, OCR_BACKGROUND_PERCENTILE);
+      tiles[cellIndex++] = level;
+      const isNeutral = channels === 1 || chromaSum / cellPixels <= ILLUMINATION_MAX_NEUTRAL_CHROMA;
+      if (level >= ILLUMINATION_MIN_MEDIAN_TILE && isNeutral) brightNeutralCount++;
+      for (let bin = 0; bin < GRAY_LEVELS; bin++) pageHistogram[bin] += cellHistogram[bin];
+    }
+  }
+  const sortedLevels = tiles.slice().sort();
+  const at = (fraction: number): number =>
+    sortedLevels[Math.min(sortedLevels.length - 1, Math.floor(sortedLevels.length * fraction))];
+  const medianTile = at(0.5);
+  const ink = percentileOfHistogram(pageHistogram, cellCount * cellPixels, OCR_INK_LEVEL_PERCENTILE);
+  const contrast = medianTile - ink;
+  const unevenBackground =
+    contrast > 0
+      ? (at(OCR_BACKGROUND_SPREAD_PERCENTILES.high) - at(OCR_BACKGROUND_SPREAD_PERCENTILES.low)) / contrast
+      : 0;
+  return {
+    cellsAcross,
+    cellsDown,
+    tiles,
+    medianTile,
+    brightNeutralShare: brightNeutralCount / cellCount,
+    unevenBackground,
+  };
+}
+
+function shouldFlattenGrid(grid: TileBackgroundGrid | null): grid is TileBackgroundGrid {
+  return (
+    grid !== null &&
+    grid.unevenBackground >= OCR_UNEVEN_BACKGROUND_RATIO &&
+    grid.medianTile >= ILLUMINATION_MIN_MEDIAN_TILE &&
+    grid.medianTile <= ILLUMINATION_MAX_MEDIAN_TILE &&
+    grid.brightNeutralShare >= ILLUMINATION_MIN_NEUTRAL_BRIGHT_SHARE
+  );
+}
+
+function smoothTileGrid3x3(tiles: Uint8Array, cellsAcross: number, cellsDown: number): Float32Array {
+  const out = new Float32Array(cellsAcross * cellsDown);
+  for (let ty = 0; ty < cellsDown; ty++) {
+    const y0 = Math.max(0, ty - 1);
+    const y1 = Math.min(cellsDown - 1, ty + 1);
+    for (let tx = 0; tx < cellsAcross; tx++) {
+      const x0 = Math.max(0, tx - 1);
+      const x1 = Math.min(cellsAcross - 1, tx + 1);
+      let sum = 0;
+      let count = 0;
+      for (let ny = y0; ny <= y1; ny++) {
+        const base = ny * cellsAcross;
+        for (let nx = x0; nx <= x1; nx++) {
+          sum += tiles[base + nx];
+          count++;
+        }
+      }
+      out[ty * cellsAcross + tx] = sum / count;
+    }
+  }
+  return out;
+}
+
+interface SmoothedTileGrid {
+  smoothed: Float32Array;
+  cellsAcross: number;
+  cellsDown: number;
+}
+
+function applyBilinearIlluminationNorm(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  channels: 1 | 3,
+  tileGrid: SmoothedTileGrid
+): void {
+  const { smoothed, cellsAcross, cellsDown } = tileGrid;
+  const maxTx = cellsAcross - 1;
+  const maxTy = cellsDown - 1;
+  const invCell = 1 / OCR_BACKGROUND_CELL_PX;
+  const x0Arr = new Int32Array(width);
+  const x1Arr = new Int32Array(width);
+  const fxArr = new Float32Array(width);
+  for (let x = 0; x < width; x++) {
+    const gx = Math.max(0, Math.min(maxTx, (x + 0.5) * invCell - 0.5));
+    const tx0 = Math.floor(gx);
+    x0Arr[x] = tx0;
+    x1Arr[x] = tx0 < maxTx ? tx0 + 1 : maxTx;
+    fxArr[x] = gx - tx0;
+  }
+
+  for (let y = 0; y < height; y++) {
+    const gy = Math.max(0, Math.min(maxTy, (y + 0.5) * invCell - 0.5));
+    const ty0 = Math.floor(gy);
+    const ty1 = ty0 < maxTy ? ty0 + 1 : maxTy;
+    const fy = gy - ty0;
+    const ify = 1 - fy;
+    const rowTile0 = ty0 * cellsAcross;
+    const rowTile1 = ty1 * cellsAcross;
+    const rowPx = y * width;
+    for (let x = 0; x < width; x++) {
+      const tx0 = x0Arr[x];
+      const tx1 = x1Arr[x];
+      const fx = fxArr[x];
+      const topBg = smoothed[rowTile0 + tx0] * (1 - fx) + smoothed[rowTile0 + tx1] * fx;
+      const botBg = smoothed[rowTile1 + tx0] * (1 - fx) + smoothed[rowTile1 + tx1] * fx;
+      const bg = topBg * ify + botBg * fy;
+      const gain = ILLUMINATION_TARGET_PAPER / Math.max(bg, ILLUMINATION_MIN_BG_DIVISOR);
+      if (channels === 1) {
+        const idx = rowPx + x;
+        const scaled = Math.round(pixels[idx] * gain);
+        pixels[idx] = scaled > GRAY_MAX ? GRAY_MAX : scaled;
+      } else {
+        const p = (rowPx + x) * 3;
+        const r = Math.round(pixels[p] * gain);
+        const g = Math.round(pixels[p + 1] * gain);
+        const b = Math.round(pixels[p + 2] * gain);
+        pixels[p] = r > GRAY_MAX ? GRAY_MAX : r;
+        pixels[p + 1] = g > GRAY_MAX ? GRAY_MAX : g;
+        pixels[p + 2] = b > GRAY_MAX ? GRAY_MAX : b;
+      }
+    }
+  }
+}
+
+/**
+ * Clean-room Leptonica `pixBackgroundNorm` (`DanBloomberg/leptonica`, `src/adaptmap.c`, BSD-2-Clause)
+ * multiplicative illumination flattening for unevenly lit grayscale light-paper scans.
+ * Returns `true` when normalization was applied, or `false` on uniform/dark pages.
+ */
+export function flattenUnevenIlluminationGray(gray: Uint8Array, width: number, height: number): boolean {
+  if (width <= 0 || height <= 0 || gray.length < width * height) return false;
+  const grid = computeTileBackgroundGrid(gray, width, height, 1);
+  if (!shouldFlattenGrid(grid)) return false;
+  const smoothed = smoothTileGrid3x3(grid.tiles, grid.cellsAcross, grid.cellsDown);
+  applyBilinearIlluminationNorm(gray, width, height, 1, { smoothed, cellsAcross: grid.cellsAcross, cellsDown: grid.cellsDown });
+  return true;
+}
+
+/**
+ * Clean-room RGB variant of `flattenUnevenIlluminationGray`: scales all three channels by the same
+ * 3x3-smoothed tile luminance gain only on uneven (`>= 0.25`) neutral light-paper scenes
+ * (`medianTile >= 110`, `>= 60%` neutral/bright tiles) so dark or colorful camera signs stay untouched.
+ */
+export function flattenUnevenIlluminationRgb(rgb: Uint8Array, width: number, height: number): boolean {
+  if (width <= 0 || height <= 0 || rgb.length < width * height * 3) return false;
+  const grid = computeTileBackgroundGrid(rgb, width, height, 3);
+  if (!shouldFlattenGrid(grid)) return false;
+  const smoothed = smoothTileGrid3x3(grid.tiles, grid.cellsAcross, grid.cellsDown);
+  applyBilinearIlluminationNorm(rgb, width, height, 3, { smoothed, cellsAcross: grid.cellsAcross, cellsDown: grid.cellsDown });
+  return true;
+}
+
 /**
  * How unevenly a page is lit: the page is cut into cells, each cell's background is its brightest
  * level (a high percentile, since ink is a minority of a cell), and the spread of those levels
@@ -383,33 +591,7 @@ function percentileOfHistogram(histogram: Uint32Array, total: number, fraction: 
  * vignette scores high. Pages with too few cells or no contrast score 0.
  */
 export function measureUnevenBackground(page: GrayPage): number {
-  const cellsAcross = Math.floor(page.width / OCR_BACKGROUND_CELL_PX);
-  const cellsDown = Math.floor(page.height / OCR_BACKGROUND_CELL_PX);
-  const cellCount = cellsAcross * cellsDown;
-  if (cellCount < OCR_BACKGROUND_MIN_CELLS) return 0;
-  const levels = new Uint8Array(cellCount);
-  const pageHistogram = new Uint32Array(GRAY_LEVELS);
-  const cellHistogram = new Uint32Array(GRAY_LEVELS);
-  const cellPixels = OCR_BACKGROUND_CELL_PX * OCR_BACKGROUND_CELL_PX;
-  let cellIndex = 0;
-  for (let cy = 0; cy < cellsDown; cy++) {
-    for (let cx = 0; cx < cellsAcross; cx++) {
-      cellHistogram.fill(0);
-      for (let y = cy * OCR_BACKGROUND_CELL_PX; y < (cy + 1) * OCR_BACKGROUND_CELL_PX; y++) {
-        const row = y * page.width + cx * OCR_BACKGROUND_CELL_PX;
-        for (let x = 0; x < OCR_BACKGROUND_CELL_PX; x++) cellHistogram[page.data[row + x]]++;
-      }
-      levels[cellIndex++] = percentileOfHistogram(cellHistogram, cellPixels, OCR_BACKGROUND_PERCENTILE);
-      for (let level = 0; level < GRAY_LEVELS; level++) pageHistogram[level] += cellHistogram[level];
-    }
-  }
-  levels.sort();
-  const at = (fraction: number): number => levels[Math.min(levels.length - 1, Math.floor(levels.length * fraction))];
-  const paper = at(0.5);
-  const ink = percentileOfHistogram(pageHistogram, cellCount * cellPixels, OCR_INK_LEVEL_PERCENTILE);
-  const contrast = paper - ink;
-  if (contrast <= 0) return 0;
-  return (at(OCR_BACKGROUND_SPREAD_PERCENTILES.high) - at(OCR_BACKGROUND_SPREAD_PERCENTILES.low)) / contrast;
+  return computeTileBackgroundGrid(page.data, page.width, page.height, 1)?.unevenBackground ?? 0;
 }
 
 /** Sauvola window for text lines of the given height, or null where the lines are too small to binarize. */
@@ -592,6 +774,7 @@ interface UnchangedPageOptions {
   unevenBackground?: number;
   binarizable?: boolean;
   alreadyDecodedGray?: GrayPage;
+  illuminationFlattened?: boolean;
   hasInk?: boolean;
   sourceBitonal?: boolean;
 }
@@ -724,10 +907,13 @@ async function prepare(
       unevenBackground = 0,
       binarizable = false,
       alreadyDecodedGray,
+      illuminationFlattened = false,
       hasInk,
       sourceBitonal,
     } = options;
-    const reuseGray = alreadyDecodedGray !== undefined && (sourceIsGray || alreadyDecodedGray.inverted === true);
+    const reuseGray =
+      alreadyDecodedGray !== undefined &&
+      (sourceIsGray || alreadyDecodedGray.inverted === true || illuminationFlattened);
     const page: DecodedPage = reuseGray
       ? { data: alreadyDecodedGray.data, width: alreadyDecodedGray.width, height: alreadyDecodedGray.height, channels: GRAY_CHANNELS }
       : await turnByQuarters(await decodeUprightPage(source, meta), quarterTurn);
@@ -776,6 +962,13 @@ async function prepare(
   const scaledLineHeight = lineHeightPx === null ? null : lineHeightPx * scale;
   const binarizableWindow = sauvolaWindowFor(scaledLineHeight);
   const binarizeWindow = steps.binarize ? binarizableWindow : null;
+  // On unevenly lit light-paper pages where hard Sauvola binarization is unsafe (small/unmeasured strokes),
+  // apply clean-room Leptonica multiplicative illumination flattening while preserving grayscale anti-aliasing.
+  const illuminationFlattened =
+    sourceBitonal !== true &&
+    binarizableWindow === null &&
+    unevenBackground >= OCR_UNEVEN_BACKGROUND_RATIO &&
+    flattenUnevenIlluminationGray(page.data, page.width, page.height);
   if (scale === 1 && !turned && binarizeWindow === null) {
     return unchanged({
       lineHeightPx,
@@ -783,6 +976,7 @@ async function prepare(
       unevenBackground,
       binarizable: binarizableWindow !== null,
       alreadyDecodedGray: { ...page, inverted: polarityInverted },
+      illuminationFlattened,
       hasInk,
       sourceBitonal,
     });

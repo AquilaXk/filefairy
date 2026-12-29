@@ -11,6 +11,19 @@ import {
 } from './ocr-onnx-cls';
 import { rescueArabicEmbeddedDigits } from './ocr-onnx-arabic-digits';
 import {
+  cropLineCurve,
+  cropLineQuad,
+  detectWarpedGeometryFromExtrema,
+  scaleCurve,
+  scaleQuad,
+  solveProjectiveHomography,
+  widenCurveEnds,
+  widenQuadEnds,
+  writeBilinearPixel,
+  type CurveSlice,
+  type QuadPoints,
+} from './ocr-onnx-warp';
+import {
   detectColumnGutters,
   sortLineBlocksTopological,
   type ColumnGutter,
@@ -62,9 +75,14 @@ const DETECTOR_MEAN = [0.485, 0.456, 0.406] as const;
 const DETECTOR_STD = [0.229, 0.224, 0.225] as const;
 export const DB_BINARY_THRESHOLD = 0.3;
 export const DB_BOX_SCORE_THRESHOLD = 0.6;
+/** Lower in-memory retry threshold on the already-computed probability map when a marked page yields zero boxes at 0.6 (policy decision 649). */
+export const DB_BOX_RETRY_SCORE_THRESHOLD = 0.45;
 export const DB_UNCLIP_RATIO = 1.5;
 const DB_MIN_BOX_SIDE = 3;
 const DB_MAX_BOXES = 2000;
+const ONNX_BLANK_SPREAD_THRESHOLD = 24;
+const ONNX_WIDE_LINE_CROP_MAX_HEIGHT_PX = 256;
+const ONNX_WIDE_LINE_CROP_MIN_ASPECT = 3;
 export const RECOGNIZER_HEIGHT = 48;
 const RECOGNIZER_MIN_WIDTH = 8;
 const RECOGNIZER_MAX_WIDTH = 6400;
@@ -86,6 +104,14 @@ const SPACE_PROBABILITY_WITH_GAP = 0.003;
 const GAP_MIN_HEIGHT_SHARE = 0.25;
 
 export { ONNX_OCR_CLS_FILE };
+export {
+  cropLineCurve,
+  cropLineQuad,
+  detectWarpedGeometryFromExtrema,
+  solveProjectiveHomography,
+  type CurveSlice,
+  type QuadPoints,
+};
 
 /** The part of onnxruntime this module uses; the package is loaded by name so that its absence is a typed error. */
 export interface OrtTensor {
@@ -140,6 +166,10 @@ export interface RotatedBox {
   height: number;
   angle: number;
   score: number;
+  /** Optional 4-point unclipped perspective quad (TL, TR, BR, BL) for trapezoidal perspective crops. */
+  quad?: QuadPoints;
+  /** Optional 5-slice vertical centerline profile for arched/curved text line unbending. */
+  curve?: CurveSlice[];
 }
 
 export interface DecodedLine {
@@ -566,7 +596,12 @@ export function widenLineEnds(box: RotatedBox, allowVertical: boolean = true): R
   if (allowVertical && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
     return { ...box, height: box.height + 2 * ONNX_LINE_END_MARGIN_SHARE * box.width };
   }
-  return { ...box, width: box.width + 2 * ONNX_LINE_END_MARGIN_SHARE * box.height };
+  return {
+    ...box,
+    width: box.width + 2 * ONNX_LINE_END_MARGIN_SHARE * box.height,
+    ...(box.quad ? { quad: widenQuadEnds(box.quad, ONNX_LINE_END_MARGIN_SHARE) } : {}),
+    ...(box.curve ? { curve: widenCurveEnds(box.curve, ONNX_LINE_END_MARGIN_SHARE) } : {}),
+  };
 }
 
 function boxCorners(box: Omit<RotatedBox, 'score'>): [number, number][] {
@@ -716,6 +751,32 @@ function minAreaBoxFromColumnExtrema(
   return { cx, cy, width: boxW, height: boxH, angle };
 }
 
+function finalizeComponentBox(
+  scratch: DetectorScratch,
+  bounds: { count: number; minX: number; maxX: number; sentinel: number },
+  map: ArrayLike<number>,
+  dims: { width: number; height: number },
+  thresholds: { scoreThreshold: number; unclipRatio?: number }
+): RotatedBox | null {
+  const { colMinY, colMaxY } = scratch;
+  const { count, minX, maxX, sentinel } = bounds;
+  const tight =
+    count >= DB_MIN_BOX_SIDE * DB_MIN_BOX_SIDE
+      ? minAreaBoxFromColumnExtrema(colMinY, colMaxY, minX, maxX, sentinel)
+      : null;
+  const validTight = tight !== null && Math.min(tight.width, tight.height) >= DB_MIN_BOX_SIDE;
+  const warped = validTight
+    ? detectWarpedGeometryFromExtrema(colMinY, colMaxY, { minX, maxX, sentinel }, tight, thresholds.unclipRatio ?? DB_UNCLIP_RATIO)
+    : {};
+  colMinY.fill(sentinel, minX, maxX + 1);
+  colMaxY.fill(-1, minX, maxX + 1);
+  if (!validTight || !tight) return null;
+  // The score is the mean probability inside the rectangle, as the reference's box_score_fast.
+  const score = meanInside(map, dims.width, dims.height, tight);
+  if (score < thresholds.scoreThreshold) return null;
+  return { ...unclipBox(tight, thresholds.unclipRatio), score, ...warped };
+}
+
 /**
  * Text boxes of a detector probability map (`width` x `height`, row-major): connected regions above the threshold, kept
  * when their rectangle has sides of at least 3 pixels and a mean probability of at least the score threshold, then
@@ -729,7 +790,6 @@ export function extractTextBoxes(
 ): RotatedBox[] {
   const threshold = options.threshold ?? DB_BINARY_THRESHOLD;
   const scoreThreshold = options.scoreThreshold ?? DB_BOX_SCORE_THRESHOLD;
-  const size = width * height;
   const scratch = acquireDetectorScratch(width, height);
   const { visited, stackX, stackY, colMinY, colMaxY } = scratch;
   const sentinel = height + 1;
@@ -738,6 +798,8 @@ export function extractTextBoxes(
   const boxes: RotatedBox[] = [];
   const lastX = width - 1;
   const lastY = height - 1;
+  const dims = { width, height };
+  const thresholds = { scoreThreshold, unclipRatio: options.unclipRatio };
   for (let startY = 0; startY < height; startY++) {
     const rowStart = startY * width;
     for (let startX = 0; startX < width; startX++) {
@@ -797,15 +859,11 @@ export function extractTextBoxes(
           }
         }
       }
-      const tight = count >= DB_MIN_BOX_SIDE * DB_MIN_BOX_SIDE ? minAreaBoxFromColumnExtrema(colMinY, colMaxY, minX, maxX, sentinel) : null;
-      colMinY.fill(sentinel, minX, maxX + 1);
-      colMaxY.fill(-1, minX, maxX + 1);
-      if (!tight || Math.min(tight.width, tight.height) < DB_MIN_BOX_SIDE) continue;
-      // The score is the mean probability inside the rectangle, as the reference's box_score_fast.
-      const score = meanInside(map, width, height, tight);
-      if (score < scoreThreshold) continue;
-      boxes.push({ ...unclipBox(tight, options.unclipRatio), score });
-      if (boxes.length >= DB_MAX_BOXES) return boxes;
+      const detected = finalizeComponentBox(scratch, { count, minX, maxX, sentinel }, map, dims, thresholds);
+      if (detected) {
+        boxes.push(detected);
+        if (boxes.length >= DB_MAX_BOXES) return boxes;
+      }
     }
   }
   return boxes;
@@ -862,8 +920,6 @@ function meanInside(map: ArrayLike<number>, width: number, height: number, box: 
  * The text line under a rotated box, straightened and scaled to RECOGNIZER_HEIGHT, as planar floats in [-1, 1]
  * (bilinear sampling). `width` is the sampled width; a box whose length would be beyond the model's range is squeezed.
  */
-const CROP_NORM_SCALE = 2 / 255;
-
 export function cropLine(
   rgb: Uint8Array,
   imageWidth: number,
@@ -871,15 +927,25 @@ export function cropLine(
   box: Omit<RotatedBox, 'score'>,
   allowVertical: boolean = true
 ): { data: Float32Array; width: number } {
+  const isVertical = allowVertical && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO;
+  if (!isVertical) {
+    const warpBounds = { recHeight: RECOGNIZER_HEIGHT, minWidth: RECOGNIZER_MIN_WIDTH, maxWidth: RECOGNIZER_MAX_WIDTH };
+    if (box.curve) {
+      const unbent = cropLineCurve(rgb, imageWidth, imageHeight, box.curve, warpBounds);
+      if (unbent) return unbent;
+    } else if (box.quad) {
+      const warped = cropLineQuad(rgb, imageWidth, imageHeight, box.quad, warpBounds);
+      if (warped) return warped;
+    }
+  }
   const oriented = orientCropBox(box, allowVertical);
   const width = Math.min(RECOGNIZER_MAX_WIDTH, Math.max(RECOGNIZER_MIN_WIDTH, Math.ceil((RECOGNIZER_HEIGHT * oriented.width) / oriented.height)));
   const plane = RECOGNIZER_HEIGHT * width;
-  const plane2 = plane * 2;
   const data = new Float32Array(3 * plane);
   const cos = Math.cos(oriented.angle);
   const sin = Math.sin(oriented.angle);
-  const maxX = imageWidth - 1;
-  const maxY = imageHeight - 1;
+  const src = { rgb, imageWidth, maxX: imageWidth - 1, maxY: imageHeight - 1 };
+  const target = { data, plane };
   const stepX = oriented.width / width;
   const stepUx = stepX * cos;
   const stepUy = stepX * sin;
@@ -892,36 +958,9 @@ export function cropLine(
     let rawSy = baseY + ly * cos;
     const rowDst = v * width;
     for (let u = 0; u < width; u++) {
-      let sx = rawSx;
-      if (sx < 0) sx = 0;
-      else if (sx > maxX) sx = maxX;
-      let sy = rawSy;
-      if (sy < 0) sy = 0;
-      else if (sy > maxY) sy = maxY;
+      writeBilinearPixel(src, rawSx, rawSy, target, rowDst + u);
       rawSx += stepUx;
       rawSy += stepUy;
-      const x0 = sx | 0;
-      const y0 = sy | 0;
-      const x1 = x0 < maxX ? x0 + 1 : maxX;
-      const y1 = y0 < maxY ? y0 + 1 : maxY;
-      const fx = sx - x0;
-      const fy = sy - y0;
-      const ifx = 1 - fx;
-      const ify = 1 - fy;
-      const w00 = ifx * ify * CROP_NORM_SCALE;
-      const w10 = fx * ify * CROP_NORM_SCALE;
-      const w01 = ifx * fy * CROP_NORM_SCALE;
-      const w11 = fx * fy * CROP_NORM_SCALE;
-      const row0 = y0 * imageWidth;
-      const row1 = y1 * imageWidth;
-      const p00 = (row0 + x0) * 3;
-      const p10 = (row0 + x1) * 3;
-      const p01 = (row1 + x0) * 3;
-      const p11 = (row1 + x1) * 3;
-      const dst = rowDst + u;
-      data[dst] = rgb[p00] * w00 + rgb[p10] * w10 + rgb[p01] * w01 + rgb[p11] * w11 - 1;
-      data[plane + dst] = rgb[p00 + 1] * w00 + rgb[p10 + 1] * w10 + rgb[p01 + 1] * w01 + rgb[p11 + 1] * w11 - 1;
-      data[plane2 + dst] = rgb[p00 + 2] * w00 + rgb[p10 + 2] * w10 + rgb[p01 + 2] * w01 + rgb[p11 + 2] * w11 - 1;
     }
   }
   return { data, width };
@@ -1921,10 +1960,19 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   const scaleX = width / plan.width;
   const scaleY = height / plan.height;
   let boxes = extractTextBoxes(map, plan.width, plan.height).map((box) => scaleBox(box, scaleX, scaleY));
+  // When a marked page yields zero boxes at 0.6 (e.g., faint cursive or low-contrast strokes), retry in-memory
+  // on the already-computed probability map at 0.45 with zero extra ONNX inference (policy decision 649).
+  if (boxes.length === 0 && rgbExceedsSpread(input.detector.rgb, ONNX_BLANK_SPREAD_THRESHOLD)) {
+    boxes = extractTextBoxes(map, plan.width, plan.height, { scoreThreshold: DB_BOX_RETRY_SCORE_THRESHOLD }).map((box) =>
+      scaleBox(box, scaleX, scaleY)
+    );
+  }
   // A label or a cropped line (the same images that Tesseract reads as one block) is enlarged by the detector's minimum size until it is a
   // blur that finds no text: when nothing is found in such an image, the whole image is the line, which is how the recogniser is used on a crop.
   const isSmallLineCrop =
-    (height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) || (height <= 128 && width >= 2 * height);
+    (height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) ||
+    (height <= 128 && width >= 2 * height) ||
+    (height <= ONNX_WIDE_LINE_CROP_MAX_HEIGHT_PX && width >= ONNX_WIDE_LINE_CROP_MIN_ASPECT * height);
   if (boxes.length === 0 && isSmallLineCrop) {
     boxes = [{ cx: width / 2, cy: height / 2, width, height, angle: 0, score: 1 }];
   }
@@ -2033,10 +2081,41 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   };
 }
 
+function rgbExceedsSpread(rgb: Uint8Array, threshold: number): boolean {
+  if (rgb.length < 3) return false;
+  let minR = rgb[0];
+  let maxR = rgb[0];
+  let minG = rgb[1];
+  let maxG = rgb[1];
+  let minB = rgb[2];
+  let maxB = rgb[2];
+  for (let i = 3; i < rgb.length; i += 3) {
+    const r = rgb[i];
+    const g = rgb[i + 1];
+    const b = rgb[i + 2];
+    if (r < minR) minR = r;
+    else if (r > maxR) maxR = r;
+    if (g < minG) minG = g;
+    else if (g > maxG) maxG = g;
+    if (b < minB) minB = b;
+    else if (b > maxB) maxB = b;
+    if (maxR - minR > threshold || maxG - minG > threshold || maxB - minB > threshold) return true;
+  }
+  return false;
+}
+
 function scaleBox(box: RotatedBox, sx: number, sy: number): RotatedBox {
   // The map is stretched by (sx, sy), which differ by a rounding only; the rectangle's axes keep the page's own aspect.
   const s = (sx + sy) / 2;
-  return { ...box, cx: box.cx * sx, cy: box.cy * sy, width: box.width * s, height: box.height * s };
+  return {
+    ...box,
+    cx: box.cx * sx,
+    cy: box.cy * sy,
+    width: box.width * s,
+    height: box.height * s,
+    ...(box.quad ? { quad: scaleQuad(box.quad, sx, sy) } : {}),
+    ...(box.curve ? { curve: scaleCurve(box.curve, sx, sy) } : {}),
+  };
 }
 
 function unionBox(boxes: { x: number; y: number; width: number; height: number }[]): { x: number; y: number; width: number; height: number } {

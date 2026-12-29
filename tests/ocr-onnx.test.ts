@@ -29,6 +29,7 @@ import {
   recoverSpaces,
   setInColumns,
   releaseOnnxOcr,
+  solveProjectiveHomography,
   ONNX_LINE_END_MARGIN_SHARE,
   unclipBox,
   warmOnnxOcr,
@@ -36,6 +37,7 @@ import {
   wordSpans,
   type DecodedLine,
   type OnnxRuntime,
+  type QuadPoints,
   type RotatedBox,
 } from '../src/lib/conversions/ocr-onnx';
 import {
@@ -1977,6 +1979,104 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
     } finally {
       await releaseOnnxOcr();
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('solves 4-point projective homographies, unbends 5-slice curved boxes, and keeps flat scans on the affine fast path (policy 649)', () => {
+    // 1. Exact corner mapping of 3x3 projective homography on a trapezoidal perspective quad.
+    const quad: QuadPoints = [
+      [40, 30],
+      [240, 12],
+      [240, 82],
+      [40, 62],
+    ];
+    const h = solveProjectiveHomography(quad);
+    expect(h).not.toBeNull();
+    const project = (u: number, v: number): [number, number] => {
+      const d = h![6] * u + h![7] * v + 1;
+      return [(h![0] * u + h![1] * v + h![2]) / d, (h![3] * u + h![4] * v + h![5]) / d];
+    };
+    const unitCorners: readonly [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ];
+    unitCorners.forEach(([u, v], idx) => {
+      const [px, py] = project(u, v);
+      expect(px).toBeCloseTo(quad[idx][0], 6);
+      expect(py).toBeCloseTo(quad[idx][1], 6);
+    });
+
+    // 2. Flat rectangle probability map stays strictly on affine fast path (quad === undefined && curve === undefined).
+    const flatW = 240;
+    const flatH = 100;
+    const flatMap = new Float32Array(flatW * flatH);
+    for (let y = 36; y < 56; y++) {
+      for (let x = 20; x < 200; x++) flatMap[y * flatW + x] = 0.92;
+    }
+    const flatBoxes = extractTextBoxes(flatMap, flatW, flatH);
+    expect(flatBoxes).toHaveLength(1);
+    expect(flatBoxes[0].quad).toBeUndefined();
+    expect(flatBoxes[0].curve).toBeUndefined();
+
+    // 3. Trapezoidal perspective probability map attaches an unclipped 4-point quad and rectifies a center stripe.
+    const trapMap = new Float32Array(flatW * flatH);
+    const trapRgb = new Uint8Array(flatW * flatH * 3).fill(255);
+    for (let x = 20; x < 210; x++) {
+      const t = (x - 20) / 189;
+      const yTop = Math.round(40 - 14 * t);
+      const yBot = Math.round(56 + 18 * t);
+      const mid = Math.round(0.5 * (yTop + yBot));
+      for (let y = yTop; y <= yBot; y++) {
+        trapMap[y * flatW + x] = 0.92;
+        if (Math.abs(y - mid) <= 2) {
+          const p = (y * flatW + x) * 3;
+          trapRgb[p] = 0;
+          trapRgb[p + 1] = 0;
+          trapRgb[p + 2] = 0;
+        }
+      }
+    }
+    const trapBoxes = extractTextBoxes(trapMap, flatW, flatH);
+    expect(trapBoxes).toHaveLength(1);
+    expect(trapBoxes[0].quad).toBeDefined();
+    expect(trapBoxes[0].curve).toBeUndefined();
+    const trapCrop = cropLine(trapRgb, flatW, flatH, trapBoxes[0]);
+    const midRow = Math.floor(RECOGNIZER_HEIGHT / 2);
+    // Rectified centerline stripe stays dark across the middle row from left quarter to right quarter.
+    const leftSample = trapCrop.data[midRow * trapCrop.width + Math.floor(trapCrop.width * 0.25)];
+    const rightSample = trapCrop.data[midRow * trapCrop.width + Math.floor(trapCrop.width * 0.75)];
+    expect(leftSample).toBeLessThan(0.2);
+    expect(rightSample).toBeLessThan(0.2);
+
+    // 4. Arched text line (unimodal sag > 0.22 * boxH, width/height >= 2.5) attaches a 5-slice curve and unbends the arc.
+    const arcW = 320;
+    const arcH = 140;
+    const arcMap = new Float32Array(arcW * arcH);
+    const arcRgb = new Uint8Array(arcW * arcH * 3).fill(255);
+    for (let x = 20; x < 300; x++) {
+      const u = (x - 20) / 279;
+      const arch = Math.sin(Math.PI * u) * 20;
+      const yCenter = Math.round(85 - arch);
+      for (let y = yCenter - 11; y <= yCenter + 11; y++) {
+        arcMap[y * arcW + x] = 0.95;
+        if (Math.abs(y - yCenter) <= 2) {
+          const p = (y * arcW + x) * 3;
+          arcRgb[p] = 0;
+          arcRgb[p + 1] = 0;
+          arcRgb[p + 2] = 0;
+        }
+      }
+    }
+    const arcBoxes = extractTextBoxes(arcMap, arcW, arcH, { scoreThreshold: 0.45 });
+    expect(arcBoxes).toHaveLength(1);
+    expect(arcBoxes[0].curve).toHaveLength(5);
+    const arcCrop = cropLine(arcRgb, arcW, arcH, arcBoxes[0]);
+    // Unbent centerline stripe lands consistently on the middle row at left, apex, and right.
+    for (const frac of [0.2, 0.5, 0.8]) {
+      const val = arcCrop.data[midRow * arcCrop.width + Math.floor(arcCrop.width * frac)];
+      expect(val).toBeLessThan(0.2);
     }
   });
 });

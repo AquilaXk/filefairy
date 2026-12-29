@@ -752,7 +752,19 @@ export async function recognizePage(
             return rescue ? rescue.run(read) : read();
           }
         : undefined;
-    return recognizeAttempt({ imageBuffer, steps, quarterTurn, tesseractLang, languageData: languageData(), enginePath: enginePath === 'onnx' ? undefined : enginePath, language, parallelBands, onnxSecondReading, signal, precheckedHeader: checkedHeader });
+    return recognizeAttempt({
+      imageBuffer,
+      steps,
+      quarterTurn,
+      tesseractLang,
+      languageData: languageData(),
+      enginePath: enginePath === 'onnx' ? undefined : enginePath,
+      language,
+      parallelBands,
+      onnxSecondReading,
+      signal,
+      precheckedHeader: checkedHeader,
+    });
   };
 
   // Explicit orientation detection runs upfront so 90/270-degree scans are rotated before recognition even if Tesseract reads sideways text.
@@ -1087,7 +1099,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
     }
   }
   const tesseractQuality = tesseractPageQuality(best);
-  // What Tesseract's two preparations could not repair (a page of noise, a table it cannot segment) is read by the ONNX engine.
+  // What Tesseract's two preparations could not repair (a page of noise, handwriting, or a table it cannot segment) is read by the ONNX engine.
   if (
     attempt.onnxSecondReading &&
     (readingQuality(best.page.result) < OCR_ONNX_RESCUE_QUALITY || best.uncoveredRuledTable)
@@ -1100,9 +1112,74 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   return { ...best.page, tesseractQuality };
 }
 
-function selectBetterOnnxReading(onnx: RecognizedPage | null, tesseract: RecognizedPage): RecognizedPage | null {
+const SCRIPT_LETTER_OR_DIGIT_CHAR = /[\p{L}\p{N}]/u;
+const NOISE_PUNCTUATION_CHAR = /[|~^_`\\]/;
+const STANDARD_PUNCTUATION_WEIGHT = 0.5;
+const ONNX_RESCUE_QUALITY_SUPERIORITY_MARGIN = 0.15;
+const ONNX_RESCUE_MIN_ALPHA_EVIDENCE = 1;
+
+/**
+ * Character-evidence score weighted by script letters and digits (discounting isolated OCR noise
+ * punctuation `|~^_`\\` to 0 and ordinary punctuation to 0.5) so Tesseract cursive gibberish cannot
+ * outscore clean PP-OCRv5 alphanumeric readings (policy decision 649).
+ */
+export function alphanumericReadingEvidence(result: OcrResult): number {
+  const blocks = result.lineBlocks ?? [];
+  const fallbackConf = result.confidence ?? 0;
+  let evidence = 0;
+  for (const block of blocks) {
+    for (const word of block.words) {
+      const conf = word.confidence ?? fallbackConf;
+      if (!(conf > 0)) continue;
+      let weight = 0;
+      for (const ch of word.text) {
+        if (SCRIPT_LETTER_OR_DIGIT_CHAR.test(ch)) weight += 1;
+        else if (!NOISE_PUNCTUATION_CHAR.test(ch) && ch.trim() !== '') weight += STANDARD_PUNCTUATION_WEIGHT;
+      }
+      evidence += conf * weight;
+    }
+  }
+  return evidence;
+}
+
+function isSidewaysOnnxResult(result: OcrResult): boolean {
+  const blocks = result.lineBlocks ?? [];
+  if (blocks.length === 0) return false;
+  let sideways = 0;
+  for (const block of blocks) {
+    if (typeof block.angleDegrees === 'number' && Math.abs(block.angleDegrees) >= SIDEWAYS_LINE_MIN_ANGLE_DEGREES) {
+      sideways++;
+    }
+  }
+  return sideways / blocks.length >= SIDEWAYS_PAGE_MIN_LINE_SHARE;
+}
+
+/**
+ * Chooses between an ONNX rescue reading and Tesseract's reading using alphanumeric-weighted evidence
+ * plus a confidence-superiority tie-break when Tesseract fell below `OCR_ONNX_RESCUE_QUALITY` and ONNX
+ * delivers a substantially higher-confidence upright reading (`>= tessQuality + 0.15 && >= 0.75`).
+ */
+export function selectBetterOnnxReading(onnx: RecognizedPage | null, tesseract: RecognizedPage): RecognizedPage | null {
   if (onnx === null) return null;
-  return readingEvidence(onnx.result) >= readingEvidence(tesseract.result) * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN ? onnx : null;
+  const onnxEvidence = alphanumericReadingEvidence(onnx.result);
+  const tessEvidence = alphanumericReadingEvidence(tesseract.result);
+  if (onnxEvidence >= tessEvidence * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN && (onnxEvidence > 0 || tessEvidence === 0)) {
+    return onnxEvidence > 0 || readingEvidence(onnx.result) >= readingEvidence(tesseract.result) * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN
+      ? onnx
+      : null;
+  }
+  const tessQuality = readingQuality(tesseract.result);
+  const onnxQuality = readingQuality(onnx.result);
+  if (
+    !isSidewaysOnnxResult(onnx.result) &&
+    tessQuality < OCR_ONNX_RESCUE_QUALITY &&
+    onnxQuality >= OCR_ONNX_RESCUE_QUALITY &&
+    onnxQuality >= tessQuality + ONNX_RESCUE_QUALITY_SUPERIORITY_MARGIN &&
+    onnxEvidence >= ONNX_RESCUE_MIN_ALPHA_EVIDENCE
+  ) {
+    return onnx;
+  }
+  return null;
 }
 
 async function probeOnnxSecondReading(read: () => Promise<RecognizedPage | null>, signal?: AbortSignal): Promise<RecognizedPage | null> {
