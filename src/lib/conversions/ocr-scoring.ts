@@ -46,7 +46,7 @@ import {
 export const KOREAN_VERTICAL_FALLBACK_MAX_QUALITY = 0.7;
 
 export function countWords(text: string | null | undefined): number {
-  return (text || '').split(/s+/).filter(Boolean).length;
+  return (text || '').split(/\s+/).filter(Boolean).length;
 }
 
 /** A page as the engine read it, with word scores still raw, and the engine path that produced it. */

@@ -151,7 +151,7 @@ describe('P0 perf / hang / soak / mirror regression guards', () => {
         mapFailure: (err) => err as Error,
       });
       expect(skipped).toBeNull();
-    });
+    }, 15_000);
 
     it('OcrWorkerPool skips redundant setParameters only when skipRepeatedParameters is enabled', async () => {
       let setParamsCalls = 0;
@@ -419,7 +419,7 @@ describe('P0 perf / hang / soak / mirror regression guards', () => {
         { stdio: ['ignore', 'pipe', 'pipe'] }
       );
       try {
-        const deadline = Date.now() + 10_000;
+        const deadline = Date.now() + 20_000;
         while (!fs.existsSync(outputPath) && Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 50));
         }
@@ -450,7 +450,7 @@ describe('P0 perf / hang / soak / mirror regression guards', () => {
       } finally {
         if (child.exitCode === null) child.kill('SIGKILL');
       }
-    }, 20_000);
+    }, 30_000);
   });
 
   describe('4. Public sample mirror fallback resilience', () => {

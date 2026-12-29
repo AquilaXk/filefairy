@@ -737,8 +737,8 @@ describe.skipIf(runsCannotStart)('the programs and their limits', () => {
     expect(printed).toContain('arena=4');
   });
 
-  it('refuses a PDF too large for the page tools before it is read for an image target', async () => {
-    const error = await refusalOf(convertWith(standIn('dd if=/dev/null of="$out" bs=1048576 seek=200 count=0 2>/dev/null'), 'png'));
+  it('refuses a PDF too large for the page tools before it is read for a PDF-chain page target', async () => {
+    const error = await refusalOf(convertWith(standIn('dd if=/dev/null of="$out" bs=1048576 seek=200 count=0 2>/dev/null'), 'eps'));
     expect(error).toMatchObject({ name: 'PayloadLimitError', status: 413 });
   });
 
@@ -822,9 +822,12 @@ describe.skipIf(runsCannotStart)('the programs and their limits', () => {
   });
 
   describe('the page selection of an image target', () => {
-    const IMAGES = 'png';
+    // Non-direct page targets (e.g. eps) still draw a selected-pages PDF and hand it to the page tools;
+    // raster targets and svg render directly via ddjvu -format=tiff -scale=<dpi> -eachpage (Policy 652).
+    const IMAGES = 'eps';
     /** The arguments `ddjvu` was started with, the input and the output paths of the job replaced by their roles. */
-    const argumentsOf = (program: StandIn): string => fs.readFileSync(program.started, 'utf-8').trim().replace(/\S+document\.djvu \S+rendered\.pdf$/, '<input> <output>');
+    const argumentsOf = (program: StandIn): string =>
+      fs.readFileSync(program.started, 'utf-8').trim().replace(/\S+document\.djvu \S+(?:rendered\.pdf|page-%d\.tiff)$/, '<input> <output>');
     const WHOLE_DOCUMENT = '-format=pdf <input> <output>';
 
     it('draws only the selected pages, passes them to the program as one list, and asks the page tools for the pages of that PDF', async () => {
@@ -876,6 +879,17 @@ describe.skipIf(runsCannotStart)('the programs and their limits', () => {
       const program = standIn(`cp '${await pdfOfPages(3)}' "$out"`, { pages: 9 });
       const error = await refusalOf(convertWith(program, IMAGES, { pages: '2-3' }));
       expect(error).toMatchObject({ name: 'ConversionFailedError', message: expect.stringContaining('drew 3 of the 2 pages') });
+    });
+
+    it('renders raster targets directly with ddjvu -format=tiff -scale=150 -eachpage without PDF handoff', async () => {
+      const tinyTiff = path.join(scratchDir('djvu-direct-tiff-'), 'page.tiff');
+      fs.writeFileSync(tinyTiff, await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 240, g: 240, b: 240 } } }).tiff().toBuffer());
+      const captured: { options?: DjvuJob['options'] } = {};
+      const program = standIn(`cp '${tinyTiff}' "$dir/page-2.tiff"; cp '${tinyTiff}' "$dir/page-4.tiff"`, { pages: 9 });
+      const result = await convertWith(program, 'png', { pages: '2,4' }, singlePage(64, 64), captured);
+      expect(argumentsOf(program)).toBe('-format=tiff -scale=150 -eachpage -page=2,4 <input> <output>');
+      expect(captured.options).toBeUndefined();
+      expect(result?.mimeType).toBe('application/zip');
     });
   });
 });

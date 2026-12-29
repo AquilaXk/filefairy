@@ -80,6 +80,23 @@ export const ConversionOptionsSchema = {
       enum: ['cover', 'contain', 'fill', 'inside', 'outside'],
       description: 'Image resize fit strategy.',
     },
+    position: {
+      type: 'string',
+      enum: ['center', 'north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'entropy', 'attention'],
+      description: 'Gravity or strategy used with fit "cover" (default "center").',
+    },
+    crop: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['left', 'top', 'width', 'height'],
+      properties: {
+        left: { type: 'integer', minimum: 0, maximum: MAX_OUTPUT_DIMENSION },
+        top: { type: 'integer', minimum: 0, maximum: MAX_OUTPUT_DIMENSION },
+        width: { type: 'integer', minimum: 1, maximum: MAX_OUTPUT_DIMENSION },
+        height: { type: 'integer', minimum: 1, maximum: MAX_OUTPUT_DIMENSION },
+      },
+      description: 'Explicit crop rectangle in upright (auto-oriented) pixel coordinates.',
+    },
     kernel: {
       type: 'string',
       enum: ['lanczos3', 'lanczos2', 'mitchell', 'cubic', 'nearest', 'mks2021'],

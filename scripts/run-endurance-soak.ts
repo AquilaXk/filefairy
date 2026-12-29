@@ -19,10 +19,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import JSZip from 'jszip';
-import { PDFDocument } from 'pdf-lib';
-import sharp from 'sharp';
-import { nativeEngine, tsEngine } from '../src/lib/queue/node-processor';
 import {
   createDeterministicSyntheticStream,
   getOpenFileDescriptorCount,
@@ -30,6 +26,15 @@ import {
   type SoakIterationStats,
   type SoakSessionReport,
 } from '../src/lib/streaming/large-payload-streamer';
+
+type NodeProcessorModule = typeof import('../src/lib/queue/node-processor');
+let cachedEngines: NodeProcessorModule | null = null;
+async function loadEngines(): Promise<NodeProcessorModule> {
+  if (!cachedEngines) {
+    cachedEngines = await import('../src/lib/queue/node-processor');
+  }
+  return cachedEngines;
+}
 
 interface CliOptions {
   durationMs: number;
@@ -216,6 +221,12 @@ function buildMinimalWavBuffer(): Buffer {
 }
 
 async function buildSoakFixtures(): Promise<SoakFixtures> {
+  const [{ default: JSZip }, { PDFDocument }, { default: sharp }, { tsEngine }] = await Promise.all([
+    import('jszip'),
+    import('pdf-lib'),
+    import('sharp'),
+    loadEngines(),
+  ]);
   const png = await sharp({
     create: { width: 32, height: 32, channels: 3, background: { r: 64, g: 128, b: 192 } },
   })
@@ -277,6 +288,7 @@ async function runRealEngineCycle(
   signal: AbortSignal,
   telemetry: EngineSoakTelemetry
 ): Promise<void> {
+  const [{ default: JSZip }, { nativeEngine, tsEngine }] = await Promise.all([import('jszip'), loadEngines()]);
   const started = Date.now();
   const opts = { signal };
 
