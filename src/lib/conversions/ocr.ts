@@ -102,7 +102,11 @@ import {
   recognizePageWithOnnxHelper,
   shutdownOnnxOcrHelpers,
 } from './ocr-onnx-helper';
-import type { OnnxRecognizer } from './ocr-onnx';
+import {
+  ONNX_WHOLE_STRIP_RESCUE_MAX_HEIGHT_PX,
+  ONNX_WHOLE_STRIP_RESCUE_MIN_ASPECT,
+  type OnnxRecognizer,
+} from './ocr-onnx';
 import {
   chainEngineFallbacks,
   koreanOnnxLanguages,
@@ -111,6 +115,7 @@ import {
   onnxPrimaryRecognizer,
   onnxRecognizerRecoverSpaces,
   onnxSecondReadingRecognizer,
+  onnxSingleLineSecondReadingRecognizer,
   sayOnnxFallbackOnce,
   shouldSwitchDocumentToOnnx,
 } from './ocr-onnx-route';
@@ -310,7 +315,20 @@ export interface EncodedPagesOcrOptions {
   jobDeadlineMs?: number;
   /** The job's signal: when it fires (deadline, cancel) the pages in flight stop and their processes are killed. */
   signal?: AbortSignal;
+  /**
+   * Fast single-pass grayscale mode for full-color illustrated multi-page archives (comic books):
+   * avoids wasted Sauvola artwork binarization, the 4-page ONNX switch barrier, per-page ONNX rescue stalls,
+   * and implicit lazy OSD unless `detectOrientation: true` is requested (policy decision 650).
+   */
+  illustratedPages?: boolean;
 }
+
+const ILLUSTRATED_PAGE_STEPS: OcrPreprocessSteps = {
+  rescale: false,
+  deskew: false,
+  binarize: false,
+  grayscaleOnly: true,
+};
 
 /**
  * Recognizes a sequence of encoded page images with the same work budget, page concurrency, orientation retry and
@@ -325,10 +343,12 @@ export async function recognizeEncodedImagePages(
 ): Promise<Map<number, OcrResult>> {
   if (pages.length === 0) return new Map();
   const concurrency = ocrPageConcurrency();
-  const bandsAllowed = pages.length < 2 && options.parallelBands !== false && concurrency > 1;
+  const illustrated = options.illustratedPages === true;
+  const bandsAllowed = !illustrated && pages.length < 2 && options.parallelBands !== false && concurrency > 1;
   const budget = new OcrWorkBudget(pages.length, options.jobDeadlineMs, options.signal);
   const requested = resolveOcrLanguages(options.language);
   let canSwitchDocument =
+    !illustrated &&
     pages.length > OCR_DOCUMENT_ONNX_SWITCH_PAGES &&
     onnxSecondReadingRecognizer(requested.traineddata) !== null &&
     onnxEnglishSecondReadingOn();
@@ -339,12 +359,13 @@ export async function recognizeEncodedImagePages(
       const image = await page.read();
       signal.throwIfAborted();
       const recognizedPage = await recognizePage(image, options.language, {
-        steps: OCR_PREPROCESS_STEPS,
-        detectOrientation: options.detectOrientation,
+        steps: illustrated ? ILLUSTRATED_PAGE_STEPS : OCR_PREPROCESS_STEPS,
+        detectOrientation: illustrated ? (options.detectOrientation === true ? true : false) : options.detectOrientation,
         parallelBands: bandsAllowed,
         signal,
         rescue,
         preferOnnx: switchToOnnx && canSwitchDocument,
+        skipOnnxRescue: illustrated,
       });
       if (recognizedPage.onnxDeclined) canSwitchDocument = false;
       if (recognizedPage.tesseractQuality !== undefined) {
@@ -470,6 +491,8 @@ export interface OcrRecognitionOptions {
    * unavailable or fails (`recognizeRenderedPdfPages` sets this after earlier pages of an English scan scored below 0.6 in Tesseract).
    */
   preferOnnx?: boolean;
+  /** Skip ONNX second-reading rescue (used by fast single-pass illustrated comic OCR; primary ONNX languages remain active). */
+  skipOnnxRescue?: boolean;
 }
 
 const TESSERACT_CLI_CANDIDATES = ['/usr/bin/tesseract', '/usr/local/bin/tesseract', '/opt/homebrew/bin/tesseract'];
@@ -511,17 +534,37 @@ interface AttemptOnnxPlan {
   primary: OnnxRecognizer | null;
   switchedEnglish: boolean;
   second: OnnxRecognizer | null;
+  /** True when `second` is a single-line-only rescue (e.g. `jpn` handwriting crop) that must not fire on multi-line printed banners. */
+  secondSingleLineOnly: boolean;
+}
+
+function isWideSingleLineHeader(header: Metadata, quarterTurn: OcrQuarterTurn): boolean {
+  const rawW = header.width ?? 0;
+  const rawH = header.height ?? 0;
+  if (rawW <= 0 || rawH <= 0) return false;
+  const exifSwapped = header.orientation !== undefined && header.orientation >= 5;
+  const turnSwapped = quarterTurn === 90 || quarterTurn === 270;
+  const swapped = exifSwapped !== turnSwapped;
+  const w = swapped ? rawH : rawW;
+  const h = swapped ? rawW : rawH;
+  return h <= ONNX_WHOLE_STRIP_RESCUE_MAX_HEIGHT_PX && w >= h * ONNX_WHOLE_STRIP_RESCUE_MIN_ASPECT;
 }
 
 function resolveAttemptOnnxPlan(
   tesseractLang: string,
   enginePath: OcrEnginePath | undefined,
   preferOnnx: boolean | undefined,
-  failedRecognizers: ReadonlySet<OnnxRecognizer>
+  failedRecognizers: ReadonlySet<OnnxRecognizer>,
+  options?: { isWideSingleLine?: boolean; skipOnnxRescue?: boolean }
 ): AttemptOnnxPlan {
   const langs = tesseractLang.split('+').filter(Boolean);
   const primaryCandidate = onnxPrimaryRecognizer(langs);
-  const secondCandidate = onnxSecondReadingRecognizer(langs);
+  const baseSecond = onnxSecondReadingRecognizer(langs);
+  const singleLineSecond =
+    baseSecond === null && options?.isWideSingleLine === true
+      ? onnxSingleLineSecondReadingRecognizer(langs)
+      : null;
+  const secondCandidate = baseSecond ?? singleLineSecond;
   const secondAvailable =
     secondCandidate !== null &&
     !failedRecognizers.has(secondCandidate) &&
@@ -529,10 +572,12 @@ function resolveAttemptOnnxPlan(
   const switchedEnglish =
     enginePath === undefined &&
     preferOnnx === true &&
+    baseSecond !== null &&
     secondAvailable &&
     onnxEnglishSecondReadingOn();
   const second =
     enginePath === undefined &&
+    options?.skipOnnxRescue !== true &&
     secondAvailable &&
     onnxEnglishSecondReadingOn()
       ? secondCandidate
@@ -552,7 +597,7 @@ function resolveAttemptOnnxPlan(
   if (primary !== null && failedRecognizers.has(primary)) {
     primary = null;
   }
-  return { primary, switchedEnglish, second };
+  return { primary, switchedEnglish, second, secondSingleLineOnly: second !== null && singleLineSecond !== null };
 }
 
 function resolveScriptSwitch(
@@ -685,7 +730,7 @@ export async function recognizePage(
   language: string = 'auto',
   options: OcrRecognitionOptions = {}
 ): Promise<RecognizedPage> {
-  const { steps = OCR_PREPROCESS_STEPS, enginePath, detectOrientation, parallelBands, signal, rescue, precheckedHeader, preferOnnx } = options;
+  const { steps = OCR_PREPROCESS_STEPS, enginePath, detectOrientation, parallelBands, signal, rescue, precheckedHeader, preferOnnx, skipOnnxRescue } = options;
   const requested = resolveOcrLanguages(language);
   const requestedLanguage = requested.joined;
   // The Tesseract data is looked for when Tesseract reads the page: a page the ONNX engine reads needs none of it.
@@ -716,7 +761,10 @@ export async function recognizePage(
   };
 
   const attempt = async (quarterTurn: OcrQuarterTurn, tesseractLang: string, languageData: () => LanguageData): Promise<RecognizedPage> => {
-    const plan = resolveAttemptOnnxPlan(tesseractLang, enginePath, preferOnnx, failedRecognizers);
+    const plan = resolveAttemptOnnxPlan(tesseractLang, enginePath, preferOnnx, failedRecognizers, {
+      isWideSingleLine: isWideSingleLineHeader(checkedHeader, quarterTurn),
+      skipOnnxRescue,
+    });
     if (plan.primary !== null) {
       try {
         const read = await recognizeOnnxAttempt(imageBuffer, tesseractLang, plan.primary, quarterTurn, signal, checkedHeader);
@@ -762,6 +810,7 @@ export async function recognizePage(
       language,
       parallelBands,
       onnxSecondReading,
+      onnxSecondSingleLineOnly: plan.secondSingleLineOnly,
       signal,
       precheckedHeader: checkedHeader,
     });
@@ -1008,6 +1057,8 @@ interface RecognitionAttempt {
   parallelBands?: boolean;
   /** Reads the page with the ONNX engine, for the second reading of a page that Tesseract read poorly; absent when the request has none. */
   onnxSecondReading?: (knownHasInk?: boolean) => Promise<RecognizedPage | null>;
+  /** When true, `onnxSecondReading` only fires on sparse single-line crops (not multi-line printed low-DPI banners such as `ja_b__dpi72`). */
+  onnxSecondSingleLineOnly?: boolean;
   signal?: AbortSignal;
   precheckedHeader?: Metadata;
 }
@@ -1029,6 +1080,20 @@ function tesseractPageQuality(entry: {
   const hasContent =
     entry.page.result.wordCount > 0 || entry.prepared.lineHeightPx !== null || entry.uncoveredRuledTable;
   return hasContent ? readingQuality(entry.page.result) : null;
+}
+
+const SINGLE_LINE_RESCUE_MAX_TESS_CHARS = 12;
+const SINGLE_LINE_RESCUE_MIN_LINE_HEIGHT_SHARE = 0.25;
+
+function allowsSingleLineOnlyRescue(entry: { page: RecognizedPage; prepared: OcrPreprocessResult }): boolean {
+  const compactChars = entry.page.result.text.replace(/\s+/g, '').length;
+  if (compactChars > SINGLE_LINE_RESCUE_MAX_TESS_CHARS) return false;
+  const lineH = entry.prepared.lineHeightPx;
+  const sourceH = entry.prepared.geometry.sourceHeight;
+  if (lineH !== null && sourceH > 0 && lineH < sourceH * SINGLE_LINE_RESCUE_MIN_LINE_HEIGHT_SHARE) {
+    return false;
+  }
+  return true;
 }
 
 async function recognizeAttempt(attempt: RecognitionAttempt): Promise<RecognizedPage> {
@@ -1100,8 +1165,11 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   }
   const tesseractQuality = tesseractPageQuality(best);
   // What Tesseract's two preparations could not repair (a page of noise, handwriting, or a table it cannot segment) is read by the ONNX engine.
+  const allowRescue =
+    attempt.onnxSecondReading !== undefined &&
+    (attempt.onnxSecondSingleLineOnly !== true || allowsSingleLineOnlyRescue(best));
   if (
-    attempt.onnxSecondReading &&
+    allowRescue &&
     (readingQuality(best.page.result) < OCR_ONNX_RESCUE_QUALITY || best.uncoveredRuledTable)
   ) {
     const onnxPage = onnxProbed

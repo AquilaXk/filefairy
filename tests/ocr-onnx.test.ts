@@ -2078,6 +2078,53 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
       const val = arcCrop.data[midRow * arcCrop.width + Math.floor(arcCrop.width * frac)];
       expect(val).toBeLessThan(0.2);
     }
+
+    // 5. Extreme >180-deg circular seal arc (low bbox fill, high component probability) fits PolarArc and unrolls radially,
+    // while a closed 360-deg seal border ring is rejected cleanly (Policy 650).
+    const sealW = 300;
+    const sealH = 300;
+    const sealMap = new Float32Array(sealW * sealH);
+    const sealRgb = new Uint8Array(sealW * sealH * 3).fill(255);
+    const cx = 150;
+    const cy = 150;
+    const rMid = 95;
+    for (let y = 0; y < sealH; y++) {
+      for (let x = 0; x < sealW; x++) {
+        const dx = x + 0.5 - cx;
+        const dy = y + 0.5 - cy;
+        const r = Math.hypot(dx, dy);
+        const theta = Math.atan2(dy, dx); // top arch is [-pi, 0] -> extend slightly below horizontal
+        const inTopArc = theta <= 0.25 && theta >= -Math.PI - 0.25;
+        if (inTopArc && Math.abs(r - rMid) <= 9) {
+          sealMap[y * sealW + x] = 0.96;
+          if (Math.abs(r - rMid) <= 2) {
+            const p = (y * sealW + x) * 3;
+            sealRgb[p] = 0;
+            sealRgb[p + 1] = 0;
+            sealRgb[p + 2] = 0;
+          }
+        }
+      }
+    }
+    const sealBoxes = extractTextBoxes(sealMap, sealW, sealH);
+    expect(sealBoxes).toHaveLength(1);
+    expect(sealBoxes[0].arc).toBeDefined();
+    expect(sealBoxes[0].arc!.topAtOuter).toBe(true);
+    const sealCrop = cropLine(sealRgb, sealW, sealH, sealBoxes[0]);
+    for (const frac of [0.15, 0.5, 0.85]) {
+      const val = sealCrop.data[midRow * sealCrop.width + Math.floor(sealCrop.width * frac)];
+      expect(val).toBeLessThan(0.2);
+    }
+
+    // Closed 360-deg ring has span ~ 2*pi > ARC_MAX_SPAN_RAD and must not produce a PolarArc.
+    const ringMap = new Float32Array(sealW * sealH);
+    for (let y = 0; y < sealH; y++) {
+      for (let x = 0; x < sealW; x++) {
+        const r = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+        if (Math.abs(r - rMid) <= 8) ringMap[y * sealW + x] = 0.96;
+      }
+    }
+    expect(extractTextBoxes(ringMap, sealW, sealH)).toEqual([]);
   });
 });
 

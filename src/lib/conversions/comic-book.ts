@@ -242,13 +242,14 @@ export async function comicPagesToText(pages: ComicPage[], format: string, optio
   assertPageCount(pages, format);
   const encodedPages = pages.map((comicPage, index) => ({
     pageNumber: index + 1,
-    read: async () => decodeComicPage(await comicPage.read(), comicPage.name, format),
+    read: async () => decodeComicPage(await comicPage.read(), comicPage.name, format, false),
   }));
   const recognized = await recognizeEncodedImagePages(encodedPages, {
     language: options.ocrLanguage,
     detectOrientation: options.ocrDetectOrientation,
     jobDeadlineMs: remainingJobMs(options),
     signal: options.signal,
+    illustratedPages: true,
   });
   const text = [...recognized]
     .sort(([left], [right]) => left - right)
@@ -261,8 +262,8 @@ export async function comicPagesToText(pages: ComicPage[], format: string, optio
   return text;
 }
 
-/** Proves that a page decodes and returns bytes pdfkit can embed (PNG and JPEG as stored). */
-async function decodeComicPage(bytes: Buffer, name: string, format: string): Promise<Buffer> {
+/** Proves that a page decodes and returns bytes pdfkit can embed (PNG and JPEG as stored). When `verifyPixels` is false (OCR path), skips the redundant `.stats()` full-pixel decode because `preprocessOcrImage` decodes every pixel immediately. */
+async function decodeComicPage(bytes: Buffer, name: string, format: string, verifyPixels: boolean = true): Promise<Buffer> {
   if (bytes.length > CBZ_MAX_PAGE_BYTES) {
     throw new ConversionFailedError(`${format} page "${name}" is ${bytes.length} bytes, more than the ${CBZ_MAX_PAGE_BYTES} byte limit.`);
   }
@@ -273,9 +274,9 @@ async function decodeComicPage(bytes: Buffer, name: string, format: string): Pro
       return await sharp(bmp.raw, { raw: { width: bmp.width, height: bmp.height, channels: bmp.channels } }).png().toBuffer();
     }
     const image = await openInputImage(bytes);
-    const format = (await image.metadata()).format ?? '';
-    if (PDF_EMBEDDABLE_FORMATS.has(format)) {
-      await openLimitedSharp(bytes).stats();
+    const imgFormat = (await image.metadata()).format ?? '';
+    if (PDF_EMBEDDABLE_FORMATS.has(imgFormat)) {
+      if (verifyPixels) await openLimitedSharp(bytes).stats();
       return bytes;
     }
     return await image.png().toBuffer();

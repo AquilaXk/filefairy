@@ -282,7 +282,7 @@ async function readBack(job: PlannedJob, bytes: Buffer, done: Extract<Converted,
   const { stored } = done;
   let downloaded: Reply;
   try {
-    downloaded = await deps.client.download(stored.downloadUrl);
+    downloaded = await deps.client.download(stored.downloadUrl, { expectedSize: stored.size });
   } catch (error) {
     if (!(error instanceof TransportError)) throw error;
     deps.governor.serverFailed(error.message);

@@ -33,6 +33,40 @@ export class TransportError extends Error {
   }
 }
 
+/** Non-retryable transport error (response size cap violation or invalid HTTP Range framing). */
+class FatalTransportError extends TransportError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FatalTransportError';
+  }
+}
+
+/** Default threshold above which `ProbeClient.download` switches proactively to HTTP 206 Range chunks (16 MiB). */
+export const RANGE_DOWNLOAD_THRESHOLD_BYTES = 16 * 1024 * 1024;
+/** Default size of each HTTP Range chunk (16 MiB). */
+export const RANGE_DOWNLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
+/** Default per-chunk wall-clock timeout so a stalled TCP stream recovers quickly instead of burning the full request budget. */
+export const RANGE_DOWNLOAD_CHUNK_TIMEOUT_MS = 120_000;
+/** Default bounded retries per Range chunk (or single-GET transport drop). */
+export const RANGE_DOWNLOAD_MAX_RETRIES = 3;
+/** Default base backoff delay in milliseconds between transient download retries. */
+export const RANGE_DOWNLOAD_RETRY_DELAY_MS = 1_000;
+
+export interface DownloadOptions {
+  /** Expected total byte length announced by the server; enables proactive Range-chunked fetch at or above `rangeThresholdBytes`. */
+  readonly expectedSize?: number | null;
+  /** Byte size of each HTTP Range chunk (default 16 MiB). */
+  readonly chunkBytes?: number;
+  /** Minimum `expectedSize` to proactively use HTTP 206 Range chunks (default 16 MiB). */
+  readonly rangeThresholdBytes?: number;
+  /** Per-request / per-chunk timeout in milliseconds. */
+  readonly timeoutMs?: number;
+  /** Maximum retries per chunk or transient GET failure (default 3). */
+  readonly maxRetries?: number;
+  /** Base retry backoff delay in milliseconds (default 1000). */
+  readonly retryDelayMs?: number;
+}
+
 export interface Reply {
   status: number;
   headers: Headers;
@@ -88,7 +122,37 @@ export interface ConvertRequest {
   rawSync?: boolean;
 }
 
-async function readBounded(response: Response): Promise<Buffer> {
+const CONTENT_RANGE_PATTERN = /^bytes (\d+)-(\d+)\/(\d+)$/;
+
+interface ParsedContentRange {
+  readonly start: number;
+  readonly end: number;
+  readonly total: number;
+}
+
+function parseContentRange(header: string | null): ParsedContentRange | null {
+  if (header === null) return null;
+  const match = CONTENT_RANGE_PATTERN.exec(header.trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = Number(match[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(total)) return null;
+  if (start < 0 || end < start || end >= total || total <= 0) return null;
+  return { start, end, total };
+}
+
+function parsePositiveHeaderInt(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value.trim())) return null;
+  const parsed = Number(value.trim());
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function sleepDelay(ms: number): Promise<void> {
+  return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function readBounded(response: Response, maxBytes: number = MAX_RESPONSE_BYTES, onChunk?: (chunk: Buffer) => void): Promise<Buffer> {
   const reader = response.body?.getReader();
   if (!reader) return Buffer.alloc(0);
   const parts: Buffer[] = [];
@@ -98,11 +162,13 @@ async function readBounded(response: Response): Promise<Buffer> {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new TransportError(`response exceeded ${MAX_RESPONSE_BYTES} bytes`);
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new FatalTransportError(`response exceeded ${MAX_RESPONSE_BYTES} bytes`);
       }
-      parts.push(Buffer.from(value));
+      const buf = Buffer.from(value);
+      onChunk?.(buf);
+      parts.push(buf);
     }
   } finally {
     reader.releaseLock();
@@ -193,9 +259,261 @@ export class ProbeClient {
     return this.request(`/api/v1/jobs/${jobId}`, { method: 'GET', headers: { accept: 'application/json' } }, HEALTH_TIMEOUT_MS * 2, true);
   }
 
-  /** Reads a stored result; only a path under the storage route is fetched. */
-  download(downloadUrl: string): Promise<Reply> {
-    return this.request(storagePath(downloadUrl), { method: 'GET' }, REQUEST_TIMEOUT_MS, true);
+  /**
+   * Reads a stored result; only a path under the storage route is fetched.
+   * Large outputs (`>= 16 MiB` when `expectedSize` is known) use bounded HTTP `206 Partial Content` Range chunks with
+   * per-chunk retries and `Content-Range` / `ETag` verification; smaller outputs use a single GET and resume via Range
+   * if the stream drops mid-transfer. Non-200/206 server errors (404/410/5xx) fail closed immediately without retrying.
+   */
+  download(downloadUrl: string, options?: DownloadOptions): Promise<Reply> {
+    const safePath = storagePath(downloadUrl);
+    return this.downloadValidated(safePath, options);
+  }
+
+  private wrapTransportError(error: unknown): TransportError {
+    if (error instanceof FatalTransportError) return new FatalTransportError(scrubSecret(error.message, this.apiKey));
+    if (error instanceof TransportError) return new TransportError(scrubSecret(error.message, this.apiKey));
+    const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : '';
+    return new TransportError(scrubSecret(`${error instanceof Error ? error.message : String(error)}${cause}`, this.apiKey));
+  }
+
+  private async downloadValidated(safePath: string, options?: DownloadOptions): Promise<Reply> {
+    const expectedSize = options?.expectedSize ?? null;
+    const rangeThresholdBytes = options?.rangeThresholdBytes ?? RANGE_DOWNLOAD_THRESHOLD_BYTES;
+    const chunkBytes = Math.max(1, options?.chunkBytes ?? RANGE_DOWNLOAD_CHUNK_BYTES);
+    const maxRetries = Math.max(0, options?.maxRetries ?? RANGE_DOWNLOAD_MAX_RETRIES);
+    const retryDelayMs = Math.max(0, options?.retryDelayMs ?? RANGE_DOWNLOAD_RETRY_DELAY_MS);
+    const chunkTimeoutMs = options?.timeoutMs ?? Math.min(REQUEST_TIMEOUT_MS, RANGE_DOWNLOAD_CHUNK_TIMEOUT_MS);
+    const singleTimeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const startedAt = performance.now();
+
+    if (expectedSize !== null && expectedSize > MAX_RESPONSE_BYTES) {
+      throw new TransportError(`response exceeded ${MAX_RESPONSE_BYTES} bytes`);
+    }
+    if (expectedSize !== null && Number.isSafeInteger(expectedSize) && expectedSize >= rangeThresholdBytes) {
+      return this.downloadRanged(safePath, {
+        totalSize: expectedSize,
+        initialParts: [],
+        offset: 0,
+        initialHeaders: null,
+        expectedEtag: null,
+        chunkBytes,
+        chunkTimeoutMs,
+        maxRetries,
+        retryDelayMs,
+        startedAt,
+      });
+    }
+    return this.downloadSingleWithResume(safePath, {
+      chunkBytes,
+      chunkTimeoutMs,
+      singleTimeoutMs,
+      maxRetries,
+      retryDelayMs,
+      startedAt,
+    });
+  }
+
+  private async downloadSingleWithResume(
+    safePath: string,
+    cfg: {
+      chunkBytes: number;
+      chunkTimeoutMs: number;
+      singleTimeoutMs: number;
+      maxRetries: number;
+      retryDelayMs: number;
+      startedAt: number;
+    }
+  ): Promise<Reply> {
+    for (let attempt = 0; ; attempt++) {
+      const partialParts: Buffer[] = [];
+      let partialBytes = 0;
+      let responseHeaders: Headers | null = null;
+      let responseStatus = 0;
+      try {
+        const response = await fetch(`${this.baseUrl}${safePath}`, {
+          method: 'GET',
+          headers: { 'x-api-key': this.apiKey },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(cfg.singleTimeoutMs),
+        });
+        responseStatus = response.status;
+        responseHeaders = response.headers;
+        const body = await readBounded(response, MAX_RESPONSE_BYTES, (chunk) => {
+          partialParts.push(chunk);
+          partialBytes += chunk.length;
+        });
+        return { status: response.status, headers: response.headers, body, ms: performance.now() - cfg.startedAt };
+      } catch (error) {
+        const wrapped = this.wrapTransportError(error);
+        if (wrapped instanceof FatalTransportError) throw wrapped;
+        const resumableTotal =
+          responseStatus === 200 &&
+          responseHeaders !== null &&
+          (responseHeaders.get('accept-ranges') ?? '').toLowerCase().includes('bytes')
+            ? parsePositiveHeaderInt(responseHeaders.get('content-length'))
+            : null;
+        if (resumableTotal !== null && resumableTotal <= MAX_RESPONSE_BYTES && partialBytes > 0 && partialBytes < resumableTotal) {
+          return this.downloadRanged(safePath, {
+            totalSize: resumableTotal,
+            initialParts: partialParts,
+            offset: partialBytes,
+            initialHeaders: responseHeaders,
+            expectedEtag: responseHeaders?.get('etag') ?? null,
+            chunkBytes: cfg.chunkBytes,
+            chunkTimeoutMs: cfg.chunkTimeoutMs,
+            maxRetries: cfg.maxRetries,
+            retryDelayMs: cfg.retryDelayMs,
+            startedAt: cfg.startedAt,
+          });
+        }
+        if (attempt >= cfg.maxRetries) throw wrapped;
+        await sleepDelay(cfg.retryDelayMs * 2 ** attempt);
+      }
+    }
+  }
+
+  private async downloadRanged(
+    safePath: string,
+    state: {
+      totalSize: number;
+      initialParts: Buffer[];
+      offset: number;
+      initialHeaders: Headers | null;
+      expectedEtag: string | null;
+      chunkBytes: number;
+      chunkTimeoutMs: number;
+      maxRetries: number;
+      retryDelayMs: number;
+      startedAt: number;
+    }
+  ): Promise<Reply> {
+    const parts: Buffer[] = [...state.initialParts];
+    let offset = state.offset;
+    let firstHeaders = state.initialHeaders;
+    let expectedEtag = state.expectedEtag;
+    let totalRetries = 0;
+    const maxTotalRetries = Math.max(state.maxRetries * 4, 12);
+
+    while (offset < state.totalSize) {
+      const targetEnd = Math.min(state.totalSize - 1, offset + state.chunkBytes - 1);
+      const outcome = await this.fetchVerifiedRangeChunk(safePath, {
+        offset,
+        targetEnd,
+        totalSize: state.totalSize,
+        expectedEtag,
+        timeoutMs: state.chunkTimeoutMs,
+        maxRetries: state.maxRetries,
+        retryDelayMs: state.retryDelayMs,
+        remainingTotalRetries: maxTotalRetries - totalRetries,
+        startedAt: state.startedAt,
+      });
+      if (outcome.kind === 'reply') return outcome.reply;
+      totalRetries += outcome.retriesUsed;
+      if (firstHeaders === null) firstHeaders = outcome.headers;
+      if (expectedEtag === null && outcome.etag !== null) expectedEtag = outcome.etag;
+      parts.push(...outcome.parts);
+      offset = outcome.nextOffset;
+    }
+
+    const headers = new Headers(firstHeaders ?? undefined);
+    headers.delete('content-range');
+    headers.set('content-length', String(state.totalSize));
+    return {
+      status: 200,
+      headers,
+      body: Buffer.concat(parts, state.totalSize),
+      ms: performance.now() - state.startedAt,
+    };
+  }
+
+  private async fetchVerifiedRangeChunk(
+    safePath: string,
+    req: {
+      offset: number;
+      targetEnd: number;
+      totalSize: number;
+      expectedEtag: string | null;
+      timeoutMs: number;
+      maxRetries: number;
+      retryDelayMs: number;
+      remainingTotalRetries: number;
+      startedAt: number;
+    }
+  ): Promise<
+    | { kind: 'reply'; reply: Reply }
+    | { kind: 'chunk'; parts: Buffer[]; nextOffset: number; headers: Headers; etag: string | null; retriesUsed: number }
+  > {
+    const chunkParts: Buffer[] = [];
+    let cursor = req.offset;
+    let chunkRetries = 0;
+    let headers: Headers | null = null;
+    let etag: string | null = req.expectedEtag;
+
+    while (cursor <= req.targetEnd) {
+      const attemptParts: Buffer[] = [];
+      let attemptBytes = 0;
+      let expectedSliceBytes = req.targetEnd - cursor + 1;
+      try {
+        const response = await fetch(`${this.baseUrl}${safePath}`, {
+          method: 'GET',
+          headers: { 'x-api-key': this.apiKey, range: `bytes=${cursor}-${req.targetEnd}` },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(req.timeoutMs),
+        });
+        if (response.status === 200 && req.offset === 0 && cursor === 0) {
+          const body = await readBounded(response, MAX_RESPONSE_BYTES);
+          return { kind: 'reply', reply: { status: 200, headers: response.headers, body, ms: performance.now() - req.startedAt } };
+        }
+        if (response.status >= 400) {
+          const body = await readBounded(response, MAX_RESPONSE_BYTES);
+          return { kind: 'reply', reply: { status: response.status, headers: response.headers, body, ms: performance.now() - req.startedAt } };
+        }
+        if (response.status !== 206) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new FatalTransportError(`unexpected HTTP ${response.status} during ranged download at byte ${cursor}`);
+        }
+        const parsedRange = parseContentRange(response.headers.get('content-range'));
+        if (
+          parsedRange === null ||
+          parsedRange.total > MAX_RESPONSE_BYTES ||
+          parsedRange.total !== req.totalSize ||
+          parsedRange.start !== cursor ||
+          parsedRange.end > req.targetEnd
+        ) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new FatalTransportError(`invalid Content-Range "${response.headers.get('content-range') ?? ''}" for bytes ${cursor}-${req.targetEnd}/${req.totalSize}`);
+        }
+        const responseEtag = response.headers.get('etag');
+        if (etag !== null && responseEtag !== null && responseEtag !== etag) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new FatalTransportError('stored object ETag changed during ranged download');
+        }
+        if (etag === null && responseEtag !== null) etag = responseEtag;
+        if (headers === null) headers = response.headers;
+        expectedSliceBytes = parsedRange.end - parsedRange.start + 1;
+        const body = await readBounded(response, Math.min(expectedSliceBytes, MAX_RESPONSE_BYTES - cursor), (part) => {
+          attemptParts.push(part);
+          attemptBytes += part.length;
+        });
+        if (body.length !== expectedSliceBytes) {
+          throw new TransportError(`truncated range chunk: received ${body.length} of ${expectedSliceBytes} bytes`);
+        }
+        chunkParts.push(body);
+        cursor = parsedRange.end + 1;
+      } catch (error) {
+        const wrapped = this.wrapTransportError(error);
+        if (wrapped instanceof FatalTransportError) throw wrapped;
+        if (attemptBytes > 0 && attemptBytes < expectedSliceBytes) {
+          chunkParts.push(...attemptParts);
+          cursor += attemptBytes;
+        }
+        if (chunkRetries >= req.maxRetries || chunkRetries >= req.remainingTotalRetries) throw wrapped;
+        await sleepDelay(req.retryDelayMs * 2 ** chunkRetries);
+        chunkRetries += 1;
+      }
+    }
+    return { kind: 'chunk', parts: chunkParts, nextOffset: cursor, headers: headers ?? new Headers(), etag, retriesUsed: chunkRetries };
   }
 
   /** Removes a stored result at once (`DELETE /api/storage/file/{key}`, scope `storage:download`). */

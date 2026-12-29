@@ -11,16 +11,24 @@ import {
 } from './ocr-onnx-cls';
 import { rescueArabicEmbeddedDigits } from './ocr-onnx-arabic-digits';
 import {
+  ARC_MAX_FILL_RATIO,
+  ARC_MIN_COMP_SCORE,
+  ARC_MIN_PIXELS,
+  cropLineArc,
   cropLineCurve,
   cropLineQuad,
   detectWarpedGeometryFromExtrema,
+  fitPolarArcFromMask,
+  scaleArc,
   scaleCurve,
   scaleQuad,
   solveProjectiveHomography,
+  widenArcEnds,
   widenCurveEnds,
   widenQuadEnds,
   writeBilinearPixel,
   type CurveSlice,
+  type PolarArc,
   type QuadPoints,
 } from './ocr-onnx-warp';
 import {
@@ -83,6 +91,15 @@ const DB_MAX_BOXES = 2000;
 const ONNX_BLANK_SPREAD_THRESHOLD = 24;
 const ONNX_WIDE_LINE_CROP_MAX_HEIGHT_PX = 256;
 const ONNX_WIDE_LINE_CROP_MIN_ASPECT = 3;
+/** Wide single-line crop geometry eligible for whole-strip rescue when `det.onnx` fragments or under-covers the line (policy decision 650). */
+export const ONNX_WHOLE_STRIP_RESCUE_MAX_HEIGHT_PX = 512;
+export const ONNX_WHOLE_STRIP_RESCUE_MIN_ASPECT = 3;
+const WHOLE_STRIP_RESCUE_SUSPECT_CONF = 0.85;
+const WHOLE_STRIP_RESCUE_MIN_COVERAGE = 0.65;
+const WHOLE_STRIP_RESCUE_EVIDENCE_GAIN = 1.05;
+const WHOLE_STRIP_RESCUE_CONF_GAIN = 0.15;
+const WHOLE_STRIP_RESCUE_CHAR_KEEP_SHARE = 0.75;
+const WHOLE_STRIP_ALPHA_CHAR = /[\p{L}\p{N}]/u;
 export const RECOGNIZER_HEIGHT = 48;
 const RECOGNIZER_MIN_WIDTH = 8;
 const RECOGNIZER_MAX_WIDTH = 6400;
@@ -105,11 +122,14 @@ const GAP_MIN_HEIGHT_SHARE = 0.25;
 
 export { ONNX_OCR_CLS_FILE };
 export {
+  cropLineArc,
   cropLineCurve,
   cropLineQuad,
   detectWarpedGeometryFromExtrema,
+  fitPolarArcFromMask,
   solveProjectiveHomography,
   type CurveSlice,
+  type PolarArc,
   type QuadPoints,
 };
 
@@ -170,6 +190,8 @@ export interface RotatedBox {
   quad?: QuadPoints;
   /** Optional 5-slice vertical centerline profile for arched/curved text line unbending. */
   curve?: CurveSlice[];
+  /** Optional polar-band circular arc for extreme (>26 deg) curved text unrolling (policy decision 650). */
+  arc?: PolarArc;
 }
 
 export interface DecodedLine {
@@ -381,6 +403,7 @@ export function shouldRotateVerticalBox(
   recognizerKind: OnnxRecognizer,
   medianHorizontalHeight: number | null
 ): boolean {
+  if (box.arc !== undefined) return false;
   if (box.height <= box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) return false;
   if (recognizerKind === 'arabic') return false;
   if (recognizerKind === 'cjk' || recognizerKind === 'kor') return true;
@@ -544,7 +567,7 @@ export function mergeHorizontalRowFragments(
   const candidates: RotatedBox[] = [];
   for (const box of boxes) {
     const isTallVertical = allowVerticalScript && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO;
-    if (isTallVertical || Math.abs(box.angle) > FRAGMENT_MERGE_MAX_ANGLE_RAD) {
+    if (box.arc !== undefined || isTallVertical || Math.abs(box.angle) > FRAGMENT_MERGE_MAX_ANGLE_RAD) {
       keptAside.push(box);
     } else {
       candidates.push(box);
@@ -593,6 +616,9 @@ function orientCropBox<T extends Omit<RotatedBox, 'score'>>(box: T, allowVertica
 
 /** The box with ONNX_LINE_END_MARGIN_SHARE of its cross-axis added at both ends of its length (the centre, angle and score stay). */
 export function widenLineEnds(box: RotatedBox, allowVertical: boolean = true): RotatedBox {
+  if (box.arc) {
+    return { ...box, arc: widenArcEnds(box.arc, ONNX_LINE_END_MARGIN_SHARE) };
+  }
   if (allowVertical && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
     return { ...box, height: box.height + 2 * ONNX_LINE_END_MARGIN_SHARE * box.width };
   }
@@ -751,30 +777,60 @@ function minAreaBoxFromColumnExtrema(
   return { cx, cy, width: boxW, height: boxH, angle };
 }
 
+function clearComponentMark(
+  visited: Uint8Array,
+  width: number,
+  bounds: { minX: number; maxX: number; minY: number; maxY: number }
+): void {
+  for (let y = bounds.minY; y <= bounds.maxY; y++) {
+    const row = y * width;
+    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+      if (visited[row + x] === 2) visited[row + x] = 1;
+    }
+  }
+}
+
 function finalizeComponentBox(
   scratch: DetectorScratch,
-  bounds: { count: number; minX: number; maxX: number; sentinel: number },
+  bounds: { count: number; sumProb: number; minX: number; maxX: number; minY: number; maxY: number; sentinel: number },
   map: ArrayLike<number>,
   dims: { width: number; height: number },
   thresholds: { scoreThreshold: number; unclipRatio?: number }
 ): RotatedBox | null {
-  const { colMinY, colMaxY } = scratch;
-  const { count, minX, maxX, sentinel } = bounds;
+  const { visited, colMinY, colMaxY } = scratch;
+  const { count, sumProb, minX, maxX, minY, maxY, sentinel } = bounds;
   const tight =
     count >= DB_MIN_BOX_SIDE * DB_MIN_BOX_SIDE
       ? minAreaBoxFromColumnExtrema(colMinY, colMaxY, minX, maxX, sentinel)
       : null;
   const validTight = tight !== null && Math.min(tight.width, tight.height) >= DB_MIN_BOX_SIDE;
-  const warped = validTight
-    ? detectWarpedGeometryFromExtrema(colMinY, colMaxY, { minX, maxX, sentinel }, tight, thresholds.unclipRatio ?? DB_UNCLIP_RATIO)
-    : {};
+  const unclipRatio = thresholds.unclipRatio ?? DB_UNCLIP_RATIO;
+  const boxScore = validTight && tight ? meanInside(map, dims.width, dims.height, tight) : 0;
+  let arc: PolarArc | null = null;
+  if (validTight && tight && boxScore < thresholds.scoreThreshold) {
+    const compMean = count > 0 ? sumProb / count : 0;
+    const fillRatio = count / Math.max(1, tight.width * tight.height);
+    if (
+      count >= ARC_MIN_PIXELS &&
+      fillRatio < ARC_MAX_FILL_RATIO &&
+      compMean >= Math.max(thresholds.scoreThreshold, ARC_MIN_COMP_SCORE)
+    ) {
+      arc = fitPolarArcFromMask(visited, dims.width, { minX, maxX, minY, maxY }, count, unclipRatio, 2);
+    }
+  }
+  clearComponentMark(visited, dims.width, { minX, maxX, minY, maxY });
+  const warped =
+    validTight && tight && boxScore >= thresholds.scoreThreshold
+      ? detectWarpedGeometryFromExtrema(colMinY, colMaxY, { minX, maxX, sentinel }, tight, unclipRatio)
+      : {};
   colMinY.fill(sentinel, minX, maxX + 1);
   colMaxY.fill(-1, minX, maxX + 1);
   if (!validTight || !tight) return null;
-  // The score is the mean probability inside the rectangle, as the reference's box_score_fast.
-  const score = meanInside(map, dims.width, dims.height, tight);
-  if (score < thresholds.scoreThreshold) return null;
-  return { ...unclipBox(tight, thresholds.unclipRatio), score, ...warped };
+  if (arc !== null) {
+    return { ...unclipBox(tight, thresholds.unclipRatio), score: sumProb / count, arc };
+  }
+  if (boxScore < thresholds.scoreThreshold) return null;
+  return { ...unclipBox(tight, thresholds.unclipRatio), score: boxScore, ...warped };
 }
 
 /**
@@ -807,25 +863,31 @@ export function extractTextBoxes(
       if (visited[start] !== 0 || map[start] <= threshold) continue;
       let top = 1;
       let count = 0;
+      let sumProb = 0;
       let minX = startX;
       let maxX = startX;
+      let minY = startY;
+      let maxY = startY;
       stackX[0] = startX;
       stackY[0] = startY;
-      visited[start] = 1;
+      visited[start] = 2;
       while (top > 0) {
         top--;
         const x = stackX[top];
         const y = stackY[top];
         const at = y * width + x;
         count++;
+        sumProb += map[at];
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
         if (y < colMinY[x]) colMinY[x] = y;
         if (y > colMaxY[x]) colMaxY[x] = y;
         if (x > 0) {
           const to = at - 1;
           if (visited[to] === 0 && map[to] > threshold) {
-            visited[to] = 1;
+            visited[to] = 2;
             stackX[top] = x - 1;
             stackY[top] = y;
             top++;
@@ -834,7 +896,7 @@ export function extractTextBoxes(
         if (x < lastX) {
           const to = at + 1;
           if (visited[to] === 0 && map[to] > threshold) {
-            visited[to] = 1;
+            visited[to] = 2;
             stackX[top] = x + 1;
             stackY[top] = y;
             top++;
@@ -843,7 +905,7 @@ export function extractTextBoxes(
         if (y > 0) {
           const to = at - width;
           if (visited[to] === 0 && map[to] > threshold) {
-            visited[to] = 1;
+            visited[to] = 2;
             stackX[top] = x;
             stackY[top] = y - 1;
             top++;
@@ -852,14 +914,14 @@ export function extractTextBoxes(
         if (y < lastY) {
           const to = at + width;
           if (visited[to] === 0 && map[to] > threshold) {
-            visited[to] = 1;
+            visited[to] = 2;
             stackX[top] = x;
             stackY[top] = y + 1;
             top++;
           }
         }
       }
-      const detected = finalizeComponentBox(scratch, { count, minX, maxX, sentinel }, map, dims, thresholds);
+      const detected = finalizeComponentBox(scratch, { count, sumProb, minX, maxX, minY, maxY, sentinel }, map, dims, thresholds);
       if (detected) {
         boxes.push(detected);
         if (boxes.length >= DB_MAX_BOXES) return boxes;
@@ -927,9 +989,13 @@ export function cropLine(
   box: Omit<RotatedBox, 'score'>,
   allowVertical: boolean = true
 ): { data: Float32Array; width: number } {
+  const warpBounds = { recHeight: RECOGNIZER_HEIGHT, minWidth: RECOGNIZER_MIN_WIDTH, maxWidth: RECOGNIZER_MAX_WIDTH };
+  if (box.arc) {
+    const unrolled = cropLineArc(rgb, imageWidth, imageHeight, box.arc, warpBounds);
+    if (unrolled) return unrolled;
+  }
   const isVertical = allowVertical && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO;
   if (!isVertical) {
-    const warpBounds = { recHeight: RECOGNIZER_HEIGHT, minWidth: RECOGNIZER_MIN_WIDTH, maxWidth: RECOGNIZER_MAX_WIDTH };
     if (box.curve) {
       const unbent = cropLineCurve(rgb, imageWidth, imageHeight, box.curve, warpBounds);
       if (unbent) return unbent;
@@ -1936,6 +2002,87 @@ async function recognizeCropIndices(params: RecognizeCropsParams): Promise<Map<n
   return lines;
 }
 
+function decodedLineAlphaScore(line: DecodedLine): { evidence: number; chars: number; confSum: number } {
+  let evidence = 0;
+  let chars = 0;
+  let confSum = 0;
+  for (const ch of line.chars) {
+    if (!WHOLE_STRIP_ALPHA_CHAR.test(ch.char)) continue;
+    evidence += ch.probability;
+    confSum += ch.probability;
+    chars++;
+  }
+  return { evidence, chars, confSum };
+}
+
+function boxesHorizontalCoverage(boxes: readonly RotatedBox[], pageWidth: number): number {
+  if (boxes.length === 0 || pageWidth <= 0) return 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const b of boxes) {
+    const l = Math.max(0, b.cx - b.width * 0.5);
+    const r = Math.min(pageWidth, b.cx + b.width * 0.5);
+    if (l < minX) minX = l;
+    if (r > maxX) maxX = r;
+  }
+  return maxX > minX ? (maxX - minX) / pageWidth : 0;
+}
+
+async function tryWholeStripSingleLineRescue(params: {
+  ort: OnnxRuntime;
+  recognizer: LoadedRecognizer;
+  rgb: Uint8Array;
+  width: number;
+  height: number;
+  boxes: RotatedBox[];
+  lines: Map<number, DecodedLine>;
+  recoverLineSpaces: boolean;
+  signal?: AbortSignal;
+}): Promise<{ box: RotatedBox; crop: OnnxCropStrip; line: DecodedLine } | null> {
+  const { ort, recognizer, rgb, width, height, boxes, lines, recoverLineSpaces, signal } = params;
+  if (height > ONNX_WHOLE_STRIP_RESCUE_MAX_HEIGHT_PX || width < height * ONNX_WHOLE_STRIP_RESCUE_MIN_ASPECT) {
+    return null;
+  }
+  if (boxes.length === 1 && boxes[0].width >= width * 0.95 && boxes[0].height >= height * 0.95) {
+    return null;
+  }
+  let pass1Evidence = 0;
+  let pass1Chars = 0;
+  let pass1ConfSum = 0;
+  for (const line of lines.values()) {
+    const s = decodedLineAlphaScore(line);
+    pass1Evidence += s.evidence;
+    pass1Chars += s.chars;
+    pass1ConfSum += s.confSum;
+  }
+  const pass1MeanConf = pass1Chars > 0 ? pass1ConfSum / pass1Chars : 0;
+  const coverage = boxesHorizontalCoverage(boxes, width);
+  if (pass1MeanConf >= WHOLE_STRIP_RESCUE_SUSPECT_CONF && coverage >= WHOLE_STRIP_RESCUE_MIN_COVERAGE) {
+    return null;
+  }
+  const wholeBox: RotatedBox = { cx: width / 2, cy: height / 2, width, height, angle: 0, score: 1 };
+  const rawCrop = cropLine(rgb, width, height, wholeBox, false);
+  const columnInk = blankBeyondRulesAndMeasure(rawCrop.data, rawCrop.width);
+  const wholeCrop: OnnxCropStrip = { data: rawCrop.data, width: rawCrop.width, columnInk };
+  const wholeLines = await recognizeCropIndices({
+    ort,
+    recognizer,
+    crops: [wholeCrop],
+    indices: [0],
+    recoverLineSpaces,
+    signal,
+  });
+  const wholeLine = wholeLines.get(0);
+  if (!wholeLine) return null;
+  const wholeScore = decodedLineAlphaScore(wholeLine);
+  const betterEvidence = wholeScore.evidence > pass1Evidence * WHOLE_STRIP_RESCUE_EVIDENCE_GAIN;
+  const betterConfidence =
+    wholeLine.confidence >= pass1MeanConf + WHOLE_STRIP_RESCUE_CONF_GAIN &&
+    wholeScore.chars >= pass1Chars * WHOLE_STRIP_RESCUE_CHAR_KEEP_SHARE &&
+    wholeScore.chars > 0;
+  return betterEvidence || betterConfidence ? { box: wholeBox, crop: wholeCrop, line: wholeLine } : null;
+}
+
 /** Recognizes a page that `prepareOnnxInput` (ocr-onnx-input.ts) made; this is what the helper process runs. */
 export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrOptions = {}): Promise<OcrResult> {
   const modelDir = options.modelDir ?? readConfigVar(ONNX_OCR_MODEL_DIR_ENV);
@@ -1998,17 +2145,37 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   // Clean-room pre-crop horizontal fragment merge + script-aware vertical rotation guard.
   boxes = mergeHorizontalRowFragments(boxes, recognizerKind, width, { rgb, width, height });
   const medianHorizH = medianHorizontalBoxHeight(boxes);
-  const allowVerticals = boxes.map((box) => shouldRotateVerticalBox(box, recognizerKind, medianHorizH));
+  let allowVerticals = boxes.map((box) => shouldRotateVerticalBox(box, recognizerKind, medianHorizH));
 
   // Recognizer Pass 1: lines grouped by width with bounded padding waste.
-  const reads = boxes.map((box, index) => widenLineEnds(box, allowVerticals[index]));
-  const crops: OnnxCropStrip[] = reads.map((box, index) => {
+  let reads = boxes.map((box, index) => widenLineEnds(box, allowVerticals[index]));
+  let crops: OnnxCropStrip[] = reads.map((box, index) => {
     const crop = cropLine(rgb, width, height, box, allowVerticals[index]);
     const columnInk = blankBeyondRulesAndMeasure(crop.data, crop.width);
     return { data: crop.data, width: crop.width, columnInk };
   });
   const allIndices = crops.map((_, i) => i);
-  const lines = await recognizeCropIndices({ ort, recognizer: loadedRecognizer, crops, indices: allIndices, recoverLineSpaces, signal });
+  let lines = await recognizeCropIndices({ ort, recognizer: loadedRecognizer, crops, indices: allIndices, recoverLineSpaces, signal });
+
+  // Whole-strip single-line rescue for wide handwriting/label crops where `det.onnx` shattered or under-covered the line (policy decision 650).
+  const wholeStripRescue = await tryWholeStripSingleLineRescue({
+    ort,
+    recognizer: loadedRecognizer,
+    rgb,
+    width,
+    height,
+    boxes,
+    lines,
+    recoverLineSpaces,
+    signal,
+  });
+  if (wholeStripRescue) {
+    boxes = [wholeStripRescue.box];
+    allowVerticals = [false];
+    reads = [wholeStripRescue.box];
+    crops = [wholeStripRescue.crop];
+    lines = new Map([[0, wholeStripRescue.line]]);
+  }
 
   // Item #5A: zero-overhead suspect-line 180-degree orientation check (only runs when suspect lines exist and `cls.onnx` is present).
   const flipped180 = await classifyAndReorientSuspectLines({
@@ -2116,6 +2283,7 @@ function scaleBox(box: RotatedBox, sx: number, sy: number): RotatedBox {
     height: box.height * s,
     ...(box.quad ? { quad: scaleQuad(box.quad, sx, sy) } : {}),
     ...(box.curve ? { curve: scaleCurve(box.curve, sx, sy) } : {}),
+    ...(box.arc ? { arc: scaleArc(box.arc, sx, sy) } : {}),
   };
 }
 

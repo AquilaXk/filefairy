@@ -103,6 +103,16 @@ export function onnxSecondReadingRecognizer(traineddata: readonly string[]): Onn
 }
 
 /**
+ * Recognizer used for second-reading rescue strictly on wide single-line crops (`width >= 3 * height`, `height <= 512`),
+ * keeping full-page printed Japanese scans (`ja_a`, `ja_b`) exclusively on Tesseract (policy decision 649) while rescuing
+ * single-line Japanese handwriting crops such as `handwritten_ja_omz.png` via `rec-cjk.onnx` (policy decision 650).
+ */
+export function onnxSingleLineSecondReadingRecognizer(traineddata: readonly string[]): OnnxRecognizer | null {
+  if (traineddata.length === 1 && traineddata[0] === 'jpn') return 'cjk';
+  return null;
+}
+
+/**
  * Longest side of the detector input. 2000 pixels read the measurement set at 0.33% character error against 0.41% at 1280, and
  * took 906 MB against 660 MB at the peak (policy decision 230); the product takes the smaller memory.
  */

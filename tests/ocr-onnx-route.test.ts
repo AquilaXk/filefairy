@@ -24,6 +24,7 @@ import {
   OCR_DOCUMENT_ONNX_SWITCH_PAGES,
   onnxPrimaryRecognizer,
   onnxSecondReadingRecognizer,
+  onnxSingleLineSecondReadingRecognizer,
   shouldSwitchDocumentToOnnx,
 } from '../src/lib/conversions/ocr-onnx-route';
 import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
@@ -485,4 +486,11 @@ describe('choosing the ONNX recognizer for the rest of an English document', () 
     },
     120_000
   );
+
+  it('scopes Japanese ONNX second-reading rescue strictly to wide single-line crops (Policy 650)', () => {
+    expect(onnxSecondReadingRecognizer(['jpn'])).toBeNull();
+    expect(onnxSingleLineSecondReadingRecognizer(['jpn'])).toBe('cjk');
+    expect(onnxSingleLineSecondReadingRecognizer(['jpn', 'eng'])).toBeNull();
+    expect(onnxSingleLineSecondReadingRecognizer(['eng'])).toBeNull();
+  });
 });

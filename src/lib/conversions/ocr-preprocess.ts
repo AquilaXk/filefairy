@@ -28,6 +28,11 @@ export interface OcrPreprocessSteps {
   readonly rescale: boolean;
   readonly deskew: boolean;
   readonly binarize: boolean;
+  /**
+   * When true and all geometric/binarization steps are disabled, decodes directly to 1-channel grayscale PGM
+   * (skipping skew/Sauvola analysis and avoiding 3x RGB PPM IPC overhead on illustrated comic pages; policy decision 650).
+   */
+  readonly grayscaleOnly?: boolean;
 }
 
 export const OCR_PREPROCESS_STEPS: OcrPreprocessSteps = {
@@ -937,6 +942,20 @@ async function prepare(
   };
   const enabled = steps.rescale || steps.deskew || steps.binarize;
   if (!enabled || width * height > OCR_PREPROCESS_MAX_PIXELS) {
+    if (!enabled && steps.grayscaleOnly === true && width * height <= OCR_PREPROCESS_MAX_PIXELS) {
+      let gray = await decodeGray(source, meta);
+      if (quarterTurn !== 0) {
+        const turned = await turnByQuarters({ ...gray, channels: GRAY_CHANNELS }, quarterTurn);
+        gray = { data: turned.data, width: turned.width, height: turned.height, inverted: gray.inverted };
+      }
+      const hasInk = grayExceedsSpread(gray.data, OCR_BLANK_IMAGE_MAX_SPREAD);
+      return unchanged({
+        lineHeightPx: null,
+        skewDegrees: 0,
+        alreadyDecodedGray: { ...gray, inverted: true },
+        hasInk,
+      });
+    }
     return unchanged({ lineHeightPx: null, skewDegrees: 0 });
   }
 

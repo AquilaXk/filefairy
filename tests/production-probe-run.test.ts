@@ -1,10 +1,13 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { API_KEY_ENV, MAX_BUSY_RETRIES, MAX_CONSECUTIVE_5XX } from '../bench/production/config';
+import { API_KEY_ENV, MAX_BUSY_RETRIES, MAX_CONSECUTIVE_5XX, MAX_RESPONSE_BYTES } from '../bench/production/config';
 import { MissingApiKeyError, ProbeClient, readApiKey, scrubSecret, TransportError } from '../bench/production/client';
 import { evaluateGate, emptyBaseline } from '../bench/production/gate';
 import { type ProbeOptions, runProbe } from '../bench/production/probe';
@@ -507,4 +510,184 @@ describe('the pairs of a run', () => {
       fs.rmSync(outDir, { recursive: true, force: true });
     }
   }, 130_000);
+});
+
+describe('ranged and resumable large downloads (Policy 650)', () => {
+  async function startRangeServer(
+    handler: (req: http.IncomingMessage, res: http.ServerResponse, call: number) => void
+  ): Promise<{ url: string; calls: () => number; close: () => Promise<void> }> {
+    let calls = 0;
+    const server = http.createServer((req, res) => {
+      calls += 1;
+      handler(req, res, calls);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      calls: () => calls,
+      close: () => new Promise((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  it('downloads large payloads in verified HTTP 206 chunks and recovers from mid-chunk socket resets', async () => {
+    const payload = crypto.randomBytes(4096);
+    const seenRanges: string[] = [];
+    const srv = await startRangeServer((req, res, call) => {
+      const rangeHeader = String(req.headers.range ?? '');
+      seenRanges.push(rangeHeader);
+      const match = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader);
+      if (!match) {
+        res.writeHead(400);
+        res.end();
+        return;
+      }
+      const start = Number(match[1]);
+      const end = Math.min(payload.length - 1, Number(match[2]));
+      const slice = payload.subarray(start, end + 1);
+      res.writeHead(206, {
+        'content-type': 'image/vnd.adobe.photoshop',
+        'accept-ranges': 'bytes',
+        'content-range': `bytes ${start}-${end}/${payload.length}`,
+        'content-length': String(slice.length),
+        etag: '"psd-v1"',
+      });
+      if (call === 2) {
+        // Flush partial bytes so the client reads 400 bytes before the socket drops mid-chunk.
+        res.flushHeaders();
+        res.write(slice.subarray(0, 400), () => {
+          setTimeout(() => res.destroy(), 15);
+        });
+        return;
+      }
+      res.end(slice);
+    });
+    try {
+      const client = new ProbeClient(srv.url, KEY);
+      const reply = await client.download('/api/storage/file/large.psd', {
+        expectedSize: payload.length,
+        rangeThresholdBytes: 2048,
+        chunkBytes: 1024,
+        maxRetries: 3,
+        retryDelayMs: 0,
+      });
+      expect(reply.status).toBe(200);
+      expect(reply.body.equals(payload)).toBe(true);
+      expect(reply.headers.get('content-length')).toBe(String(payload.length));
+      expect(reply.headers.get('content-range')).toBeNull();
+      // Chunk 2 resumed from byte 1024+400 = 1424 without re-fetching already received bytes.
+      expect(seenRanges).toEqual([
+        'bytes=0-1023',
+        'bytes=1024-2047',
+        'bytes=1424-2047',
+        'bytes=2048-3071',
+        'bytes=3072-4095',
+      ]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('resumes a single GET via HTTP 206 Range after a mid-stream transport drop', async () => {
+    const payload = crypto.randomBytes(3000);
+    const seenRanges: Array<string | undefined> = [];
+    const srv = await startRangeServer((req, res, call) => {
+      seenRanges.push(typeof req.headers.range === 'string' ? req.headers.range : undefined);
+      if (call === 1) {
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'accept-ranges': 'bytes',
+          'content-length': String(payload.length),
+          etag: '"stream-v1"',
+        });
+        res.flushHeaders();
+        res.write(payload.subarray(0, 1200), () => {
+          setTimeout(() => res.destroy(), 15);
+        });
+        return;
+      }
+      const match = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range ?? ''));
+      const start = Number(match?.[1] ?? 0);
+      const end = Math.min(payload.length - 1, Number(match?.[2] ?? payload.length - 1));
+      const slice = payload.subarray(start, end + 1);
+      res.writeHead(206, {
+        'content-type': 'application/octet-stream',
+        'accept-ranges': 'bytes',
+        'content-range': `bytes ${start}-${end}/${payload.length}`,
+        'content-length': String(slice.length),
+        etag: '"stream-v1"',
+      });
+      res.end(slice);
+    });
+    try {
+      const client = new ProbeClient(srv.url, KEY);
+      const reply = await client.download('/api/storage/file/resume.bin', {
+        chunkBytes: 1024,
+        maxRetries: 2,
+        retryDelayMs: 0,
+      });
+      expect(reply.status).toBe(200);
+      expect(reply.body.equals(payload)).toBe(true);
+      expect(seenRanges).toEqual([undefined, 'bytes=1200-2223', 'bytes=2224-2999']);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('fails closed immediately on 410/404/500 without retrying, and rejects ETag/Content-Range/size-cap violations', async () => {
+    for (const status of [404, 410, 500] as const) {
+      const srv = await startRangeServer((_req, res) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: `status ${status}` }));
+      });
+      try {
+        const client = new ProbeClient(srv.url, KEY);
+        const reply = await client.download('/api/storage/file/gone.psd', {
+          expectedSize: 4096,
+          rangeThresholdBytes: 1024,
+          chunkBytes: 1024,
+          maxRetries: 3,
+          retryDelayMs: 0,
+        });
+        expect(reply.status).toBe(status);
+        expect(srv.calls()).toBe(1);
+      } finally {
+        await srv.close();
+      }
+    }
+
+    // ETag change between chunks fails closed immediately without retry.
+    const etagSrv = await startRangeServer((req, res, call) => {
+      const match = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range ?? ''));
+      const start = Number(match?.[1] ?? 0);
+      const end = Number(match?.[2] ?? 0);
+      res.writeHead(206, {
+        'content-range': `bytes ${start}-${end}/2048`,
+        'content-length': String(end - start + 1),
+        etag: call === 1 ? '"etag-a"' : '"etag-b"',
+      });
+      res.end(Buffer.alloc(end - start + 1, 7));
+    });
+    try {
+      const client = new ProbeClient(etagSrv.url, KEY);
+      await expect(
+        client.download('/api/storage/file/mutated.psd', {
+          expectedSize: 2048,
+          rangeThresholdBytes: 1024,
+          chunkBytes: 1024,
+          maxRetries: 3,
+          retryDelayMs: 0,
+        })
+      ).rejects.toThrow(/ETag changed/);
+      expect(etagSrv.calls()).toBe(2);
+    } finally {
+      await etagSrv.close();
+    }
+
+    // Oversized expectedSize fails closed before issuing any request.
+    const client = new ProbeClient('http://127.0.0.1:9', KEY);
+    await expect(
+      client.download('/api/storage/file/too-big.psd', { expectedSize: MAX_RESPONSE_BYTES + 1 })
+    ).rejects.toThrow(/exceeded/);
+  });
 });

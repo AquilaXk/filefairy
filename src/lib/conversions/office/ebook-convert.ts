@@ -379,6 +379,7 @@ async function comicPagesToSearchablePdf(
     detectOrientation: options.ocrDetectOrientation,
     jobDeadlineMs: remainingJobMs(options),
     signal: options.signal,
+    illustratedPages: true,
   });
 
   const sandwichPages: SandwichImagePageInput[] = [];

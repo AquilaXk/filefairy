@@ -19,6 +19,24 @@ export interface CurveSlice {
   yBot: number;
 }
 
+/**
+ * Polar-band circular arc geometry for extreme curved text (> 26 deg up to ~310 deg, e.g. circular seals and arched signs).
+ * Separate `(rInnerX, rInnerY)` / `(rOuterX, rOuterY)` axes preserve exact pixel geometry across non-uniform detector scaling.
+ */
+export interface PolarArc {
+  ox: number;
+  oy: number;
+  rInnerX: number;
+  rInnerY: number;
+  rOuterX: number;
+  rOuterY: number;
+  /** Unrolled start -> end angle in radians (increasing for top arch, decreasing for bottom cup). */
+  thetaStart: number;
+  thetaEnd: number;
+  /** True when glyph tops sit on `rOuter` (top arch, center below text); false when glyph tops sit on `rInner` (bottom cup). */
+  topAtOuter: boolean;
+}
+
 export interface TightBoxGeometry {
   cx: number;
   cy: number;
@@ -30,6 +48,7 @@ export interface TightBoxGeometry {
 export interface WarpedGeometry {
   quad?: QuadPoints;
   curve?: CurveSlice[];
+  arc?: PolarArc;
 }
 
 export const QUAD_MIN_TRAPEZOID_RATIO = 1.15;
@@ -39,6 +58,20 @@ export const QUAD_MAX_EDGE_ANGLE_DELTA_DEG = 35.0;
 export const CURVE_MIN_ASPECT_RATIO = 2.5;
 export const CURVE_MIN_SAG_RATIO = 0.22;
 export const CURVE_SLICE_COUNT = 5;
+export const ARC_MIN_PIXELS = 200;
+export const ARC_MAX_FILL_RATIO = 0.62;
+export const ARC_MIN_COMP_SCORE = 0.7;
+const ARC_MAX_SAMPLE_POINTS = 2048;
+const ARC_MIN_RADIUS_PX = 20;
+const ARC_MAX_RADIUS_PX = 5000;
+const ARC_MIN_BAND_PX = 3;
+const ARC_MAX_BAND_RADIUS_RATIO = 0.65;
+const ARC_MAX_RSTD_RADIUS_RATIO = 0.18;
+const ARC_MAX_RSTD_BAND_RATIO = 0.4;
+const ARC_MIN_SPAN_RAD = 0.9;
+const ARC_MAX_SPAN_RAD = 5.4;
+const ARC_MIN_LEN_BAND_RATIO = 2.5;
+const ARC_MIN_BAND_FILL = 0.48;
 
 const MIN_EXTREMA_SPAN_PX = 8;
 const MIN_CURVE_SPAN_PX = 10;
@@ -293,6 +326,217 @@ export function scaleQuad(quad: QuadPoints, sx: number, sy: number): QuadPoints 
 
 export function scaleCurve(curve: readonly CurveSlice[], sx: number, sy: number): CurveSlice[] {
   return curve.map((slice) => ({ x: slice.x * sx, yTop: slice.yTop * sy, yBot: slice.yBot * sy }));
+}
+
+export function scaleArc(arc: PolarArc, sx: number, sy: number): PolarArc {
+  return {
+    ...arc,
+    ox: arc.ox * sx,
+    oy: arc.oy * sy,
+    rInnerX: arc.rInnerX * sx,
+    rInnerY: arc.rInnerY * sy,
+    rOuterX: arc.rOuterX * sx,
+    rOuterY: arc.rOuterY * sy,
+  };
+}
+
+export function widenArcEnds(arc: PolarArc, marginShare: number): PolarArc {
+  const rMid = 0.25 * (arc.rInnerX + arc.rOuterX + arc.rInnerY + arc.rOuterY);
+  const bandH = 0.5 * (arc.rOuterX - arc.rInnerX + (arc.rOuterY - arc.rInnerY));
+  if (!(rMid > 0) || !(bandH > 0)) return arc;
+  const dTheta = (marginShare * bandH) / rMid;
+  const dir = arc.thetaEnd >= arc.thetaStart ? 1 : -1;
+  return {
+    ...arc,
+    thetaStart: arc.thetaStart - dir * dTheta,
+    thetaEnd: arc.thetaEnd + dir * dTheta,
+  };
+}
+
+function solveKasaCircle(ptsX: Float32Array, ptsY: Float32Array, n: number): { ox: number; oy: number; r: number } | null {
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    mx += ptsX[i];
+    my += ptsY[i];
+  }
+  mx /= n;
+  my /= n;
+  let suu = 0;
+  let suv = 0;
+  let svv = 0;
+  let suz = 0;
+  let svz = 0;
+  let sz = 0;
+  for (let i = 0; i < n; i++) {
+    const u = ptsX[i] - mx;
+    const v = ptsY[i] - my;
+    const z = u * u + v * v;
+    suu += u * u;
+    suv += u * v;
+    svv += v * v;
+    suz += u * z;
+    svz += v * z;
+    sz += z;
+  }
+  const det = suu * svv - suv * suv;
+  if (Math.abs(det) < SINGULAR_PIVOT_EPS) return null;
+  const a = (suz * svv - svz * suv) / det;
+  const b = (suu * svz - suv * suz) / det;
+  const c = sz / n;
+  const halfA = a * 0.5;
+  const halfB = b * 0.5;
+  const rSq = c + halfA * halfA + halfB * halfB;
+  if (!(rSq > 0)) return null;
+  return { ox: mx + halfA, oy: my + halfB, r: Math.sqrt(rSq) };
+}
+
+function sampleMarkedComponentPoints(
+  visited: Uint8Array,
+  mapWidth: number,
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
+  count: number,
+  markValue: number
+): { ptsX: Float32Array; ptsY: Float32Array; n: number } {
+  const stride = Math.max(1, Math.floor(count / ARC_MAX_SAMPLE_POINTS));
+  const cap = Math.min(count, Math.ceil(count / stride) + 1);
+  const ptsX = new Float32Array(cap);
+  const ptsY = new Float32Array(cap);
+  let seen = 0;
+  let n = 0;
+  for (let y = bounds.minY; y <= bounds.maxY; y++) {
+    const row = y * mapWidth;
+    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+      if (visited[row + x] !== markValue) continue;
+      if (seen % stride === 0 && n < cap) {
+        ptsX[n] = x + 0.5;
+        ptsY[n] = y + 0.5;
+        n++;
+      }
+      seen++;
+    }
+  }
+  return { ptsX, ptsY, n };
+}
+
+/**
+ * Fits a circular polar-band arc to a sparse connected DB probability component (`fill < 0.55`, `count >= 200`),
+ * modeled on Apache-2.0 PaddleOCR polygonal text unbending (`db_postprocess.py` `box_type='poly'`).
+ * Returns `null` for straight lines, solid blobs, and closed 360-degree borders so flat scans pay zero overhead.
+ */
+export function fitPolarArcFromMask(
+  visited: Uint8Array,
+  mapWidth: number,
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
+  count: number,
+  unclipRatio: number,
+  markValue: number = 2
+): PolarArc | null {
+  if (count < ARC_MIN_PIXELS) return null;
+  const { ptsX, ptsY, n } = sampleMarkedComponentPoints(visited, mapWidth, bounds, count, markValue);
+  if (n < 32) return null;
+  const circle = solveKasaCircle(ptsX, ptsY, n);
+  if (!circle || circle.r < ARC_MIN_RADIUS_PX || circle.r > ARC_MAX_RADIUS_PX) return null;
+
+  const radii = new Float32Array(n);
+  const angles = new Float32Array(n);
+  let rSum = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = ptsX[i] - circle.ox;
+    const dy = ptsY[i] - circle.oy;
+    const r = Math.hypot(dx, dy);
+    radii[i] = r;
+    rSum += r;
+    angles[i] = Math.atan2(dy, dx);
+  }
+  const rMean = rSum / n;
+  if (rMean < ARC_MIN_RADIUS_PX || rMean > ARC_MAX_RADIUS_PX) return null;
+  let rVar = 0;
+  for (let i = 0; i < n; i++) {
+    const dr = radii[i] - rMean;
+    rVar += dr * dr;
+  }
+  const rStd = Math.sqrt(rVar / n);
+  radii.sort();
+  const rLow = radii[Math.floor(n * 0.03)];
+  const rHigh = radii[Math.min(n - 1, Math.floor(n * 0.97))];
+  const bandH = rHigh - rLow;
+  if (bandH < ARC_MIN_BAND_PX || bandH > rMean * ARC_MAX_BAND_RADIUS_RATIO) return null;
+  if (rStd > rMean * ARC_MAX_RSTD_RADIUS_RATIO || rStd > bandH * ARC_MAX_RSTD_BAND_RATIO) return null;
+
+  angles.sort();
+  let maxGap = 0;
+  let maxGapIdx = 0;
+  for (let i = 0; i < n; i++) {
+    const next = i + 1 < n ? angles[i + 1] : angles[0] + 2 * Math.PI;
+    const gap = next - angles[i];
+    if (gap > maxGap) {
+      maxGap = gap;
+      maxGapIdx = i;
+    }
+  }
+  const arcSpan = 2 * Math.PI - maxGap;
+  if (arcSpan < ARC_MIN_SPAN_RAD || arcSpan > ARC_MAX_SPAN_RAD) return null;
+  const arcLen = rMean * arcSpan;
+  if (arcLen < bandH * ARC_MIN_LEN_BAND_RATIO) return null;
+  if (count / (arcSpan * rMean * bandH) < ARC_MIN_BAND_FILL) return null;
+
+  let aStart = angles[(maxGapIdx + 1) % n];
+  let aEnd = aStart + arcSpan;
+  const aMid = 0.5 * (aStart + aEnd);
+  const topAtOuter = Math.sin(aMid) < 0;
+  const unclipDist = (arcLen * bandH * unclipRatio) / (2 * (arcLen + bandH));
+  const rInner = Math.max(1, rLow - unclipDist);
+  const rOuter = rHigh + unclipDist;
+  const dTheta = unclipDist / rMean;
+  aStart -= dTheta;
+  aEnd += dTheta;
+  return {
+    ox: circle.ox,
+    oy: circle.oy,
+    rInnerX: rInner,
+    rInnerY: rInner,
+    rOuterX: rOuter,
+    rOuterY: rOuter,
+    thetaStart: topAtOuter ? aStart : aEnd,
+    thetaEnd: topAtOuter ? aEnd : aStart,
+    topAtOuter,
+  };
+}
+
+/** Unrolls a circular polar-band arc into a straight horizontal planar `[-1, 1]` recognizer strip. */
+export function cropLineArc(
+  rgb: Uint8Array,
+  imageWidth: number,
+  imageHeight: number,
+  arc: PolarArc,
+  bounds: WarpCropBounds
+): { data: Float32Array; width: number } | null {
+  const rMidX = 0.5 * (arc.rInnerX + arc.rOuterX);
+  const rMidY = 0.5 * (arc.rInnerY + arc.rOuterY);
+  const bandH = 0.5 * (arc.rOuterX - arc.rInnerX + (arc.rOuterY - arc.rInnerY));
+  const span = Math.abs(arc.thetaEnd - arc.thetaStart);
+  const arcLen = span * 0.5 * (rMidX + rMidY);
+  if (!(arcLen > 0) || !(bandH > 0)) return null;
+
+  const { width, data, src, target } = allocateWarpStrip(rgb, imageWidth, imageHeight, arcLen / bandH, bounds);
+  const thetaDelta = arc.thetaEnd - arc.thetaStart;
+  const radialSpanX = arc.rOuterX - arc.rInnerX;
+  const radialSpanY = arc.rOuterY - arc.rInnerY;
+
+  for (let u = 0; u < width; u++) {
+    const theta = arc.thetaStart + ((u + 0.5) / width) * thetaDelta;
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    for (let v = 0; v < bounds.recHeight; v++) {
+      const nv = (v + 0.5) / bounds.recHeight;
+      const frac = arc.topAtOuter ? 1 - nv : nv;
+      const rx = arc.rInnerX + frac * radialSpanX;
+      const ry = arc.rInnerY + frac * radialSpanY;
+      writeBilinearPixel(src, arc.ox + rx * cos - 0.5, arc.oy + ry * sin - 0.5, target, v * width + u);
+    }
+  }
+  return { data, width };
 }
 
 export function widenQuadEnds(quad: QuadPoints, marginShare: number): QuadPoints {

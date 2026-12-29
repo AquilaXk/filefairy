@@ -917,7 +917,23 @@ describe.skipIf(multilingualModelsMissing)('real-engine handwriting, curved/pers
 
     const hwEn = await recognizePage(readRealworld('handwritten_en_omz.jpg'), 'eng', { detectOrientation: false });
     expect(hwEn.enginePath).toBe('onnx');
-    expect(hwEn.result.wordCount).toBeGreaterThanOrEqual(2);
+    expect(hwEn.result.wordCount).toBeGreaterThanOrEqual(4);
+    expect(hwEn.result.text).toContain('Photo');
+
+    // Single-line Japanese handwriting crop rescued to 0.00% CER via whole-strip fallback + single-line jpn route (Policy 650).
+    const hwJaOnnx = await recognizePageOnnx(readRealworld('handwritten_ja_omz.png'), {
+      modelDir,
+      recognizer: 'cjk',
+      language: 'jpn',
+      detectorMaxSide: 1280,
+      recoverSpaces: false,
+    });
+    expect(hwJaOnnx.text.replace(/\s+/g, '')).toBe('菊池朋子');
+    if (locateLanguageData('jpn') !== undefined) {
+      const hwJa = await recognizePage(readRealworld('handwritten_ja_omz.png'), 'jpn', { detectOrientation: false });
+      expect(hwJa.enginePath).toBe('onnx');
+      expect(hwJa.result.text.replace(/\s+/g, '')).toBe('菊池朋子');
+    }
 
     const clara = await recognizePage(readRealworld('clara_barton_cursive.jpg'), 'eng', { detectOrientation: false });
     expect(clara.enginePath).toBe('onnx');
@@ -944,6 +960,20 @@ describe.skipIf(multilingualModelsMissing)('real-engine handwriting, curved/pers
       detectorMaxSide: 1280,
     });
     expect(curvedSign.text.toLowerCase()).toContain('flavoursofiloilo');
+    expect(curvedSign.text).toContain('BARBECUES');
+    expect(curvedSign.text).toContain('FILIPINO DISHES');
+
+    // Circular red official seal: polar-band circular arc unrolling recovers both the 245-deg top arc and 111-deg bottom arc (Policy 650).
+    const curvedSeal = await recognizePageOnnx(readRealworld('curved_seal.png'), {
+      modelDir,
+      recognizer: 'cjk',
+      language: 'chi_sim',
+      detectorMaxSide: 1280,
+      recoverSpaces: false,
+    });
+    expect(curvedSeal.text).toContain('天津君和缘商贸有限公司');
+    expect(curvedSeal.text).toContain('发票专用章');
+    expect(curvedSeal.text).toContain('5263647368706');
 
     const frSign = await recognizePageOnnx(readRealworld('camera_french_easyocr.jpg'), {
       modelDir,
