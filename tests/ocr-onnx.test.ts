@@ -75,6 +75,7 @@ import {
   decodeHtrCtc,
   HTR_INPUT_HEIGHT,
   HTR_SIDE_PADDING_PX,
+  HTR_WIDTH_ALIGN_PX,
   isEligibleLineForHtr,
   isNeutralLightPaperPage,
   parseHtrCodecJson,
@@ -2237,12 +2238,15 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
     }
     const htrCrop = cropLineForHtr(cropRgb, 200, 80, { cx: 100, cy: 40, width: 120, height: 30, angle: 0 });
     expect(htrCrop.padPx).toBe(HTR_SIDE_PADDING_PX);
-    expect(htrCrop.totalWidth).toBe(htrCrop.contentWidth + 2 * HTR_SIDE_PADDING_PX);
+    expect(htrCrop.totalWidth).toBe(
+      Math.ceil((htrCrop.contentWidth + 2 * HTR_SIDE_PADDING_PX) / HTR_WIDTH_ALIGN_PX) * HTR_WIDTH_ALIGN_PX
+    );
+    expect(htrCrop.totalWidth % HTR_WIDTH_ALIGN_PX).toBe(0);
     expect(htrCrop.data.length).toBe(3 * HTR_INPUT_HEIGHT * htrCrop.totalWidth);
-    // Left and right 16-px margins stay exact 0.0; center ink pixel is strongly positive (> 0.7).
+    // Left and right padding margins stay exact 0.0; center content ink pixel is strongly positive (> 0.7).
     expect(htrCrop.data[48 * htrCrop.totalWidth + 2]).toBe(0);
     expect(htrCrop.data[48 * htrCrop.totalWidth + htrCrop.totalWidth - 2]).toBe(0);
-    expect(htrCrop.data[48 * htrCrop.totalWidth + (htrCrop.totalWidth >> 1)]).toBeGreaterThan(0.7);
+    expect(htrCrop.data[48 * htrCrop.totalWidth + htrCrop.padPx + (htrCrop.contentWidth >> 1)]).toBeGreaterThan(0.7);
 
     // 5. End-to-end lazy-loading, missing-file no-op, printed-page 0-call guard, and rescue + release with mock runtime.
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onnx-htr-test-'));

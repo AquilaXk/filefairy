@@ -32,7 +32,11 @@ export const HTR_INPUT_HEIGHT = 96;
 export const HTR_SIDE_PADDING_PX = 16;
 /** Minimum and maximum unpadded strip content widths fed into `rec-htr.onnx`. */
 export const HTR_MIN_CONTENT_WIDTH = 16;
-export const HTR_MAX_CONTENT_WIDTH = 4096;
+export const HTR_MAX_CONTENT_WIDTH = 2048;
+/** Aligns total padded strip width to 64 px (exact `0.0` right padding) for SIMD conv alignment and ORT CPU arena reuse. */
+export const HTR_WIDTH_ALIGN_PX = 64;
+/** Caps `rec-htr.onnx` intra-op threads at 2: pinned `rec-htr.onnx` has static batch=1 BiLSTM, where >=4 threads thrash sync barriers. */
+export const HTR_MAX_INTRA_OP_THREADS = 2;
 /** Pass-1 `rec-eng.onnx` confidence ceiling below which an eligible line triggers selective HTR rescue. */
 export const HTR_SUSPECT_CONFIDENCE = 0.8;
 /** Minimum horizontal box geometry to skip tiny noise specks and isolated single-character boxes. */
@@ -274,9 +278,10 @@ export function cropLineForHtr(
     Math.max(HTR_MIN_CONTENT_WIDTH, Math.ceil((HTR_INPUT_HEIGHT * box.width) / Math.max(1, box.height)))
   );
   const padPx = HTR_SIDE_PADDING_PX;
-  const totalWidth = contentWidth + 2 * padPx;
+  const minTotalWidth = contentWidth + 2 * padPx;
+  const totalWidth = Math.ceil(minTotalWidth / HTR_WIDTH_ALIGN_PX) * HTR_WIDTH_ALIGN_PX;
   const plane = HTR_INPUT_HEIGHT * totalWidth;
-  // Zero-initialized: side margins `[0, padPx)` and `[padPx + contentWidth, totalWidth)` stay at exact `0.0` (inverted white).
+  // Zero-initialized: left margin `[0, padPx)` and right margin `[padPx + contentWidth, totalWidth)` stay at exact `0.0` (inverted white).
   const data = new Float32Array(3 * plane);
   const cos = Math.cos(box.angle);
   const sin = Math.sin(box.angle);
@@ -357,8 +362,10 @@ export interface DecodeHtrCtcOptions {
   allowedClasses?: Int32Array;
   /** Unpadded content width (px) for accurate word-box coordinate mapping. */
   contentWidth?: number;
-  /** Left/right white padding width (px) included in the model input. */
+  /** Left white padding width (px) included in the model input. */
   padPx?: number;
+  /** Full padded tensor width (px), including any right alignment padding (`totalWidth >= contentWidth + 2 * padPx`). */
+  totalWidth?: number;
 }
 
 /**
@@ -378,8 +385,8 @@ export function decodeHtrCtc(
     options.allowedClasses ?? (mask === codec.latinMask ? codec.latinAllowedClasses : collectAllowedClasses(mask));
   const contentWidth = options.contentWidth ?? steps;
   const padPx = options.padPx ?? 0;
-  const totalWidth = contentWidth + 2 * padPx;
-  const contentSteps = Math.max(1, padPx > 0 ? Math.round((steps * contentWidth) / Math.max(1, totalWidth)) : steps);
+  const totalWidth = Math.max(contentWidth + 2 * padPx, options.totalWidth ?? contentWidth + 2 * padPx);
+  const contentSteps = Math.max(1, padPx > 0 || totalWidth > contentWidth ? Math.round((steps * contentWidth) / Math.max(1, totalWidth)) : steps);
 
   const chars: DecodedLine['chars'] = [];
   let previous = blank;
@@ -499,7 +506,14 @@ export async function rescueCursiveLinesWithHtr(params: HtrRescueParams): Promis
   const inputName = htr.session.inputNames[0];
   let replaced = 0;
 
-  for (const idx of candidates) {
+  // Order candidates by expected strip width ascending so consecutive runs reuse the same 64 px ORT CPU memory arena bucket.
+  const ordered = [...candidates].sort((a, b) => {
+    const wa = boxes[a].width / Math.max(1, boxes[a].height);
+    const wb = boxes[b].width / Math.max(1, boxes[b].height);
+    return wa - wb;
+  });
+
+  for (const idx of ordered) {
     signal?.throwIfAborted();
     const original = lines.get(idx);
     if (!original) continue;
@@ -518,6 +532,7 @@ export async function rescueCursiveLinesWithHtr(params: HtrRescueParams): Promis
       allowedClasses: fullAllowed,
       contentWidth: crop.contentWidth,
       padPx: crop.padPx,
+      totalWidth: crop.totalWidth,
     });
     if (shouldAcceptHtrLine(original, decoded)) {
       lines.set(idx, decoded);

@@ -38,11 +38,22 @@ describe('utility image and media tool options', () => {
     expect(() => parseToolOptions('resize-image', JSON.stringify({ width: 0 }))).toThrow(/between 1 and 32767/);
   });
 
-  it('requires both crop dimensions and ignores extra fit input', () => {
+  it('parses crop dimensions, explicit coordinates, and position while rejecting invalid combinations', () => {
     expect(parseToolOptions('crop-image', JSON.stringify({ crop: { width: 300, height: 200, fit: 'fill' } }))).toEqual({
       crop: { width: 300, height: 200 },
     });
+    expect(parseToolOptions('crop-image', JSON.stringify({ crop: { width: 300, height: 200, left: 10, top: 20 } }))).toEqual({
+      crop: { width: 300, height: 200, left: 10, top: 20 },
+    });
+    expect(parseToolOptions('crop-image', JSON.stringify({ crop: { width: 300, height: 200, position: 'attention' } }))).toEqual({
+      crop: { width: 300, height: 200, position: 'attention' },
+    });
     expect(() => parseToolOptions('crop-image', JSON.stringify({ width: 300 }))).toThrow(/width and a height/);
+    expect(() => parseToolOptions('crop-image', JSON.stringify({ width: 300, height: 200, left: 10 }))).toThrow(/left.*top/);
+    expect(() => parseToolOptions('crop-image', JSON.stringify({ width: 300, height: 200, top: 10 }))).toThrow(/left.*top/);
+    expect(() => parseToolOptions('crop-image', JSON.stringify({ width: 300, height: 200, left: -1, top: 0 }))).toThrow(/between 0/);
+    expect(() => parseToolOptions('crop-image', JSON.stringify({ width: 300, height: 200, left: 0, top: 0, position: 'north' }))).toThrow(/cannot be combined/);
+    expect(() => parseToolOptions('crop-image', JSON.stringify({ width: 300, height: 200, position: 'diagonal' }))).toThrow(/crop\.position/);
   });
 
   it('parses trim boundaries and rejects an inverted numeric range', () => {
@@ -94,7 +105,50 @@ describe('utility image tools run on the image pipeline', () => {
     expect({ width: meta.width, height: meta.height }).toEqual({ width: 4, height: 2 });
   });
 
-  it('removes EXIF metadata from a JPEG', async () => {
+  it('extracts exact explicit left/top coordinates and refuses out-of-bounds rectangles fail-closed', async () => {
+    // 4-quadrant 8x4 PNG: top-left red, top-right green, bottom-left blue, bottom-right yellow
+    const raw = Buffer.alloc(8 * 4 * 3);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 8; x++) {
+        const i = (y * 8 + x) * 3;
+        if (y < 2 && x < 4) { raw[i] = 250; raw[i + 1] = 10; raw[i + 2] = 10; }
+        else if (y < 2) { raw[i] = 10; raw[i + 1] = 250; raw[i + 2] = 10; }
+        else if (x < 4) { raw[i] = 10; raw[i + 1] = 10; raw[i + 2] = 250; }
+        else { raw[i] = 250; raw[i + 1] = 250; raw[i + 2] = 10; }
+      }
+    }
+    const quad = await sharp(raw, { raw: { width: 8, height: 4, channels: 3 } }).png().toBuffer();
+
+    const br = fileOutput(await runWebTool('crop-image', [{ name: 'quad.png', buffer: quad }], {
+      crop: { left: 4, top: 2, width: 4, height: 2 },
+    }));
+    const brRaw = await sharp(br.buffer).raw().toBuffer({ resolveWithObject: true });
+    expect({ width: brRaw.info.width, height: brRaw.info.height }).toEqual({ width: 4, height: 2 });
+    expect([brRaw.data[0], brRaw.data[1], brRaw.data[2]]).toEqual([250, 250, 10]);
+
+    const west = fileOutput(await runWebTool('crop-image', [{ name: 'quad.png', buffer: quad }], {
+      crop: { width: 4, height: 4, position: 'west' },
+    }));
+    const westRaw = await sharp(west.buffer).raw().toBuffer({ resolveWithObject: true });
+    expect({ width: westRaw.info.width, height: westRaw.info.height }).toEqual({ width: 4, height: 4 });
+    expect([westRaw.data[0], westRaw.data[1], westRaw.data[2]]).toEqual([250, 10, 10]);
+
+    const east = fileOutput(await runWebTool('crop-image', [{ name: 'quad.png', buffer: quad }], {
+      crop: { width: 4, height: 4, position: 'east' },
+    }));
+    const eastRaw = await sharp(east.buffer).raw().toBuffer({ resolveWithObject: true });
+    expect({ width: eastRaw.info.width, height: eastRaw.info.height }).toEqual({ width: 4, height: 4 });
+    expect([eastRaw.data[0], eastRaw.data[1], eastRaw.data[2]]).toEqual([10, 250, 10]);
+
+    await expect(
+      runWebTool('crop-image', [{ name: 'quad.png', buffer: quad }], { crop: { left: 5, top: 0, width: 4, height: 2 } })
+    ).rejects.toMatchObject({ name: 'UnsupportedOptionError', message: expect.stringMatching(/exceeds image dimensions/) });
+    await expect(
+      runWebTool('crop-image', [{ name: 'quad.png', buffer: quad }], { crop: { left: 0, top: 3, width: 4, height: 2 } })
+    ).rejects.toMatchObject({ name: 'UnsupportedOptionError', message: expect.stringMatching(/exceeds image dimensions/) });
+  });
+
+  it('removes EXIF metadata from a JPEG and an AVIF', async () => {
     const tagged = await sharp(await samplePng(12, 8))
       .jpeg({ quality: 90 })
       .withExif({ IFD0: { Artist: 'Camera Owner', Copyright: 'Sample' } })
@@ -106,6 +160,18 @@ describe('utility image tools run on the image pipeline', () => {
     const meta = await sharp(output.buffer).metadata();
     expect(meta.exif).toBeUndefined();
     expect({ width: meta.width, height: meta.height }).toEqual({ width: 12, height: 8 });
+
+    const taggedAvif = await sharp(await samplePng(16, 12))
+      .avif({ quality: 60, effort: 0 })
+      .withExif({ IFD0: { Artist: 'AVIF Owner', Copyright: 'AVIF Sample' } })
+      .toBuffer();
+    expect((await sharp(taggedAvif).metadata()).exif).toBeDefined();
+    const avifOut = fileOutput(await runWebTool('remove-exif', [{ name: 'photo.avif', buffer: taggedAvif }], {}));
+    expect(avifOut.filename).toBe('photo-no-exif.avif');
+    expect(avifOut.mimeType).toBe('image/avif');
+    const avifMeta = await sharp(avifOut.buffer).metadata();
+    expect(avifMeta.exif).toBeUndefined();
+    expect({ width: avifMeta.width, height: avifMeta.height }).toEqual({ width: 16, height: 12 });
   });
 });
 

@@ -41,6 +41,21 @@ export interface ConversionOptions {
   width?: number;
   height?: number;
   fit?: 'cover' | 'contain' | 'fill' | 'inside' | 'outside';
+  /** Gravity or strategy used with `fit: 'cover'` (default `'center'`). */
+  position?:
+    | 'center'
+    | 'north'
+    | 'northeast'
+    | 'east'
+    | 'southeast'
+    | 'south'
+    | 'southwest'
+    | 'west'
+    | 'northwest'
+    | 'entropy'
+    | 'attention';
+  /** Explicit crop rectangle in upright (auto-oriented) pixel coordinates. */
+  crop?: { left: number; top: number; width: number; height: number };
   /** Resampling kernel of a resize; downscales of 2x or more also run in linear light. Defaults to lanczos3. */
   kernel?: 'lanczos3' | 'lanczos2' | 'mitchell' | 'cubic' | 'nearest' | 'mks2021';
   stripMetadata?: boolean;

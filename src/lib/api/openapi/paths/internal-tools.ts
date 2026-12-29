@@ -195,11 +195,11 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
   'crop-image': {
     summary: 'Crop an Image (Web Application)',
     operationId: 'toolCropImageInternal',
-    description: `Center-crops one raster image to the requested width and height. Follows the image conversion \`cover\` fit and never crops to an arbitrary offset. ${TOOL_RUN_NOTE}`,
+    description: `Crops one raster image to the requested width and height. Supports optional explicit pixel coordinates (\`left\` and \`top\`) validated fail-closed against image bounds, or \`fit: 'cover'\` gravity/strategy \`position\` (\`center\`, \`north\`, \`northeast\`, \`east\`, \`southeast\`, \`south\`, \`southwest\`, \`west\`, \`northwest\`, \`entropy\`, \`attention\`), defaulting to centered cover crop when omitted. ${TOOL_RUN_NOTE}`,
     files: 'One PNG, JPG, JPEG, WebP, TIFF, BMP, GIF, or AVIF image.',
-    options: 'JSON under `crop` with `width` and `height` in pixels.',
+    options: 'JSON under `crop` with required `width` and `height` in pixels, plus either both `left` and `top` (non-negative pixel offsets) or `position` (`center`, `north`, `northeast`, `east`, `southeast`, `south`, `southwest`, `west`, `northwest`, `entropy`, `attention`).',
     answer: {
-      description: 'The center-cropped image in its source format.',
+      description: 'The cropped image in its source format.',
       mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff', 'image/bmp', 'image/gif', 'image/avif'],
     },
   },
@@ -207,11 +207,11 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
     summary: 'Remove EXIF Metadata from an Image (Web Application)',
     operationId: 'toolRemoveExifInternal',
     description: `Rewrites one raster image without EXIF, XMP, colour profile, or other embedded metadata. Runs the \`convert\` task with \`stripMetadata\`. ${TOOL_RUN_NOTE}`,
-    files: 'One PNG, JPG, JPEG, WebP, TIFF, or TIF image.',
+    files: 'One PNG, JPG, JPEG, WebP, TIFF, TIF, or AVIF image.',
     options: 'No options are required.',
     answer: {
       description: 'The image without embedded metadata in its source format.',
-      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff'],
+      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff', 'image/avif'],
     },
   },
   'trim-video': {

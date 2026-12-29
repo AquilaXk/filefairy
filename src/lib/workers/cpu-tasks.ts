@@ -4,7 +4,8 @@ import type { ParquetDecodeTaskOutcome, ParquetDecodeTaskPayload } from '../conv
 import { encodeFlacStream, type FlacTaskPayload } from '../conversions/flac-encoder';
 import { compressLzma, compressLzma2, type LzmaCompressOptions } from '../conversions/lzma-encoder';
 import { encodeWoff2Container, type Woff2InputTable } from '../conversions/font-woff2';
-import { encodePngBand, type PngBandPayload } from '../conversions/png-photo-bands';
+import { encodePngBand, encodePngRawBand, type PngBandPayload, type PngRawBandPayload } from '../conversions/png-photo-bands';
+import { encodePsdStrip, type PsdStripPayload } from '../conversions/psd-writer';
 import { assemblePng16, filterPng16Scanlines, PNG16_DEFAULT_LEVEL } from '../conversions/png16';
 import { runDemosaicTiles, type DemosaicTilesPayload } from '../conversions/raw-demosaic-tiles';
 import {
@@ -202,6 +203,22 @@ export const CPU_TASK_HANDLERS: Record<string, CpuTaskHandler> = {
     const band = encodePngBand(raw as PngBandPayload);
     const deflate = transferableBytes(band.deflate);
     return { result: { ...band, deflate: deflate.result }, transfer: deflate.transfer };
+  },
+
+  pngBandRaw: (raw): HandlerResult => {
+    const band = encodePngRawBand(raw as PngRawBandPayload);
+    const deflate = transferableBytes(band.deflate);
+    return { result: { ...band, deflate: deflate.result }, transfer: deflate.transfer };
+  },
+
+  psdStrip: (raw): HandlerResult => {
+    const strip = encodePsdStrip(raw as PsdStripPayload);
+    const transfer: ArrayBuffer[] = [];
+    for (const buf of strip.mergedCounts) transfer.push(buf.buffer as ArrayBuffer);
+    for (const buf of strip.mergedRows) transfer.push(buf.buffer as ArrayBuffer);
+    if (strip.layerCounts) for (const buf of strip.layerCounts) if (buf.byteLength > 0) transfer.push(buf.buffer as ArrayBuffer);
+    if (strip.layerRows) for (const buf of strip.layerRows) transfer.push(buf.buffer as ArrayBuffer);
+    return { result: strip, transfer };
   },
 
   bzip2Decode: (raw): HandlerResult => {

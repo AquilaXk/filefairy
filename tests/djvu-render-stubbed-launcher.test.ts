@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 import fs from 'node:fs';
@@ -58,7 +59,9 @@ interface Programs {
 let clock = START_MS;
 let root: string;
 let dir: string;
-beforeEach(() => {
+let standInTiff: Buffer;
+beforeEach(async () => {
+  standInTiff ??= await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 240, g: 240, b: 240 } } }).tiff().toBuffer();
   launch.mockReset();
   clock = START_MS;
   vi.spyOn(Date, 'now').mockImplementation(() => clock);
@@ -90,7 +93,22 @@ function stubPrograms(programs: Programs): void {
     }
     clock += programs.drawMs ?? 0;
     if (programs.drawError) throw programs.drawError;
-    fs.writeFileSync(args.at(-1) ?? '', '%PDF-1.4 stand-in');
+    const outArg = args.at(-1) ?? '';
+    if (args.includes('-eachpage') && outArg.includes('%d')) {
+      const pageArg = args.find((a) => a.startsWith('-page='));
+      const nums: number[] = [];
+      if (pageArg) {
+        for (const part of pageArg.slice('-page='.length).split(',')) {
+          const [s, e] = part.split('-').map(Number);
+          for (let p = s; p <= (e ?? s); p++) nums.push(p);
+        }
+      } else {
+        for (let p = 1; p <= programs.sizes.length; p++) nums.push(p);
+      }
+      for (const p of nums) fs.writeFileSync(outArg.replace('%d', String(p)), standInTiff);
+    } else {
+      fs.writeFileSync(outArg, '%PDF-1.4 stand-in');
+    }
     return { stdout: Buffer.alloc(0) };
   });
 }
@@ -419,7 +437,7 @@ describe('the page count of the PDF', () => {
     expect(countPdfPages).toHaveBeenCalledOnce();
   });
 
-  it('is handed to the PDF tools for a page target, so they do not count the drawn PDF again', async () => {
+  it('is handed to the PDF tools for a PDF-chain page target (eps), while svg and raster targets render directly via ddjvu without PDF handoff', async () => {
     const pages = [PAGES[0], PAGES[1]];
     given({ sizes: pages }, pages.length);
     countPdfPages.mockReset();
@@ -428,7 +446,7 @@ describe('the page count of the PDF', () => {
     await convertDjvu({
       input: singlePage(64, 64),
       src: 'djvu',
-      tgt: 'svg',
+      tgt: 'eps',
       options: { timeoutMs: LONG_JOB_MS },
       originalFilename: 'stubbed.djvu',
       interpreter: path.join(dir, 'ddjvu'),
@@ -440,6 +458,31 @@ describe('the page count of the PDF', () => {
     });
     expect(countPdfPages).toHaveBeenCalledOnce();
     expect(handed?.[KNOWN_PDF_PAGE_COUNT]).toBe(pages.length);
+
+    // Direct render for svg: invokes ddjvu -format=tiff -scale=150 -eachpage with zero PDF page counting or Poppler handoff.
+    launch.mockClear();
+    countPdfPages.mockClear();
+    const convertPdfPages = vi.fn(async () => null);
+    const svgResult = await convertDjvu({
+      input: singlePage(64, 64),
+      src: 'djvu',
+      tgt: 'svg',
+      options: { timeoutMs: LONG_JOB_MS, pages: '2' },
+      originalFilename: 'stubbed.djvu',
+      interpreter: path.join(dir, 'ddjvu'),
+      convertPdfPages,
+      countPdfPages,
+    });
+    expect(countPdfPages).not.toHaveBeenCalled();
+    expect(convertPdfPages).not.toHaveBeenCalled();
+    expect(drawCall()?.[1]).toEqual(expect.arrayContaining(['-format=tiff', '-scale=150', '-eachpage', '-page=2']));
+    expect(svgResult?.engineUsed).toBe('native-djvu');
+    expect(svgResult?.mimeType).toBe('image/svg+xml');
+    expect(svgResult?.filename).toBe('stubbed.svg');
+    const svgText = fs.readFileSync(svgResult!.filePath!, 'utf-8');
+    expect(svgText).toContain('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8">');
+    expect(svgText).toContain('href="data:image/png;base64,');
+    if (svgResult?.filePath) fs.rmSync(svgResult.filePath, { force: true });
   });
 });
 

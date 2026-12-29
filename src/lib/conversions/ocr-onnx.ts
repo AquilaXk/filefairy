@@ -10,6 +10,7 @@ import {
   ONNX_OCR_CLS_FILE,
 } from './ocr-onnx-cls';
 import {
+  HTR_MAX_INTRA_OP_THREADS,
   loadHtrCodecFile,
   ONNX_OCR_HTR_DICT_FILE,
   ONNX_OCR_HTR_FILE,
@@ -1841,7 +1842,12 @@ function htrRecognizerOf(models: LoadedModels): Promise<LoadedHtrRecognizer | nu
   if (!fs.existsSync(modelPath) || !fs.existsSync(dictPath)) return Promise.resolve(null);
   const codec = loadHtrCodecFile(dictPath);
   if (!codec) return Promise.resolve(null);
-  const entry = models.ort.InferenceSession.create(modelPath, models.recognizerOptions)
+  const configuredThreads = Number(models.recognizerOptions.intraOpNumThreads);
+  const htrThreads = Number.isFinite(configuredThreads) && configuredThreads >= 1
+    ? Math.min(HTR_MAX_INTRA_OP_THREADS, configuredThreads)
+    : 1;
+  const htrSessionOptions = { ...models.recognizerOptions, intraOpNumThreads: htrThreads, interOpNumThreads: 1 };
+  const entry = models.ort.InferenceSession.create(modelPath, htrSessionOptions)
     .then((session): LoadedHtrRecognizer => ({ session, codec }))
     .catch(() => null);
   models.htrRecognizer = entry;

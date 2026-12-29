@@ -59,6 +59,19 @@ export const MAX_TOOL_ATTACHMENT_OPTIONS_CHARS = 8 * 1024 * 1024;
 export type MetadataEditScalar = string | string[] | number | null;
 export type MetadataEditsMap = Record<string, MetadataEditScalar>;
 
+export type CropPosition =
+  | 'center'
+  | 'north'
+  | 'northeast'
+  | 'east'
+  | 'southeast'
+  | 'south'
+  | 'southwest'
+  | 'west'
+  | 'northwest'
+  | 'entropy'
+  | 'attention';
+
 /** The tool's own options, as the `options` field of a request carries them. */
 export interface WebToolOptions {
   /** Archive create: the format of the archive. */
@@ -134,7 +147,7 @@ export interface WebToolOptions {
     height?: number;
     fit?: 'cover' | 'contain' | 'fill' | 'inside' | 'outside';
   };
-  crop?: { width?: number; height?: number };
+  crop?: { width?: number; height?: number; left?: number; top?: number; position?: CropPosition };
   trim?: { start?: string | number; end?: string | number };
   extractAudio?: { format?: 'aac' | 'aiff' | 'flac' | 'm4a' | 'mp3' | 'wav' | 'wma' };
   password?: string;

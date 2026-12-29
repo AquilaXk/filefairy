@@ -166,11 +166,11 @@ describe.skipIf(!canDraw)('real DjVu files drawn by ddjvu', () => {
   );
 
   it(
-    'draws a page target at the size of the page: the Hansard PNG is the page of the PDF at 150 dpi',
+    'draws a page target directly at the size of the page: the Hansard PNG is the page at 150 dpi',
     async (ctx) => {
       const { bytes } = await requireRealworldSample(ctx, HANSARD);
       const result = await dispatchConversion(bytes, 'djvu', 'png', {}, HANSARD);
-      expect(result.engineUsed).toBe('native-poppler');
+      expect(result.engineUsed).toBe('native-djvu');
       const meta = await sharp(result.buffer).metadata();
       expect(meta.format).toBe('png');
       expect(Math.abs((meta.width ?? 0) - (612 * IMAGE_DPI) / POINTS_PER_INCH)).toBeLessThanOrEqual(1);

@@ -275,13 +275,13 @@ export async function renderTextWatermarkOverlayPng(
   return sharp(Buffer.from(svg, 'utf-8')).png().toBuffer();
 }
 
-/** Prepares an image watermark overlay buffer (auto-oriented, scaled, rotated, clamped to canvas, opacity-adjusted PNG). */
-export async function prepareImageOverlayPng(
+/** Prepares an image watermark overlay as raw 4-channel RGBA (auto-oriented, scaled, rotated, clamped to canvas, opacity-adjusted). */
+async function prepareImageOverlayRaw(
   overlayBuffer: Buffer,
   canvasWidth: number,
   canvasHeight: number,
   opts: ValidatedWatermarkOptions
-): Promise<{ buffer: Buffer; width: number; height: number }> {
+): Promise<{ data: Buffer; width: number; height: number }> {
   await assertEncodedImageWithinLimit(overlayBuffer);
   const meta = await sharp(overlayBuffer, { failOn: 'error' }).metadata();
   const swapsAxes = (meta.orientation ?? 1) >= 5 && (meta.orientation ?? 1) <= 8;
@@ -307,12 +307,23 @@ export async function prepareImageOverlayPng(
       data[i] = Math.round(data[i] * opts.opacity);
     }
   }
-  const png = await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
-  return { buffer: png, width: info.width, height: info.height };
+  return { data, width: info.width, height: info.height };
+}
+
+/** Prepares an image watermark overlay buffer (auto-oriented, scaled, rotated, clamped to canvas, opacity-adjusted PNG). */
+export async function prepareImageOverlayPng(
+  overlayBuffer: Buffer,
+  canvasWidth: number,
+  canvasHeight: number,
+  opts: ValidatedWatermarkOptions
+): Promise<{ buffer: Buffer; width: number; height: number }> {
+  const { data, width, height } = await prepareImageOverlayRaw(overlayBuffer, canvasWidth, canvasHeight, opts);
+  const png = await sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  return { buffer: png, width, height };
 }
 
 function buildTiledImageComposites(
-  prepared: { buffer: Buffer; width: number; height: number },
+  prepared: { data: Buffer; width: number; height: number },
   canvasWidth: number,
   canvasHeight: number
 ): OverlayOptions[] {
@@ -328,13 +339,14 @@ function buildTiledImageComposites(
     cols = Math.ceil(canvasWidth / stepX);
     rows = Math.ceil(canvasHeight / stepY);
   }
+  const rawSpec = { width: prepared.width, height: prepared.height, channels: 4 as const };
   for (let r = 0; r < rows && composites.length < MAX_IMAGE_TILES; r++) {
     const top = r * stepY;
     if (top >= canvasHeight) break;
     for (let c = 0; c < cols && composites.length < MAX_IMAGE_TILES; c++) {
       const left = c * stepX;
       if (left >= canvasWidth) break;
-      composites.push({ input: prepared.buffer, top, left });
+      composites.push({ input: prepared.data, raw: rawSpec, top, left });
     }
   }
   return composites;
@@ -347,7 +359,7 @@ export async function renderTiledImageOverlayPng(
   canvasHeight: number,
   opts: ValidatedWatermarkOptions
 ): Promise<Buffer> {
-  const prepared = await prepareImageOverlayPng(overlayBuffer, canvasWidth, canvasHeight, opts);
+  const prepared = await prepareImageOverlayRaw(overlayBuffer, canvasWidth, canvasHeight, opts);
   const tiles = buildTiledImageComposites(prepared, canvasWidth, canvasHeight);
   return sharp({
     create: { width: canvasWidth, height: canvasHeight, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
@@ -423,12 +435,17 @@ export async function applyImageWatermark(
       const svg = buildTextWatermarkSvg(width, height, validated);
       composites.push({ input: Buffer.from(svg, 'utf-8'), top: 0, left: 0 });
     } else {
-      const prepared = await prepareImageOverlayPng(validated.imageBuffer!, width, height, validated);
+      const prepared = await prepareImageOverlayRaw(validated.imageBuffer!, width, height, validated);
       if (validated.position === 'tile') {
         composites.push(...buildTiledImageComposites(prepared, width, height));
       } else {
         const { left, top } = overlayCoordinates(validated.position, width, height, prepared.width, prepared.height);
-        composites.push({ input: prepared.buffer, top, left });
+        composites.push({
+          input: prepared.data,
+          raw: { width: prepared.width, height: prepared.height, channels: 4 },
+          top,
+          left,
+        });
       }
     }
 

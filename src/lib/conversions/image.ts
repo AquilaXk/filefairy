@@ -7,7 +7,8 @@ import { encodePostscript } from './image-postscript';
 import { assertAnimationBudget, assertOutputPixels, outputSideOf } from './image-limits';
 import { flattenColour, isNeutralColour, letterboxColour, OPAQUE_IMAGE_TARGETS, parseBackground, staysGrey, type RgbColour } from './image-background';
 import { buildTiffOptions } from './image-tiff-options';
-import { assertPsdTargetDimensions, encodePsd, type PsdChannels } from './psd-writer';
+import { assertPsdTargetDimensions, encodePsd, encodePsdStreamed, type PsdChannels } from './psd-writer';
+import { probeUncompressedSingleStripTiff, sharpInput, withUncompressedTiffRowReader, type UncompressedTiffLayout } from './picture-file';
 import { decodeBmp, encodeBmp8 } from './bmp';
 import { encodeJpegFromPipeline } from './image-jpeg-pipeline';
 import { buildJpegPdf, planJpegPassthrough } from './pdf-jpeg-passthrough';
@@ -111,7 +112,7 @@ import { RAW_CAMERA_FORMATS } from './raw-formats';
 import { withImageOperationDeadline, boundSharp } from './image-operation-deadline';
 import { demosaicAhdBayerCfa, demosaicAmazeBayerCfa } from './raw-demosaic';
 import { encode16BitPngAsync } from './png16';
-import { writePhotoPng16 } from './png-photo-bands';
+import { writePhotoPng16, writePhotoPng16Streamed } from './png-photo-bands';
 import { compressesPng, DEFAULT_DENSITY_PPI, keepSourceBlocks, keepsSourceBlocks, openWithoutSrgbProfile, SOURCE_BLOCK_TARGETS } from './image-source-blocks';
 import { CPU_POOL_MIN_BYTES } from '../workers/cpu-pool';
 import {
@@ -362,9 +363,23 @@ function requestedResizeOf(options: ConversionOptions): PageResize | null {
   return { width, height, fit: options.fit || 'contain' };
 }
 
-/** Whether the request resizes the picture or flattens it onto a background, so that the encoder would not read the source's own pixels. */
+const VALID_CROP_POSITIONS: ReadonlySet<string> = new Set([
+  'center',
+  'north',
+  'northeast',
+  'east',
+  'southeast',
+  'south',
+  'southwest',
+  'west',
+  'northwest',
+  'entropy',
+  'attention',
+]);
+
+/** Whether the request resizes, crops, or flattens the picture onto a background, so that the encoder would not read the source's own pixels. */
 function changesSourcePixels(options: ConversionOptions, background: unknown): boolean {
-  return requestedResizeOf(options) !== null || background !== undefined;
+  return requestedResizeOf(options) !== null || options.crop !== undefined || background !== undefined;
 }
 
 /**
@@ -379,13 +394,52 @@ function resizeOptionsOf(
   const requested = requestedResizeOf(options);
   if (!requested) return null;
   if (requested.width !== undefined && requested.height !== undefined) assertOutputPixels(requested.width, requested.height);
+  let position: ResizeOptions['position'];
+  if (options.position !== undefined) {
+    if (typeof options.position !== 'string' || !VALID_CROP_POSITIONS.has(options.position)) {
+      throw new UnsupportedOptionError(`Unsupported crop position "${String(options.position)}".`);
+    }
+    position = options.position;
+  }
   return {
     width: requested.width,
     height: requested.height,
     fit: requested.fit,
+    ...(position !== undefined ? { position } : {}),
     kernel: resolveKernel(options),
     background: letterboxColour(background, isOpaqueTarget),
   };
+}
+
+async function applyCropToPipeline(
+  pipeline: Sharp,
+  crop: NonNullable<ConversionOptions['crop']>,
+  frameSelection: FrameSelection | undefined
+): Promise<Sharp> {
+  const { left, top, width, height } = crop;
+  if (
+    !Number.isInteger(left) || !Number.isInteger(top) || !Number.isInteger(width) || !Number.isInteger(height) ||
+    left < 0 || top < 0 || width < 1 || height < 1
+  ) {
+    throw new UnsupportedOptionError('Crop coordinates must be non-negative integers with positive width and height.');
+  }
+  assertOutputPixels(width, height);
+  if (frameSelection?.keepsAnimation) {
+    throw new UnsupportedOptionError('Explicit coordinate crop (left/top) is not supported for animated multi-frame images.');
+  }
+  const source = await metadataOf(pipeline);
+  const swapsSides = (source.orientation ?? 1) >= FIRST_QUARTER_TURN_ORIENTATION;
+  const sourceWidth = (swapsSides ? source.height : source.width) ?? 0;
+  const sourceHeight = (swapsSides ? source.width : source.height) ?? 0;
+  if (sourceWidth <= 0 || sourceHeight <= 0) {
+    throw new ConversionFailedError('Cannot crop image: source dimensions could not be determined.');
+  }
+  if (left + width > sourceWidth || top + height > sourceHeight) {
+    throw new UnsupportedOptionError(
+      `Crop region (${left},${top} ${width}x${height}) exceeds image dimensions (${sourceWidth}x${sourceHeight}).`
+    );
+  }
+  return pipeline.extract({ left, top, width, height });
 }
 
 /** File extension of a target format's output (Ultra HDR is a JPEG). */
@@ -446,11 +500,35 @@ const DEEP_PNG_COMPRESSION_LEVEL = 6;
 const STORED_DEFLATE_LEVEL = 0;
 
 /**
- * Largest 16-bit picture, in bytes of samples, that is written in bands on pool threads: the stored copy, the shared scanlines,
- * the filtered bands and the compressed bands are alive together, about four times the samples (24 megapixels of RGB take 0.6 GB).
- * A larger picture goes to the general encoder, which holds the samples once.
+ * Largest 16-bit picture (in sample bytes) encoded via in-memory `writePhotoPng16`; larger pictures stream horizontal
+ * bands in bounded waves (`writePhotoPng16Streamed`) up to `PHOTO_BANDS_STREAM_MAX_BYTES` so peak RSS stays bounded.
  */
 const PHOTO_BANDS_MAX_BYTES = 150_000_000;
+const PHOTO_BANDS_STREAM_MAX_BYTES = 600_000_000;
+
+function directUncompressedTiffLayout(
+  activeBuffer: Buffer,
+  meta: Metadata | undefined,
+  options: ConversionOptions,
+  resizeOptions: ResizeOptions | null | undefined,
+  expectedBits: 8 | 16
+): UncompressedTiffLayout | null {
+  const filePath = sharpInput(activeBuffer);
+  if (
+    typeof filePath !== 'string' ||
+    meta?.format !== 'tiff' ||
+    resizeOptions != null ||
+    options.crop !== undefined ||
+    options.background !== undefined ||
+    (meta.orientation ?? 1) >= FIRST_QUARTER_TURN_ORIENTATION
+  ) {
+    return null;
+  }
+  const layout = probeUncompressedSingleStripTiff(filePath);
+  if (!layout || layout.bitsPerSample !== expectedBits) return null;
+  if (layout.width !== meta.width || layout.height !== meta.height || layout.channels !== meta.channels) return null;
+  return layout;
+}
 
 /** Bytes of the 16-bit pixels of a decoded picture, from its metadata (0 when its size is not known). */
 function deepPixelBytes(meta: Metadata | undefined): number {
@@ -462,18 +540,53 @@ const PROFILE_PRESERVING_SPACES: ReadonlySet<string> = new Set(['srgb', 'rgb16']
 
 /**
  * Renders the pipeline as a flat PSD: 16-bit sources stay 16-bit, alpha stays alpha, an RGB source's ICC profile
- * and density are written as image resources unless metadata is stripped. The size limit is checked from the
- * header (after the requested resize) before the picture is decoded.
+ * and density are written as image resources unless metadata is stripped. Large pictures stream horizontal strips
+ * across CPU pool workers to keep both latency and peak memory bounded.
  */
-async function encodePsdFromPipeline(pipeline: Sharp, options: ConversionOptions): Promise<Buffer> {
+async function encodePsdFromPipeline(
+  pipeline: Sharp,
+  options: ConversionOptions,
+  activeBuffer: Buffer,
+  resizeOptions: ResizeOptions | null | undefined
+): Promise<Buffer> {
   const source = await metadataOf(pipeline);
   const sixteenBit = source.depth === SHARP_SIXTEEN_BIT_DEPTH;
+  const depth = sixteenBit ? 16 : 8;
   if (source.width !== undefined && source.height !== undefined) {
     const swapsSides = (source.orientation ?? 1) >= FIRST_QUARTER_TURN_ORIENTATION;
     const upright = swapsSides ? { width: source.height, height: source.width } : { width: source.width, height: source.height };
     const target = resizedDimensions(upright.width, upright.height, options);
-    assertPsdTargetDimensions(target.width, target.height, source.hasAlpha ? 4 : 3, sixteenBit ? 16 : 8);
+    assertPsdTargetDimensions(target.width, target.height, source.hasAlpha ? 4 : 3, depth);
   }
+  const keepsProfile = options.stripMetadata !== true && source.icc !== undefined && PROFILE_PRESERVING_SPACES.has(source.space ?? '');
+  const icc = keepsProfile ? source.icc : undefined;
+  const densityPpi = options.stripMetadata === true ? undefined : source.density;
+
+  const tiffLayout = directUncompressedTiffLayout(activeBuffer, source, options, resizeOptions, depth);
+  if (
+    tiffLayout !== null &&
+    (tiffLayout.channels === RGB_CHANNEL_COUNT || tiffLayout.channels === RGB_CHANNEL_COUNT + 1)
+  ) {
+    const channels = tiffLayout.channels as PsdChannels;
+    const rawBytes = tiffLayout.height * tiffLayout.rowBytes;
+    if (rawBytes >= CPU_POOL_MIN_BYTES) {
+      return withUncompressedTiffRowReader(tiffLayout, (readStrip) =>
+        encodePsdStreamed(
+          {
+            width: tiffLayout.width,
+            height: tiffLayout.height,
+            channels,
+            depth,
+            icc,
+            densityPpi,
+            readStrip,
+          },
+          { signal: options.signal }
+        )
+      );
+    }
+  }
+
   const { data, info } = await pipeline
     .toColourspace(sixteenBit ? 'rgb16' : 'srgb')
     .raw({ depth: sixteenBit ? 'ushort' : 'uchar' })
@@ -481,15 +594,30 @@ async function encodePsdFromPipeline(pipeline: Sharp, options: ConversionOptions
   if (info.channels !== RGB_CHANNEL_COUNT && info.channels !== RGB_CHANNEL_COUNT + 1) {
     throw new ConversionFailedError(`PSD encoding needs RGB or RGBA pixels; the picture decoded to ${info.channels} channels.`);
   }
-  const keepsProfile = options.stripMetadata !== true && source.icc !== undefined && PROFILE_PRESERVING_SPACES.has(source.space ?? '');
+  const channels = info.channels as PsdChannels;
+  if (data.byteLength >= CPU_POOL_MIN_BYTES) {
+    const rowBytes = info.width * channels * (depth / 8);
+    return encodePsdStreamed(
+      {
+        width: info.width,
+        height: info.height,
+        channels,
+        depth,
+        icc,
+        densityPpi,
+        readStrip: async (top, rows) => data.subarray(top * rowBytes, (top + rows) * rowBytes),
+      },
+      { signal: options.signal }
+    );
+  }
   return encodePsd({
     width: info.width,
     height: info.height,
-    channels: info.channels as PsdChannels,
-    depth: sixteenBit ? 16 : 8,
+    channels,
+    depth,
     samples: data,
-    icc: keepsProfile ? source.icc : undefined,
-    densityPpi: options.stripMetadata === true ? undefined : source.density,
+    icc,
+    densityPpi,
   });
 }
 
@@ -994,13 +1122,47 @@ async function encodePngTarget(ctx: ImageEncodeContext): Promise<Buffer> {
     }
   } else {
     let photoPng: Buffer | null = null;
-    if (deepColourspace && content === 'photo' && deepPixelBytes(inputMeta) >= CPU_POOL_MIN_BYTES && deepPixelBytes(inputMeta) <= PHOTO_BANDS_MAX_BYTES) {
+    const pixelBytes = deepPixelBytes(inputMeta);
+    if (deepColourspace && content === 'photo' && pixelBytes >= CPU_POOL_MIN_BYTES && pixelBytes <= PHOTO_BANDS_STREAM_MAX_BYTES) {
       const raster = pipeline.toColourspace(deepColourspace);
-      const [{ data, info }, template] = await Promise.all([
-        raster.clone().raw({ depth: 'ushort' }).toBuffer({ resolveWithObject: true }),
-        raster.clone().extract({ left: 0, top: 0, width: 1, height: 1 }).png({ compressionLevel: STORED_DEFLATE_LEVEL }).toBuffer(),
-      ]);
-      photoPng = await writePhotoPng16({ samples: data, width: info.width, height: info.height, channels: info.channels, template });
+      const tiffLayout = directUncompressedTiffLayout(ctx.activeBuffer, inputMeta, options, ctx.resizeOptions, 16);
+      if (tiffLayout !== null) {
+        const template = await raster.clone().extract({ left: 0, top: 0, width: 1, height: 1 }).png({ compressionLevel: STORED_DEFLATE_LEVEL }).toBuffer();
+        photoPng = await withUncompressedTiffRowReader(tiffLayout, (readRows) =>
+          writePhotoPng16Streamed(
+            {
+              width: tiffLayout.width,
+              height: tiffLayout.height,
+              channels: tiffLayout.channels,
+              template,
+              readRows,
+            },
+            { signal: options.signal }
+          )
+        );
+      } else if (pixelBytes <= PHOTO_BANDS_MAX_BYTES) {
+        const [{ data, info }, template] = await Promise.all([
+          raster.clone().raw({ depth: 'ushort' }).toBuffer({ resolveWithObject: true }),
+          raster.clone().extract({ left: 0, top: 0, width: 1, height: 1 }).png({ compressionLevel: STORED_DEFLATE_LEVEL }).toBuffer(),
+        ]);
+        photoPng = await writePhotoPng16({ samples: data, width: info.width, height: info.height, channels: info.channels, template }, { signal: options.signal });
+      } else {
+        const [{ data, info }, template] = await Promise.all([
+          raster.clone().raw({ depth: 'ushort' }).toBuffer({ resolveWithObject: true }),
+          raster.clone().extract({ left: 0, top: 0, width: 1, height: 1 }).png({ compressionLevel: STORED_DEFLATE_LEVEL }).toBuffer(),
+        ]);
+        const rowBytes = info.width * info.channels * 2;
+        photoPng = await writePhotoPng16Streamed(
+          {
+            width: info.width,
+            height: info.height,
+            channels: info.channels,
+            template,
+            readRows: async (top, rows) => Buffer.from(data.subarray(top * rowBytes, (top + rows) * rowBytes)),
+          },
+          { signal: options.signal }
+        );
+      }
     }
     if (photoPng) {
       outputBuffer = photoPng;
@@ -1171,7 +1333,7 @@ async function encodeImageTarget(ctx: ImageEncodeContext): Promise<{ outputBuffe
       return { outputBuffer: encodeIcns(pngBuf), mimeType: 'image/x-icns' };
     }
     case 'psd':
-      return { outputBuffer: await encodePsdFromPipeline(pipeline, options), mimeType: 'image/vnd.adobe.photoshop' };
+      return { outputBuffer: await encodePsdFromPipeline(pipeline, options, ctx.activeBuffer, ctx.resizeOptions), mimeType: 'image/vnd.adobe.photoshop' };
     case 'eps':
     case 'ps':
       return { outputBuffer: await encodePostscriptTarget(ctx), mimeType: 'application/postscript' };
@@ -1224,6 +1386,9 @@ async function prepareImagePipelineForEncode(params: {
   const { content, pendingContent } = await resolveImageContentClass(pipeline, deepPipeline, loaded.decoded, fmt, shouldClassify);
 
   let reducesInLinearLight = false;
+  if (options.crop !== undefined) {
+    pipeline = await applyCropToPipeline(pipeline, options.crop, loaded.frameSelection);
+  }
   const resizeOptions = resizeOptionsOf(options, background, isOpaqueTarget);
   if (resizeOptions) {
     const resized = await applyResizeToPipeline(pipeline, resizeOptions, loaded.frameSelection);

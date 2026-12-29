@@ -36,7 +36,7 @@ import {
   type PdfSignOptions,
   type PdfWatermarkOptions,
 } from '../types';
-import { MAX_TOOL_OUTPUT_BYTES, type MetadataEditsMap, type WebToolOptions } from './tool-names';
+import { MAX_TOOL_OUTPUT_BYTES, type CropPosition, type MetadataEditsMap, type WebToolOptions } from './tool-names';
 
 export const MEDIA_PACKAGE_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
   'mp4',
@@ -68,7 +68,7 @@ export const IMAGE_UTILITY_EXTENSIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Picture containers whose EXIF and other embedded metadata the remove-metadata tool strips. */
-export const REMOVE_EXIF_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'webp', 'tiff', 'tif']);
+export const REMOVE_EXIF_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'webp', 'tiff', 'tif', 'avif']);
 
 export const TRIM_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'flv', 'wmv']);
 const X26X_TRIM_CONTAINERS: ReadonlySet<string> = new Set(['mp4', 'mov', 'mkv', 'm4v']);
@@ -81,6 +81,19 @@ export const EXTRACT_AUDIO_FORMATS: ReadonlySet<string> = new Set(['aac', 'aiff'
 
 const MAX_IMAGE_TOOL_SIDE = 32_767;
 const VALID_RESIZE_FITS: ReadonlySet<string> = new Set(['cover', 'contain', 'fill', 'inside', 'outside']);
+const VALID_CROP_POSITIONS: ReadonlySet<string> = new Set([
+  'center',
+  'north',
+  'northeast',
+  'east',
+  'southeast',
+  'south',
+  'southwest',
+  'west',
+  'northwest',
+  'entropy',
+  'attention',
+]);
 const RESIZE_FIT_ALIASES: Readonly<Record<string, 'cover' | 'contain' | 'fill' | 'inside' | 'outside'>> = {
   max: 'inside',
   crop: 'cover',
@@ -883,13 +896,45 @@ export function resizeImageOptionsOf(target: Record<string, unknown>, refuse: Re
   return { resize: { ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}), fit } };
 }
 
+function parseToolImageOffset(value: unknown, label: string, refuse: RefuseOptionsFn): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_IMAGE_TOOL_SIDE) {
+    refuse(`"${label}" must be an integer between 0 and ${MAX_IMAGE_TOOL_SIDE}.`);
+  }
+  return value;
+}
+
+function parseCropPosition(value: unknown, refuse: RefuseOptionsFn): CropPosition | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (typeof value !== 'string' || !VALID_CROP_POSITIONS.has(value)) {
+    refuse(`"crop.position" must be one of ${[...VALID_CROP_POSITIONS].join(', ')}.`);
+  }
+  return value as CropPosition;
+}
+
 export function cropImageOptionsOf(target: Record<string, unknown>, refuse: RefuseOptionsFn): WebToolOptions {
   const width = parseToolImageSide(target.width, 'crop.width', refuse);
   const height = parseToolImageSide(target.height, 'crop.height', refuse);
   if (width === undefined || height === undefined) {
     refuse('Provide both a width and a height to crop the image.');
   }
-  return { crop: { width, height } };
+  const left = parseToolImageOffset(target.left, 'crop.left', refuse);
+  const top = parseToolImageOffset(target.top, 'crop.top', refuse);
+  if ((left !== undefined) !== (top !== undefined)) {
+    refuse('Provide both "crop.left" and "crop.top" for explicit region cropping.');
+  }
+  const position = parseCropPosition(target.position, refuse);
+  if (left !== undefined && position !== undefined) {
+    refuse('"crop.position" cannot be combined with explicit "crop.left" and "crop.top" coordinates.');
+  }
+  return {
+    crop: {
+      width,
+      height,
+      ...(left !== undefined && top !== undefined ? { left, top } : {}),
+      ...(position !== undefined ? { position } : {}),
+    },
+  };
 }
 
 function parseTrimBoundary(value: unknown, label: string, refuse: RefuseOptionsFn): string | number | undefined {
@@ -995,11 +1040,20 @@ export async function runCropImageTool(
   const base = path.parse(filename).name || 'image';
   const crop = options.crop;
   if (!crop?.width || !crop.height) throw new Error('Crop dimensions are required.');
+  const conversionOptions: ConversionOptions =
+    crop.left !== undefined && crop.top !== undefined
+      ? { crop: { left: crop.left, top: crop.top, width: crop.width, height: crop.height } }
+      : {
+          width: crop.width,
+          height: crop.height,
+          fit: 'cover',
+          ...(crop.position !== undefined ? { position: crop.position } : {}),
+        };
   const outBuf = await convertToolBuffer(
     buffer,
     srcExt,
     canonicalFormat(srcExt),
-    { width: crop.width, height: crop.height, fit: 'cover' },
+    conversionOptions,
     `${base}-cropped.${srcExt}`,
     signal
   );

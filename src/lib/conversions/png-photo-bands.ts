@@ -67,6 +67,18 @@ export interface PngBandPayload extends PngBandLayout {
   endRow: number;
 }
 
+/** What a pool thread is asked to do for a streamed band: filter and compress tight big-endian rows (with optional 1-row overlap above). */
+export interface PngRawBandPayload {
+  rowBytes: number;
+  bytesPerPixel: number;
+  filter: number;
+  /** Tight big-endian pixel rows (`(rowCount + (hasAboveRow ? 1 : 0)) * rowBytes`), no leading filter bytes. */
+  rawRows: Uint8Array;
+  hasAboveRow: boolean;
+  rowCount: number;
+  isLastBand: boolean;
+}
+
 export interface PngBandResult {
   /** A raw deflate segment of the filtered rows: a sync flush at its end, and the final block for the last band. */
   deflate: Uint8Array;
@@ -171,6 +183,75 @@ function chooseFilter(layout: PngBandLayout, scanlines: Uint8Array): number {
   return best;
 }
 
+/**
+ * Filters `rowCount` tight big-endian rows (stride `rowBytes`, no leading filter bytes) with `filter`.
+ * When `hasAboveRow` is true, row 0 of `rawRows` is the previous row above the band and rows `1..rowCount` are filtered.
+ */
+export function filterRawRows(
+  rowBytes: number,
+  bytesPerPixel: number,
+  rawRows: Uint8Array,
+  hasAboveRow: boolean,
+  rowCount: number,
+  filter: number
+): Uint8Array {
+  const stride = rowBytes + 1;
+  const out = new Uint8Array(rowCount * stride);
+  const zeroRow = new Uint8Array(rowBytes);
+  const bpp = bytesPerPixel;
+  for (let i = 0; i < rowCount; i++) {
+    const srcRow = (hasAboveRow ? i + 1 : i) * rowBytes;
+    const hasPrev = hasAboveRow || i > 0;
+    const prev = hasPrev ? rawRows : zeroRow;
+    const above = hasPrev ? srcRow - rowBytes : 0;
+    const target = i * stride;
+    out[target] = filter;
+    const o = target + 1;
+    switch (filter) {
+      case FILTER_NONE:
+        out.set(rawRows.subarray(srcRow, srcRow + rowBytes), o);
+        break;
+      case FILTER_SUB:
+        for (let x = 0; x < bpp; x++) out[o + x] = rawRows[srcRow + x];
+        for (let x = bpp; x < rowBytes; x++) out[o + x] = rawRows[srcRow + x] - rawRows[srcRow + x - bpp];
+        break;
+      case FILTER_UP:
+        for (let x = 0; x < rowBytes; x++) out[o + x] = rawRows[srcRow + x] - prev[above + x];
+        break;
+      case FILTER_AVERAGE:
+        for (let x = 0; x < bpp; x++) out[o + x] = rawRows[srcRow + x] - (prev[above + x] >> 1);
+        for (let x = bpp; x < rowBytes; x++) out[o + x] = rawRows[srcRow + x] - ((rawRows[srcRow + x - bpp] + prev[above + x]) >> 1);
+        break;
+      case FILTER_PAETH:
+        for (let x = 0; x < bpp; x++) out[o + x] = rawRows[srcRow + x] - prev[above + x];
+        for (let x = bpp; x < rowBytes; x++) {
+          out[o + x] = rawRows[srcRow + x] - paethPredictor(rawRows[srcRow + x - bpp], prev[above + x], prev[above + x - bpp]);
+        }
+        break;
+      default:
+        throw png16Failure(`filter type ${filter} does not exist`);
+    }
+  }
+  return out;
+}
+
+/** The task of one pool thread for a streamed band: filter tight big-endian rows and compress as a deflate segment. */
+export function encodePngRawBand(payload: PngRawBandPayload): PngBandResult {
+  const filtered = filterRawRows(
+    payload.rowBytes,
+    payload.bytesPerPixel,
+    payload.rawRows,
+    payload.hasAboveRow,
+    payload.rowCount,
+    payload.filter
+  );
+  const deflate = zlib.deflateRawSync(filtered, {
+    strategy: zlib.constants.Z_RLE,
+    finishFlush: payload.isLastBand ? zlib.constants.Z_FINISH : zlib.constants.Z_SYNC_FLUSH,
+  });
+  return { deflate, adler: adler32(filtered), filteredBytes: filtered.length };
+}
+
 /** The task of one pool thread: filter a band, compress it as a segment of the shared deflate stream. */
 export function encodePngBand(payload: PngBandPayload): PngBandResult {
   const filtered = filterBand(payload, payload.scanlines, payload.firstRow, payload.endRow, payload.filter);
@@ -257,6 +338,222 @@ export interface PhotoPng16Input {
   template: Uint8Array;
 }
 
+export interface StreamedPhotoPng16Input {
+  width: number;
+  height: number;
+  /** 1 (grey), 2 (grey and alpha), 3 (RGB) or 4 (RGB and alpha). */
+  channels: number;
+  /** A PNG written by the same pipeline: its chunks other than IHDR, IDAT and IEND are the chunks of the result, in their places. */
+  template: Uint8Array;
+  /** Reads `rowCount` contiguous 16-bit native-endian rows starting at `firstRow` (`rowCount * width * channels * 2` bytes). */
+  readRows: (firstRow: number, rowCount: number) => Promise<Buffer>;
+}
+
+const MAX_STREAM_WAVE_CONCURRENCY = 4;
+
+function validateHeaderAndTemplate(width: number, height: number, channels: number, template: Uint8Array): { colourType: number; layout: PngBandLayout; chunks: PngChunk[] } {
+  const colourType = COLOUR_TYPE_OF_CHANNELS[channels];
+  if (colourType === undefined) throw png16Failure(`${channels} channels are not a greyscale, grey-alpha, RGB or RGBA picture`);
+  const bytesPerPixel = channels * BYTES_PER_SAMPLE;
+  const layout: PngBandLayout = { rowBytes: width * bytesPerPixel, bytesPerPixel, height };
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+    throw png16Failure(`the samples do not make a ${width} x ${height} picture of ${channels} channels`);
+  }
+  const chunks = readChunks(template);
+  const templateHeader = chunks[0];
+  if (
+    templateHeader?.type !== 'IHDR' ||
+    templateHeader.data.length !== IHDR_BYTES ||
+    templateHeader.data[IHDR_DEPTH_OFFSET] !== SIXTEEN_BITS ||
+    templateHeader.data[IHDR_COLOUR_TYPE_OFFSET] !== colourType ||
+    templateHeader.data[IHDR_INTERLACE_OFFSET] !== 0
+  ) {
+    throw png16Failure('the template is not a non-interlaced 16-bit PNG of the same colour type as the samples');
+  }
+  return { colourType, layout, chunks };
+}
+
+function writeChunkInto(out: Buffer, offset: number, type: string, parts: readonly Uint8Array[]): number {
+  let length = 0;
+  for (const part of parts) length += part.length;
+  out.writeUInt32BE(length, offset);
+  out.write(type, offset + CHUNK_TYPE_OFFSET, 'latin1');
+  let at = offset + CHUNK_DATA_OFFSET;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  out.writeUInt32BE(zlib.crc32(out.subarray(offset + CHUNK_TYPE_OFFSET, at)), at);
+  return at + ADLER_BYTES;
+}
+
+function assembleBandPng16(
+  width: number,
+  height: number,
+  colourType: number,
+  template: Uint8Array,
+  chunks: readonly PngChunk[],
+  results: readonly PngBandResult[]
+): Buffer {
+  let adler = results[0].adler;
+  for (const result of results.slice(1)) adler = combineAdler32(adler, result.adler, result.filteredBytes);
+  const trailer = new Uint8Array(ADLER_BYTES);
+  new DataView(trailer.buffer).setUint32(0, adler);
+
+  const header = Buffer.alloc(IHDR_BYTES);
+  header.writeUInt32BE(width, IHDR_WIDTH_OFFSET);
+  header.writeUInt32BE(height, IHDR_HEIGHT_OFFSET);
+  header[IHDR_DEPTH_OFFSET] = SIXTEEN_BITS;
+  header[IHDR_COLOUR_TYPE_OFFSET] = colourType;
+
+  // Pre-compute exact byte length and write directly into one output buffer to avoid duplicating every IDAT chunk.
+  let totalBytes = PNG_SIGNATURE_BYTES + CHUNK_OVERHEAD_BYTES + IHDR_BYTES;
+  let placed = false;
+  for (const chunk of chunks.slice(1)) {
+    if (chunk.type !== IDAT) {
+      totalBytes += chunk.bytes.length;
+      continue;
+    }
+    if (placed) continue;
+    placed = true;
+    results.forEach((result, index) => {
+      const extra = (index === 0 ? ZLIB_HEADER.length : 0) + (index === results.length - 1 ? trailer.length : 0);
+      totalBytes += CHUNK_OVERHEAD_BYTES + result.deflate.byteLength + extra;
+    });
+  }
+  if (!placed) throw png16Failure('the template has no pixel data chunk to take the place of');
+
+  const out = Buffer.allocUnsafe(totalBytes);
+  out.set(template.subarray(0, PNG_SIGNATURE_BYTES), 0);
+  let cursor = writeChunkInto(out, PNG_SIGNATURE_BYTES, 'IHDR', [header]);
+  let wroteIdat = false;
+  for (const chunk of chunks.slice(1)) {
+    if (chunk.type !== IDAT) {
+      out.set(chunk.bytes, cursor);
+      cursor += chunk.bytes.length;
+      continue;
+    }
+    if (wroteIdat) continue;
+    wroteIdat = true;
+    results.forEach((result, index) => {
+      const parts: Uint8Array[] = [];
+      if (index === 0) parts.push(ZLIB_HEADER);
+      parts.push(result.deflate);
+      if (index === results.length - 1) parts.push(trailer);
+      cursor = writeChunkInto(out, cursor, IDAT, parts);
+    });
+  }
+  return out;
+}
+
+function ownedUint8Array(buf: Buffer): Uint8Array {
+  if (buf.byteOffset === 0 && buf.byteLength === buf.buffer.byteLength && buf.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(buf.buffer, 0, buf.byteLength);
+  }
+  const copy = new Uint8Array(buf.byteLength);
+  copy.set(buf);
+  return copy;
+}
+
+/**
+ * Memory-bounded parallel 16-bit photographic PNG writer: probes three tiny windows to choose the filter and verify
+ * noise dominance, then streams horizontal bands in bounded concurrent waves to pool threads without allocating a
+ * full-image scanlines buffer.
+ */
+export async function writePhotoPng16Streamed(
+  input: StreamedPhotoPng16Input,
+  options: { signal?: AbortSignal } = {}
+): Promise<Buffer | null> {
+  const { width, height, channels, template, readRows } = input;
+  const { colourType, layout, chunks } = validateHeaderAndTemplate(width, height, channels, template);
+  const isLe = os.endianness() === 'LE';
+  const rowsPerProbe = Math.min(PROBE_ROWS, height);
+  const places = probeRows(layout);
+
+  const probeWindows: Array<{ rawRows: Uint8Array; hasAboveRow: boolean; rowCount: number }> = [];
+  for (const first of places) {
+    options.signal?.throwIfAborted();
+    const hasAboveRow = first > 0;
+    const readStart = hasAboveRow ? first - 1 : first;
+    const readCount = rowsPerProbe + (hasAboveRow ? 1 : 0);
+    const buf = await readRows(readStart, readCount);
+    if (buf.length !== readCount * layout.rowBytes) {
+      throw png16Failure(`probe band at row ${first} returned ${buf.length} bytes, expected ${readCount * layout.rowBytes}`);
+    }
+    if (isLe) buf.swap16();
+    probeWindows.push({ rawRows: buf, hasAboveRow, rowCount: rowsPerProbe });
+  }
+
+  let bestFilter = FILTER_SUB;
+  let bestCost = Infinity;
+  let bestFilteredSample: Uint8Array | null = null;
+  const stride = layout.rowBytes + 1;
+  for (const filter of [FILTER_SUB, FILTER_UP, FILTER_AVERAGE, FILTER_PAETH]) {
+    const sample = new Uint8Array(probeWindows.length * rowsPerProbe * stride);
+    let cost = 0;
+    probeWindows.forEach((win, idx) => {
+      const filtered = filterRawRows(layout.rowBytes, layout.bytesPerPixel, win.rawRows, win.hasAboveRow, win.rowCount, filter);
+      sample.set(filtered, idx * rowsPerProbe * stride);
+      for (let r = 0; r < win.rowCount; r++) {
+        for (let i = r * stride + 1; i < (r + 1) * stride; i++) cost += MAGNITUDE[filtered[i]];
+      }
+    });
+    const weighted = filter === FILTER_PAETH ? cost * PAETH_PENALTY : cost;
+    if (weighted < bestCost) {
+      bestCost = weighted;
+      bestFilter = filter;
+      bestFilteredSample = sample;
+    }
+  }
+  const runLength = zlib.deflateRawSync(bestFilteredSample!, { strategy: zlib.constants.Z_RLE }).length;
+  const matched = zlib.deflateRawSync(bestFilteredSample!, { level: PROBE_MATCHING_LEVEL, strategy: zlib.constants.Z_FILTERED }).length;
+  if (runLength > matched * RUN_LENGTH_TOLERANCE) return null;
+
+  const waveLimit = Math.max(1, Math.min(MAX_STREAM_WAVE_CONCURRENCY, getCpuPool().threadLimit));
+  const bands = Math.min(MAX_BANDS, Math.max(waveLimit * 2, Math.ceil(height / BAND_ROWS_TARGET)));
+  const rowsPerBand = Math.ceil(height / bands);
+  const ranges: Array<{ firstRow: number; endRow: number }> = [];
+  for (let firstRow = 0; firstRow < height; firstRow += rowsPerBand) {
+    ranges.push({ firstRow, endRow: Math.min(height, firstRow + rowsPerBand) });
+  }
+
+  const results: PngBandResult[] = new Array(ranges.length);
+  let nextIdx = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIdx < ranges.length) {
+      const idx = nextIdx++;
+      options.signal?.throwIfAborted();
+      const { firstRow, endRow } = ranges[idx];
+      const hasAboveRow = firstRow > 0;
+      const readStart = hasAboveRow ? firstRow - 1 : firstRow;
+      const rowCount = endRow - firstRow;
+      const readCount = rowCount + (hasAboveRow ? 1 : 0);
+      const buf = await readRows(readStart, readCount);
+      if (buf.length !== readCount * layout.rowBytes) {
+        throw png16Failure(`band at row ${firstRow} returned ${buf.length} bytes, expected ${readCount * layout.rowBytes}`);
+      }
+      if (isLe) buf.swap16();
+      const rawRows = ownedUint8Array(buf);
+      const payload: PngRawBandPayload = {
+        rowBytes: layout.rowBytes,
+        bytesPerPixel: layout.bytesPerPixel,
+        filter: bestFilter,
+        rawRows,
+        hasAboveRow,
+        rowCount,
+        isLastBand: endRow === height,
+      };
+      results[idx] = await runCpuTask<PngBandResult>('pngBandRaw', payload, {
+        signal: options.signal,
+        transfer: [rawRows.buffer as ArrayBuffer],
+      });
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(waveLimit, ranges.length) }, () => worker()));
+  return assembleBandPng16(width, height, colourType, template, chunks, results);
+}
+
 /**
  * Writes the picture as a 16-bit PNG: rows filtered and compressed in bands on pool threads. Returns null for a picture with
  * structure, which string matching writes smaller than this writer does (see `isNoiseDominated`): the caller encodes that
@@ -264,17 +561,9 @@ export interface PhotoPng16Input {
  */
 export async function writePhotoPng16(input: PhotoPng16Input, options: { signal?: AbortSignal } = {}): Promise<Buffer | null> {
   const { samples, width, height, channels, template } = input;
-  const colourType = COLOUR_TYPE_OF_CHANNELS[channels];
-  if (colourType === undefined) throw png16Failure(`${channels} channels are not a greyscale, grey-alpha, RGB or RGBA picture`);
-  const bytesPerPixel = channels * BYTES_PER_SAMPLE;
-  const layout: PngBandLayout = { rowBytes: width * bytesPerPixel, bytesPerPixel, height };
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || samples.length !== layout.rowBytes * height) {
+  const { colourType, layout, chunks } = validateHeaderAndTemplate(width, height, channels, template);
+  if (samples.length !== layout.rowBytes * height) {
     throw png16Failure(`the samples do not make a ${width} x ${height} picture of ${channels} channels`);
-  }
-  const chunks = readChunks(template);
-  const templateHeader = chunks[0];
-  if (templateHeader?.type !== 'IHDR' || templateHeader.data.length !== IHDR_BYTES || templateHeader.data[IHDR_DEPTH_OFFSET] !== SIXTEEN_BITS || templateHeader.data[IHDR_COLOUR_TYPE_OFFSET] !== colourType || templateHeader.data[IHDR_INTERLACE_OFFSET] !== 0) {
-    throw png16Failure('the template is not a non-interlaced 16-bit PNG of the same colour type as the samples');
   }
 
   // PNG samples are big-endian; the rows go into memory the pool threads share, each behind its filter byte.
@@ -293,34 +582,5 @@ export async function writePhotoPng16(input: PhotoPng16Input, options: { signal?
     tasks.push(runCpuTask<PngBandResult>('pngBand', payload, { signal: options.signal }));
   }
   const results = await Promise.all(tasks);
-
-  let adler = results[0].adler;
-  for (const result of results.slice(1)) adler = combineAdler32(adler, result.adler, result.filteredBytes);
-  const trailer = new Uint8Array(ADLER_BYTES);
-  new DataView(trailer.buffer).setUint32(0, adler);
-
-  const header = Buffer.alloc(IHDR_BYTES);
-  header.writeUInt32BE(width, IHDR_WIDTH_OFFSET);
-  header.writeUInt32BE(height, IHDR_HEIGHT_OFFSET);
-  header[IHDR_DEPTH_OFFSET] = SIXTEEN_BITS;
-  header[IHDR_COLOUR_TYPE_OFFSET] = colourType;
-  const pieces: Uint8Array[] = [template.subarray(0, PNG_SIGNATURE_BYTES), chunkOf('IHDR', [header])];
-  let placed = false;
-  for (const chunk of chunks.slice(1)) {
-    if (chunk.type !== IDAT) {
-      pieces.push(chunk.bytes);
-      continue;
-    }
-    if (placed) continue;
-    placed = true;
-    results.forEach((result, index) => {
-      const deflate = Buffer.from(result.deflate.buffer, result.deflate.byteOffset, result.deflate.byteLength);
-      const parts: Uint8Array[] = [deflate];
-      if (index === 0) parts.unshift(ZLIB_HEADER);
-      if (index === results.length - 1) parts.push(trailer);
-      pieces.push(chunkOf(IDAT, parts));
-    });
-  }
-  if (!placed) throw png16Failure('the template has no pixel data chunk to take the place of');
-  return Buffer.concat(pieces);
+  return assembleBandPng16(width, height, colourType, template, chunks, results);
 }

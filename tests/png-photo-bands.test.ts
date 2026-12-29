@@ -3,7 +3,7 @@ import type { CreateRaw } from 'sharp';
 import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { convertFile } from '../src/lib/conversions';
-import { combineAdler32, filterBand, writePhotoPng16 } from '../src/lib/conversions/png-photo-bands';
+import { combineAdler32, filterBand, writePhotoPng16, writePhotoPng16Streamed } from '../src/lib/conversions/png-photo-bands';
 import { ConversionFailedError } from '../src/lib/types';
 import { shutdownCpuPool } from '../src/lib/workers/cpu-pool';
 import { SeededRandom } from './helpers/archive-corpus';
@@ -303,6 +303,27 @@ describe('writePhotoPng16', () => {
     const eightBit = await sharp(Buffer.alloc(3), { raw: { width: 1, height: 1, channels: 3 } }).png().toBuffer();
     expect(await failure({ samples, width: 30, height: 20, channels: 3, template: eightBit })).toBe('16-bit PNG: the template is not a non-interlaced 16-bit PNG of the same colour type as the samples');
     expect(await failure({ samples, width: 30, height: 20, channels: 3, template: Buffer.concat([SIGNATURE, Buffer.from([0, 0, 0, 40, 73, 72, 68, 82])]) })).toBe('16-bit PNG: the picture ends inside a chunk');
+  });
+
+  it('writePhotoPng16Streamed produces lossless 16-bit pixels identical to writePhotoPng16 across RGB and RGBA', async () => {
+    for (const [channels, width, height] of [[3, 301, 280], [4, 137, 265]] as const) {
+      const samples = photograph(width, height, channels, 41 + channels);
+      const raw = nativeBytes(samples);
+      const rowBytes = width * channels * 2;
+      const streamed = await writePhotoPng16Streamed({
+        width,
+        height,
+        channels,
+        template: templatePng(channels),
+        readRows: async (firstRow, rowCount) => Buffer.from(raw.subarray(firstRow * rowBytes, (firstRow + rowCount) * rowBytes)),
+      });
+      expect(streamed).not.toBeNull();
+      const read = unfilter(streamed!, channels);
+      expect(read.width).toBe(width);
+      expect(read.height).toBe(height);
+      expect(read.pixels.equals(bigEndian(samples))).toBe(true);
+      expect((await decoded(streamed!)).equals(await decoded(plainPng(samples, width, height, channels)))).toBe(true);
+    }
   });
 });
 

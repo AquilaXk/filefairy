@@ -2,17 +2,25 @@ import { recordEngineOutput } from '../lib/engine-output';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
+import { ARCHIVE_SECURITY_LIMITS } from '../lib/conversions/archive';
 import { checkDjvuContainer } from '../lib/conversions/djvu-container';
 import { DJVUSED_MAX_OUTPUT_BYTES, DJVUSED_PAGE_COUNT_SCRIPT, DJVUSED_SIZE_SCRIPT, parseDjvusedPageCount, parseDjvusedSizes, type DjvuPageSize } from '../lib/conversions/djvu-report';
+import { convertImage } from '../lib/conversions/image';
+import { assertEncodedImageWithinLimit } from '../lib/conversions/image-input-limits';
 import { stageTimeoutMs } from '../lib/conversions/job-time';
-import { boundPageImages, resolvePageIntervals, safeOutputStem } from '../lib/conversions/page-range';
-import { pageCountOfIntervals, type PageInterval } from '../lib/conversions/page-intervals';
+import { boundPageImages, pageEntryName, resolvePageIntervals, safeOutputStem } from '../lib/conversions/page-range';
+import { pageCountOfIntervals, pagesOfIntervals, type PageInterval } from '../lib/conversions/page-intervals';
+import { writeDeflatedZipFile } from '../lib/conversions/zip-writer';
 import { launchSandboxedBinary, type LaunchedExecutionOptions } from '../lib/security/sandbox-launcher';
 import { Semaphore } from '../lib/workers/semaphore';
-import { ConversionFailedError, CpuTaskTimeoutError, EngineUnavailableError, InvalidPageRangeError } from '../lib/types';
+import { ConversionFailedError, CpuTaskTimeoutError, EngineUnavailableError, InvalidPageRangeError, PayloadLimitError } from '../lib/types';
 import { readSandboxOutput, sandboxOutputSize } from '../lib/security/sandbox-output';
+import { runWithDirectoryGrowthWatch } from './directory-growth-watch';
+import { pageLoopBudget } from './page-loop-budget';
+import { resolvePdfRasterDpi, runBounded, withPageRenderLanes } from './poppler-ppm';
 import { SandboxedBufferLimitError, SandboxedMemoryLimitError, SandboxedProcessError, SandboxedTimeoutError, type SandboxedExecutionResult } from './sandbox';
-import { createConversionResult, drawnPdfTooLargeError, handOffOutput, MAX_DRAWN_PDF_BYTES_FOR_IMAGES, readRawInputBuffer, withSandboxDir } from './worker-output';
+import { createConversionResult, drawnPdfTooLargeError, handOffOutput, MAX_DRAWN_PDF_BYTES_FOR_IMAGES, readRawInputBuffer, withPageNumbers, withSandboxDir, writeOutputSegments } from './worker-output';
 import { KNOWN_PDF_PAGE_COUNT, type WorkerConversionResult, type WorkerEngineOptions } from './worker-types';
 import type { XpsJob } from './xps-render';
 import { createLogger } from '../lib/logger';
@@ -150,12 +158,39 @@ const CRASH_SIGNALS: ReadonlySet<NodeJS.Signals> = new Set(['SIGSEGV', 'SIGBUS',
 const NOT_STARTED_STATUSES: ReadonlySet<number> = new Set([126, 127]);
 /** `ddjvu -format=pdf [-page=<pages>] <input> <output>`: the scale and the quality are left at the defaults (full page size, deflate). */
 const FORMAT_FLAG = '-format=pdf';
+const DIRECT_FORMAT_FLAG = '-format=tiff';
+const DIRECT_EACHPAGE_FLAG = '-eachpage';
+const DIRECT_PAGE_PATTERN = 'page-%d.tiff';
+const DIRECT_PNG_COMPRESSION_LEVEL = 6;
+const BMP_BYTES_PER_PIXEL = 4;
+const DIRECT_WATCH_HEADROOM_BYTES = 16 * 1024 * 1024;
+const DIRECT_WATCH_EXTRA_ENTRIES = 32;
 const PDF_TARGET = 'pdf';
+const SVG_TARGET = 'svg';
+const BMP_TARGET = 'bmp';
+const TIFF_SOURCE = 'tiff';
+const DJVU_DIRECT_RASTER_TARGETS: ReadonlySet<string> = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'avif',
+  'gif',
+  'bmp',
+  'tiff',
+  'tif',
+  'ico',
+  'psd',
+]);
 const TEMP_PREFIX = 'easyconvert-djvu-';
 const INPUT_FILE = 'document.djvu';
 const PDF_FILE = 'rendered.pdf';
 const REPORT_PROGRAM = 'djvused';
 const RENDER_PROGRAM = 'ddjvu';
+
+function isDirectRenderTarget(tgt: string): boolean {
+  return tgt === SVG_TARGET || DJVU_DIRECT_RASTER_TARGETS.has(tgt);
+}
 
 /** The same job as GhostXPS's: the request, the program, and the PDF tools the drawn file is handed to. */
 export type DjvuJob = Pick<XpsJob, 'input' | 'src' | 'tgt' | 'options' | 'originalFilename' | 'interpreter' | 'convertPdfPages' | 'countPdfPages'>;
@@ -203,10 +238,11 @@ class DjvuDrawTimeoutError extends CpuTaskTimeoutError {
   }
 }
 
-/** The pages the program draws, their pixels, and the limit on the PDF it writes. */
+/** The pages the program draws, their pixels, and the limit on the output it writes. */
 interface DrawPlan {
   /** The `-page` argument, or undefined for every page. */
   readonly pageSpec: string | undefined;
+  readonly intervals: readonly PageInterval[];
   readonly pageCount: number;
   readonly drawnPixels: number;
   readonly maxBytes: number;
@@ -252,14 +288,14 @@ async function launchInRun(
   ownLimitMs: number,
   program: string,
   args: string[],
-  limits: Pick<LaunchedExecutionOptions, 'maxBuffer' | 'maxFileSize' | 'expectedOutputBytes' | 'env'>
+  limits: Pick<LaunchedExecutionOptions, 'maxBuffer' | 'maxFileSize' | 'expectedOutputBytes' | 'env' | 'signal'>
 ): Promise<SandboxedExecutionResult> {
   const slice = sliceOf(run, ownLimitMs);
   const options: LaunchedExecutionOptions = {
     memoryLimitMb: MEMORY_LIMIT_MB,
     rlimits: { nproc: PROGRAM_TASK_LIMIT },
     networkIsolated: true,
-    signal: run.job.options.signal,
+    signal: limits.signal ?? run.job.options.signal,
     cwd: run.tempDir,
     workDir: run.tempDir,
     timeoutMs: slice.timeoutMs,
@@ -433,13 +469,16 @@ function pixelsOf(sizes: readonly DjvuPageSize[], pages: readonly PageInterval[]
  */
 function drawPlanOf(job: DjvuJob, sizes: readonly DjvuPageSize[]): DrawPlan {
   const pageCount = sizes.length;
-  const every = [{ start: 1, end: pageCount }];
-  if (job.tgt === PDF_TARGET) return { pageSpec: undefined, pageCount, drawnPixels: pixelsOf(sizes, every), maxBytes: MAX_OUTPUT_BYTES };
+  const every: readonly PageInterval[] = [{ start: 1, end: pageCount }];
+  if (job.tgt === PDF_TARGET) {
+    return { pageSpec: undefined, intervals: every, pageCount, drawnPixels: pixelsOf(sizes, every), maxBytes: MAX_OUTPUT_BYTES };
+  }
   const selected = resolvePageIntervals(job.options.page, job.options.pages, pageCount, (page, count) => new InvalidPageRangeError(`Page number ${page} is out of bounds (1-${count})`)) ?? every;
   const drawn = boundPageImages(selected, job.options.multiPageOutput);
   const drawnCount = pageCountOfIntervals(drawn);
   return {
     pageSpec: drawnCount === pageCount ? undefined : pageSpecOf(drawn),
+    intervals: drawn,
     pageCount: drawnCount,
     drawnPixels: pixelsOf(sizes, drawn),
     maxBytes: MAX_DRAWN_PDF_BYTES_FOR_IMAGES,
@@ -504,17 +543,205 @@ async function inRunSlot<T>(run: DjvuRun, task: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Renders selected DjVu pages directly at bounded target DPI via `ddjvu -format=tiff -scale=<dpi> -eachpage`. */
+async function drawDirectPages(run: DjvuRun, plan: DrawPlan, dpi: number, reportMs: number): Promise<void> {
+  const { job, tempDir, inputPath } = run;
+  const budgetMs = drawBudgetMs(reportMs, plan.drawnPixels, run.inputBytes);
+  const pageArguments = plan.pageSpec === undefined ? [] : [`-page=${plan.pageSpec}`];
+  const outputPattern = path.join(tempDir, DIRECT_PAGE_PATTERN);
+  const diskLimit = plan.maxBytes + run.inputBytes + DIRECT_WATCH_HEADROOM_BYTES;
+  const entryLimit = Math.max(ARCHIVE_SECURITY_LIMITS.MAX_FILES, plan.pageCount + DIRECT_WATCH_EXTRA_ENTRIES);
+  try {
+    await runWithDirectoryGrowthWatch(
+      { root: tempDir, limits: { maxBytes: diskLimit, maxEntries: entryLimit }, label: RENDER_PROGRAM, callerSignal: job.options.signal },
+      (watchSignal) =>
+        launchInRun(
+          run,
+          budgetMs,
+          run.programs.render,
+          [DIRECT_FORMAT_FLAG, `-scale=${dpi}`, DIRECT_EACHPAGE_FLAG, ...pageArguments, inputPath, outputPattern],
+          {
+            maxBuffer: job.options.maxBufferBytes || DEFAULT_MAX_BUFFER_BYTES,
+            maxFileSize: MAX_OUTPUT_BYTES,
+            expectedOutputBytes: NO_PIPED_OUTPUT_BYTES,
+            env: DRAW_ENVIRONMENT,
+            signal: watchSignal,
+          }
+        )
+    );
+  } catch (err) {
+    if (err instanceof SandboxedTimeoutError) throw new DjvuDrawTimeoutError(job.src, budgetMs);
+    throw toRendererError(err, RENDER_PROGRAM, job.src);
+  }
+}
+
+interface DrawnDirectPage {
+  readonly pageNum: number;
+  readonly filePath: string;
+}
+
+/** Checks that `ddjvu -eachpage` produced every requested non-empty page within `plan.maxBytes`. */
+function collectDirectPageFiles(run: DjvuRun, plan: DrawPlan): DrawnDirectPage[] {
+  const requestedPages = pagesOfIntervals(plan.intervals);
+  const pages: DrawnDirectPage[] = [];
+  let totalBytes = 0;
+  for (const pageNum of requestedPages) {
+    const filePath = path.join(run.tempDir, `page-${pageNum}.tiff`);
+    const size = sandboxOutputSize(filePath) ?? 0;
+    if (size === 0) {
+      throw new ConversionFailedError(`ddjvu drew ${pages.length} of the ${plan.pageCount} pages that the .${run.job.src} file lists.`);
+    }
+    totalBytes += size;
+    if (totalBytes > plan.maxBytes) {
+      throw new PayloadLimitError(
+        `${RENDER_PROGRAM} drew ${totalBytes} bytes of raster pages from the .${run.job.src} file, more than the ${plan.maxBytes} bytes allowed.`
+      );
+    }
+    pages.push({ pageNum, filePath });
+  }
+  return pages;
+}
+
+/** Fail-closed BMP uncompressed output check across all directly rendered DjVu pages. */
+async function assertDirectBmpOutputBudget(pages: readonly DrawnDirectPage[]): Promise<void> {
+  let totalBmpBytes = 0;
+  for (const page of pages) {
+    const meta = await sharp(page.filePath, { failOn: 'error' }).metadata();
+    const width = meta.width ?? 0;
+    const height = meta.height ?? 0;
+    if (width <= 0 || height <= 0) {
+      throw new ConversionFailedError(`ddjvu rendered page ${page.pageNum} with invalid dimensions.`);
+    }
+    totalBmpBytes += width * height * BMP_BYTES_PER_PIXEL;
+    if (totalBmpBytes > ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE) {
+      throw new PayloadLimitError(
+        `Rendered BMP output (${totalBmpBytes} bytes) exceeds the ${ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE}-byte limit.`
+      );
+    }
+  }
+}
+
+function wrapPngInSvg(png: Buffer, width: number, height: number): Buffer {
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+      `<image width="${width}" height="${height}" href="data:image/png;base64,${png.toString('base64')}"/>` +
+      '</svg>',
+    'utf-8'
+  );
+}
+
+function directImageOptions(options: WorkerEngineOptions, timeoutMs: number): WorkerEngineOptions {
+  return {
+    ...options,
+    page: undefined,
+    pages: undefined,
+    multiPageOutput: undefined,
+    dpi: undefined,
+    timeoutMs,
+  };
+}
+
+async function encodeDirectDjvuPage(
+  page: DrawnDirectPage,
+  tgt: string,
+  entryName: string,
+  options: WorkerEngineOptions,
+  timeoutMs: number
+): Promise<Buffer> {
+  const tiffBytes = readSandboxOutput(page.filePath);
+  if (tgt === SVG_TARGET) {
+    await assertEncodedImageWithinLimit(tiffBytes);
+    if (options.width !== undefined || options.height !== undefined || options.crop !== undefined) {
+      const resizedPng = (await convertImage(tiffBytes, 'png', directImageOptions(options, timeoutMs), entryName, TIFF_SOURCE)).buffer;
+      const meta = await sharp(resizedPng, { failOn: 'error' }).metadata();
+      return wrapPngInSvg(resizedPng, meta.width ?? 1, meta.height ?? 1);
+    }
+    const { data: png, info } = await sharp(tiffBytes, { failOn: 'error' })
+      .png({ compressionLevel: DIRECT_PNG_COMPRESSION_LEVEL })
+      .toBuffer({ resolveWithObject: true });
+    return wrapPngInSvg(png, info.width, info.height);
+  }
+  const encoded = await convertImage(tiffBytes, tgt, directImageOptions(options, timeoutMs), entryName, TIFF_SOURCE);
+  return encoded.buffer;
+}
+
+async function convertDjvuDirect(job: DjvuJob, bytes: Buffer, startTime: number): Promise<WorkerConversionResult> {
+  const { input, tgt, options, originalFilename } = job;
+  const dpi = resolvePdfRasterDpi(options);
+  const baseName = safeOutputStem(originalFilename);
+  const vfsPayload = Buffer.isBuffer(input) ? undefined : input;
+
+  return withSandboxDir(TEMP_PREFIX, async (tempDir) => {
+    const programs = programsOf(job);
+    const inputPath = path.join(tempDir, INPUT_FILE);
+    fs.writeFileSync(inputPath, bytes, { mode: 0o600 });
+    const run: DjvuRun = { job, programs, tempDir, inputPath, inputBytes: bytes.length, limitMs: runTimeoutMs(options), startedAt: Date.now() };
+    const plan = await inRunSlot(run, async () => {
+      await requirePatchedBuild(programs);
+      const reportsStartedAt = Date.now();
+      const pageCount = await readPageCount(run);
+      const resolvedPlan = drawPlanOf(job, await readPageSizes(run, pageCount));
+      await drawDirectPages(run, resolvedPlan, dpi, Date.now() - reportsStartedAt);
+      return resolvedPlan;
+    });
+
+    const pages = collectDirectPageFiles(run, plan);
+    if (tgt === BMP_TARGET) await assertDirectBmpOutputBudget(pages);
+
+    const maxPage = pages.at(-1)?.pageNum ?? 1;
+    const remainingSlice = sliceOf(run, run.limitMs);
+    const budget = pageLoopBudget(options, pages.length, remainingSlice.timeoutMs);
+    const encodedPages: Array<{ pageNum: number; name: string; data: Buffer }> = new Array(pages.length);
+
+    await withPageRenderLanes((lanes) =>
+      runBounded(
+        pages.map((page, idx) => async () => {
+          options.signal?.throwIfAborted();
+          const name = pageEntryName(baseName, page.pageNum, maxPage, tgt);
+          const data = await encodeDirectDjvuPage(page, tgt, name, options, budget.remainingMs());
+          encodedPages[idx] = { pageNum: page.pageNum, name, data };
+        }),
+        lanes
+      )
+    );
+
+    if (encodedPages.length === 1 || options.multiPageOutput === 'first') {
+      const selected = encodedPages[0];
+      const persistedPath = writeOutputSegments([selected.data], tgt, options, vfsPayload);
+      const result = createConversionResult(persistedPath, tgt, baseName, 'native-djvu', Date.now() - startTime);
+      return withPageNumbers(result, [selected.pageNum]);
+    }
+
+    let totalUncompressed = 0;
+    for (const entry of encodedPages) {
+      totalUncompressed += entry.data.length;
+      if (totalUncompressed > ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE) {
+        throw new PayloadLimitError(
+          `Rendered .${tgt} pages (${totalUncompressed} bytes) exceed the ${ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE}-byte archive limit.`
+        );
+      }
+    }
+    const zipOutputPath = path.join(tempDir, 'pages-output.zip');
+    await writeDeflatedZipFile(zipOutputPath, encodedPages);
+    const persistedPath = await handOffOutput(zipOutputPath, 'zip', options, vfsPayload);
+    const result = createConversionResult(persistedPath, 'zip', baseName, 'native-djvu', Date.now() - startTime);
+    return withPageNumbers(result, encodedPages.map((entry) => entry.pageNum));
+  });
+}
+
 /**
- * Draws a DjVu document as a PDF and, for page targets, hands the PDF to the native PDF tools with the page limit of the
- * other document page chains. A request for the images of more pages than that limit, of every page of a long document or of a
- * long selection, is refused before anything is drawn. A selection is drawn alone (`ddjvu -page`), so the PDF holds the
- * selected pages and nothing else.
+ * Draws a DjVu document directly at bounded target DPI for raster targets and SVG (avoiding the 600 DPI PDF and
+ * Poppler hop), or as a PDF for PDF and PostScript/EPS targets. A request for more pages than the page image limit
+ * is refused before anything is drawn.
  */
 export async function convertDjvu(job: DjvuJob): Promise<WorkerConversionResult | null> {
   const { input, tgt, options, originalFilename } = job;
   const bytes = readRawInputBuffer(input);
   const startTime = Date.now();
   checkDjvuContainer(bytes);
+  if (isDirectRenderTarget(tgt)) {
+    return convertDjvuDirect(job, bytes, startTime);
+  }
   const draw = async (tempDir: string): Promise<{ pdfPath: string; pageCount: number }> => {
     const programs = programsOf(job);
     const inputPath = path.join(tempDir, INPUT_FILE);

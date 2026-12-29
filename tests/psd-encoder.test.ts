@@ -1,7 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { afterAll, describe, it, expect } from 'vitest';
 import sharp from 'sharp';
 import { convertImage } from '../src/lib/conversions';
+import { encodePsd, encodePsdStreamed } from '../src/lib/conversions/psd-writer';
+import { shutdownCpuPool } from '../src/lib/workers/cpu-pool';
 import { ConversionFailedError } from '../src/lib/types';
+
+afterAll(async () => {
+  await shutdownCpuPool();
+});
 
 /**
  * A PSD is the Photoshop file format, not a PNG behind a PSD header. This suite walks the file byte by byte from
@@ -179,5 +185,28 @@ describe('PSD output', () => {
     const run = convertImage(wide, 'psd', {}, 'wide.png', 'png');
     await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
     await expect(run).rejects.toThrow(/at most 30000/);
+  });
+
+  it('encodePsdStreamed matches encodePsd bit-for-bit across 8-bit and 16-bit RGB and RGBA', async () => {
+    for (const depth of [8, 16] as const) {
+      for (const channels of [3, 4] as const) {
+        const w = 97;
+        const h = 73;
+        const bytesPerSample = depth / 8;
+        const rowBytes = w * channels * bytesPerSample;
+        const samples = Buffer.alloc(h * rowBytes);
+        for (let i = 0; i < samples.length; i += 1) samples[i] = (i * 37 + (i >>> 3)) & 0xff;
+        const syncPsd = encodePsd({ width: w, height: h, channels, depth, samples, densityPpi: 300 });
+        const streamedPsd = await encodePsdStreamed({
+          width: w,
+          height: h,
+          channels,
+          depth,
+          densityPpi: 300,
+          readStrip: async (firstRow, rowCount) => Buffer.from(samples.subarray(firstRow * rowBytes, (firstRow + rowCount) * rowBytes)),
+        });
+        expect(streamedPsd.equals(syncPsd), `depth=${depth} channels=${channels}`).toBe(true);
+      }
+    }
   });
 });
