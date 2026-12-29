@@ -6046,10 +6046,10 @@ SOFTWARE.
 
 ---
 
-### semver@7.8.5
+### semver@7.8.6
 
 - **License**: `ISC`
-- **Source**: https://registry.npmjs.org/semver/-/semver-7.8.5.tgz
+- **Source**: https://registry.npmjs.org/semver/-/semver-7.8.6.tgz
 - **Repository**: git+https://github.com/npm/node-semver.git
 
 #### LICENSE

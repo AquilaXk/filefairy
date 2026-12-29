@@ -281,6 +281,8 @@ describe('the choice of sample', () => {
       'tika-testflv.flv',
       'tika-testwebm.webm',
       'fate-coolitnow-partial.vob',
+      'fate-dvd_single_frame.vob',
+      'ffs-ss2.dvr',
       'fate-1242-small.mkv',
       'tika-testmkv.mkv',
       'fate-embedded-small.mp3',
@@ -296,7 +298,8 @@ describe('the choice of sample', () => {
     expect(index.get('mp3')?.[0]?.id).toBe('wc-chest-in-chak-language.mp3');
     expect(index.get('ogg')?.[0]?.id).toBe('wc-en-au-reach-around.ogg');
     expect(index.get('webm')?.some((entry) => entry.id === 'wc-urmia_lake_drought.webm')).toBe(true);
-    expect(index.get('vob')?.some((entry) => entry.id === 'ffs-title01-angle1.vob')).toBe(true);
+    expect(index.get('vob')?.[0]?.id).toBe('ffs-title01-angle1.vob');
+    expect(index.get('dvr')?.[0]?.id).toBe('ffs-fps_sample1.dvr');
   });
 
   it('excludes ultra-short and broken audio clips, selects the clean WAV speech file, keeps healthy small clips, and skips bench/corpus TypeScript scripts', () => {

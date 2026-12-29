@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { performSmartMultiPagePdfOcr, recognizePdfPages, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
+import { TESSERACT_RUNNER_ENV } from '../src/lib/conversions/ocr-tesseract-runner';
 import {
   mapWithConcurrency,
   OCR_MAX_INFLIGHT_PAGES,
@@ -201,7 +202,10 @@ describe('recognizing the pages of a scanned PDF', () => {
       const multiBandPage = fs.readFileSync(path.join(__dirname, '..', 'bench', 'corpus', 'scan.png'));
       const warmSpy = vi.spyOn(pool, 'warm');
       const prevEnv = process.env[OCR_PAGE_CONCURRENCY_ENV];
+      const prevRunnerEnv = process.env[TESSERACT_RUNNER_ENV];
       try {
+        // Force the WASM worker pool path even when /usr/local/bin/tesseract-runner is installed.
+        process.env[TESSERACT_RUNNER_ENV] = 'off';
         process.env[OCR_PAGE_CONCURRENCY_ENV] = '1';
         await recognizePdfPages(pages, 'eng', undefined, false);
         await recognizePdfPages([{ buffer: multiBandPage }], 'eng', undefined, false);
@@ -215,6 +219,8 @@ describe('recognizing the pages of a scanned PDF', () => {
       } finally {
         if (prevEnv === undefined) delete process.env[OCR_PAGE_CONCURRENCY_ENV];
         else process.env[OCR_PAGE_CONCURRENCY_ENV] = prevEnv;
+        if (prevRunnerEnv === undefined) delete process.env[TESSERACT_RUNNER_ENV];
+        else process.env[TESSERACT_RUNNER_ENV] = prevRunnerEnv;
         vi.restoreAllMocks();
         await shutdownOcrWorkerPool();
       }

@@ -610,20 +610,6 @@
   },
   {
     "rule": "G7-ABSOLUTE-TIME-BOUND",
-    "file": "tests/pdf-text-cid-widths-bounds.test.ts",
-    "symbol": "reads one 100,000-entry array named 1,000 times from far below the CIDs asked for, in 64 fonts, at the cost of the entries",
-    "reason": "measured 18 ms against 2000 ms on a fast core (110.9x)",
-    "owningWP": "CI-TIMING"
-  },
-  {
-    "rule": "G7-ABSOLUTE-TIME-BOUND",
-    "file": "tests/pdf-text-cid-widths-bounds.test.ts",
-    "symbol": "leaves the fonts as they were when /W names a 1,000-entry array 100,000 times from the first CID, past the step budget, though every width is the font's",
-    "reason": "measured 32.9 ms against 2000 ms on a fast core (60.8x)",
-    "owningWP": "CI-TIMING"
-  },
-  {
-    "rule": "G7-ABSOLUTE-TIME-BOUND",
     "file": "tests/pdf-text-font-program-tounicode.test.ts",
     "symbol": "are read within a second when the program repeats one unreadable cmap subtable, and the file is passed on as it is",
     "reason": "measured 3.4 ms against 1000 ms on a fast core (293.8x)",

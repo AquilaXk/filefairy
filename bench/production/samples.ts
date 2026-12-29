@@ -184,6 +184,8 @@ export const DAMAGED_PROBE_SAMPLES: ReadonlyMap<string, string> = new Map([
   ['tika-testflv.flv', 'one-second clip whose 1.17 s container runs past its 0.97 s of audio; the audio-target probe uses tests/fixtures/golden/media/golden-clip.flv'],
   ['tika-testwebm.webm', 'one-second clip whose 1.18 s container runs past its 0.98 s of audio; the audio-target probe uses the longer wc-urmia_lake_drought.webm'],
   ['fate-coolitnow-partial.vob', '1 MB partial VOB with an invalid first frame, a 138 s start offset and 0.86 s of audio in a 0.94 s container; the probe uses ffs-title01-angle1.vob'],
+  ['fate-dvd_single_frame.vob', 'single-frame 122 KB VOB test clip that causes noisy duration-ratio swings; the probe uses ffs-title01-angle1.vob'],
+  ['ffs-ss2.dvr', 'truncated 526 KB DVR-MS capture that causes noisy transcode failures; the probe uses ffs-fps_sample1.dvr'],
   ['fate-1242-small.mkv', '100 KB fragment of a 22 min film whose header states 1331 s while only a fragment exists'],
   ['tika-testmkv.mkv', 'one-second clip whose 1.09 s of audio sits in a 1.17 s container; the audio-target probe uses tests/fixtures/golden/media/golden-clip.mkv'],
   ['fate-embedded-small.mp3', '0.54 s MP3 with an embedded cover picture; the duration gate uses the longer wc-chest-in-chak-language.mp3'],
@@ -264,6 +266,15 @@ export function rawFixtureCandidates(root: string = REPO_ROOT): SampleCandidate[
   }));
 }
 
+/**
+ * Multi-second representative corpus samples explicitly preferred ahead of smaller corpus siblings of the same format
+ * when within the probe mode's byte cap.
+ */
+export const PREFERRED_PROBE_SAMPLES: Readonly<Record<string, string>> = {
+  dvr: 'ffs-fps_sample1.dvr',
+  vob: 'ffs-title01-angle1.vob',
+};
+
 /** A minimised fuzzer test case: real, but a file nobody would convert, so it is used only when nothing better of the format exists. */
 const FUZZER_CASE = /fuzz|minimi[sz]ed/i;
 /** Fallback rank offset for remote-manifest samples so they never displace real-world corpus files or committed fixtures. */
@@ -271,8 +282,11 @@ const REMOTE_FALLBACK_OFFSET = 8;
 /** Fallback rank offset for camera RAW fixture samples so they never displace real-world corpus files, committed fixtures or remote-manifest samples. */
 const RAW_FIXTURE_FALLBACK_OFFSET = 16;
 
-/** Rank of a candidate, lower first: real-world corpus or committed fixture (representative size, then fuzzer, then <1 KB), then pinned remote-manifest and camera RAW fixture fallbacks. */
+/** Rank of a candidate, lower first: preferred representative sample, real-world corpus or committed fixture (representative size, then fuzzer, then <1 KB), then pinned remote-manifest and camera RAW fixture fallbacks. */
 function rank(candidate: SampleCandidate): number {
+  if (candidate.origin === 'corpus' && candidate.remote === undefined && PREFERRED_PROBE_SAMPLES[candidate.format] === candidate.id) {
+    return -1;
+  }
   const representative = candidate.bytes >= MIN_REPRESENTATIVE_BYTES;
   const base = (representative ? 0 : 4) + (FUZZER_CASE.test(candidate.id) ? 2 : 0) + (candidate.origin === 'fixture' ? 1 : 0);
   if (candidate.remote === undefined) return base;

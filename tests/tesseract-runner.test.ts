@@ -23,6 +23,7 @@ import {
   TESSERACT_RUNNER_MAX_FRAME_BYTES,
   TESSERACT_RUNNER_MAX_IMAGE_DIM,
   TESSERACT_RUNNER_MAX_JOBS_ENV,
+  TESSERACT_RUNNER_MAX_WORKERS,
   TESSERACT_RUNNER_PATH_ENV,
   TesseractReplyReader,
   TesseractRunnerDeclinedError,
@@ -554,6 +555,48 @@ describe.skipIf(realTesseractMissing)('tesseract-runner native binary CLI, proto
         signal: controller.signal,
       })
     ).rejects.toThrow('cancelled-by-test');
+
+    stopTesseractRunner();
+    expect(tesseractRunnerState().workers).toBe(0);
+  }, 60_000);
+
+  it('bounds native runner pool concurrency to tesseractRunnerPoolSize() under oversubscribed parallel jobs', async () => {
+    process.env[TESSERACT_RUNNER_PATH_ENV] = runnerBin;
+    if (tesseractLib) process.env[TESSERACT_RUNNER_LIB_ENV] = tesseractLib;
+
+    const scanPng = fs.readFileSync(path.join(process.cwd(), 'bench/corpus/scan.png'));
+    const { data: gray, info } = await sharp(scanPng).grayscale().raw().toBuffer({ resolveWithObject: true });
+    const pgm = encodePgm(gray, info.width, info.height);
+
+    const expectedPoolSize = tesseractRunnerPoolSize();
+    expect(expectedPoolSize).toBeGreaterThanOrEqual(1);
+    expect(expectedPoolSize).toBeLessThanOrEqual(TESSERACT_RUNNER_MAX_WORKERS);
+
+    // Oversubscribe the pool with more concurrent jobs than maxWorkers so Semaphore queuing is exercised.
+    const totalJobs = expectedPoolSize + 2;
+    let peakWorkers = 0;
+    const results = await Promise.all(
+      Array.from({ length: totalJobs }, async () => {
+        const res = await recognizeWithTesseractRunner({
+          tessdataDir: tessdataDir!,
+          tesseractLang: 'eng',
+          image: pgm,
+        });
+        peakWorkers = Math.max(peakWorkers, tesseractRunnerState().workers);
+        return res;
+      })
+    );
+
+    const state = tesseractRunnerState();
+    expect(state.maxWorkers).toBe(expectedPoolSize);
+    expect(state.workers).toBeLessThanOrEqual(expectedPoolSize);
+    expect(peakWorkers).toBeGreaterThanOrEqual(1);
+    expect(peakWorkers).toBeLessThanOrEqual(expectedPoolSize);
+    expect(state.ran).toBeGreaterThanOrEqual(totalJobs);
+    for (const res of results) {
+      expect(res.text).toBe(results[0].text);
+      expect(res.wordCount).toBeGreaterThan(20);
+    }
 
     stopTesseractRunner();
     expect(tesseractRunnerState().workers).toBe(0);
