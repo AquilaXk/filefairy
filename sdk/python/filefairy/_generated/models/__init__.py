@@ -52,6 +52,7 @@ from .conversion_options_capture_cookies_item_same_site import (
 from .conversion_options_capture_headers import ConversionOptionsCaptureHeaders
 from .conversion_options_capture_pdf import ConversionOptionsCapturePdf
 from .conversion_options_capture_viewport import ConversionOptionsCaptureViewport
+from .conversion_options_crop import ConversionOptionsCrop
 from .conversion_options_custom_fonts_item_type_1 import (
     ConversionOptionsCustomFontsItemType1,
 )
@@ -371,6 +372,7 @@ from .pdfa_validation_problem import PdfaValidationProblem
 from .pdfa_validation_problem_profile import PdfaValidationProblemProfile
 from .pipeline_task import PipelineTask
 from .pipeline_task_operation import PipelineTaskOperation
+from .position import Position
 from .position_of_watermark import PositionOfWatermark
 from .preset import Preset
 from .preset_create_request import PresetCreateRequest
@@ -501,6 +503,7 @@ __all__ = (
     "ConversionOptionsCaptureHeaders",
     "ConversionOptionsCapturePdf",
     "ConversionOptionsCaptureViewport",
+    "ConversionOptionsCrop",
     "ConversionOptionsCustomFontsItemType1",
     "ConversionOptionsHighlightReconstructionType1",
     "ConversionOptionsMetadata",
@@ -748,6 +751,7 @@ __all__ = (
     "PdfaValidationProblemProfile",
     "PipelineTask",
     "PipelineTaskOperation",
+    "Position",
     "PositionOfWatermark",
     "Preset",
     "PresetCreateRequest",

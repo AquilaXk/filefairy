@@ -1160,6 +1160,14 @@ export interface components {
             /** @description Target image height in pixels. */
             height?: number;
             fit?: components["schemas"]["Fit"];
+            position?: components["schemas"]["Position"];
+            /** @description Explicit crop rectangle in upright (auto-oriented) pixel coordinates. */
+            crop?: {
+                left: number;
+                top: number;
+                width: number;
+                height: number;
+            };
             kernel?: components["schemas"]["Kernel"];
             /** @description Remove EXIF, XMP, and color profile metadata. */
             stripMetadata?: boolean;
@@ -3150,6 +3158,11 @@ export interface components {
          * @enum {string}
          */
         Fit: "cover" | "contain" | "fill" | "inside" | "outside";
+        /**
+         * @description Gravity or strategy used with fit "cover" (default "center").
+         * @enum {string}
+         */
+        Position: "center" | "north" | "northeast" | "east" | "southeast" | "south" | "southwest" | "west" | "northwest" | "entropy" | "attention";
         /**
          * @description Resampling kernel of a resize. Defaults to lanczos3. A downscale to half the size or less resamples in linear light with premultiplied alpha, whatever the kernel.
          * @enum {string}

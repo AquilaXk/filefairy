@@ -29,6 +29,7 @@ from ..models.orientation import Orientation
 from ..models.output_depth import OutputDepth
 from ..models.output_unit import OutputUnit
 from ..models.pdf_standard import PdfStandard
+from ..models.position import Position
 from ..models.range_ import Range
 from ..models.sheet_mode import SheetMode
 from ..models.target_color_space import TargetColorSpace
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     )
     from ..models.conversion_options_audio import ConversionOptionsAudio
     from ..models.conversion_options_capture import ConversionOptionsCapture
+    from ..models.conversion_options_crop import ConversionOptionsCrop
     from ..models.conversion_options_custom_fonts_item_type_1 import (
         ConversionOptionsCustomFontsItemType1,
     )
@@ -80,6 +82,8 @@ class ConversionOptions:
         width (int | Unset): Target image width in pixels.
         height (int | Unset): Target image height in pixels.
         fit (Fit | Unset): Image resize fit strategy.
+        position (Position | Unset): Gravity or strategy used with fit "cover" (default "center").
+        crop (ConversionOptionsCrop | Unset): Explicit crop rectangle in upright (auto-oriented) pixel coordinates.
         kernel (Kernel | Unset): Resampling kernel of a resize. Defaults to lanczos3. A downscale to half the size or
             less resamples in linear light with premultiplied alpha, whatever the kernel.
         strip_metadata (bool | Unset): Remove EXIF, XMP, and color profile metadata.
@@ -287,6 +291,8 @@ class ConversionOptions:
     width: int | Unset = UNSET
     height: int | Unset = UNSET
     fit: Fit | Unset = UNSET
+    position: Position | Unset = UNSET
+    crop: ConversionOptionsCrop | Unset = UNSET
     kernel: Kernel | Unset = UNSET
     strip_metadata: bool | Unset = UNSET
     background: str | Unset = UNSET
@@ -418,6 +424,14 @@ class ConversionOptions:
         fit: str | Unset = UNSET
         if not isinstance(self.fit, Unset):
             fit = self.fit.value
+
+        position: str | Unset = UNSET
+        if not isinstance(self.position, Unset):
+            position = self.position.value
+
+        crop: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.crop, Unset):
+            crop = self.crop.to_dict()
 
         kernel: str | Unset = UNSET
         if not isinstance(self.kernel, Unset):
@@ -777,6 +791,10 @@ class ConversionOptions:
             field_dict["height"] = height
         if fit is not UNSET:
             field_dict["fit"] = fit
+        if position is not UNSET:
+            field_dict["position"] = position
+        if crop is not UNSET:
+            field_dict["crop"] = crop
         if kernel is not UNSET:
             field_dict["kernel"] = kernel
         if strip_metadata is not UNSET:
@@ -1003,6 +1021,7 @@ class ConversionOptions:
         )
         from ..models.conversion_options_audio import ConversionOptionsAudio
         from ..models.conversion_options_capture import ConversionOptionsCapture
+        from ..models.conversion_options_crop import ConversionOptionsCrop
         from ..models.conversion_options_custom_fonts_item_type_1 import (
             ConversionOptionsCustomFontsItemType1,
         )
@@ -1038,6 +1057,20 @@ class ConversionOptions:
             fit = UNSET
         else:
             fit = Fit(_fit)
+
+        _position = d.pop("position", UNSET)
+        position: Position | Unset
+        if isinstance(_position, Unset):
+            position = UNSET
+        else:
+            position = Position(_position)
+
+        _crop = d.pop("crop", UNSET)
+        crop: ConversionOptionsCrop | Unset
+        if isinstance(_crop, Unset):
+            crop = UNSET
+        else:
+            crop = ConversionOptionsCrop.from_dict(_crop)
 
         _kernel = d.pop("kernel", UNSET)
         kernel: Kernel | Unset
@@ -1570,6 +1603,8 @@ class ConversionOptions:
             width=width,
             height=height,
             fit=fit,
+            position=position,
+            crop=crop,
             kernel=kernel,
             strip_metadata=strip_metadata,
             background=background,
