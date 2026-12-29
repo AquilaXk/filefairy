@@ -377,10 +377,11 @@ RUN /src/tesseract-runner/build.sh /usr/local/bin/tesseract-runner
 # ==============================================================================
 # Stage 4b, second part: Models of the ONNX OCR engine
 # ==============================================================================
-# The PP-OCRv5 mobile detector and the Korean, English, CJK, Latin, Arabic, and East Slavic recognizers (PaddleOCR weights, Apache-2.0,
-# converted to ONNX by RapidOCR, Apache-2.0) and each recognizer's character list, 67 MB in all (40.6 MB for CJK, Latin, Arabic, and East
-# Slavic), each pinned by SHA-256 in scripts/install-onnx-ocr-models.sh, which checks it before it is copied. They are data that onnxruntime
-# reads in a sandboxed helper process (docs/policy-decisions.md, entries 230 and 246).
+# The PP-OCRv5 mobile detector, orientation classifier, and the Korean, English, CJK, Latin, Arabic, and East Slavic recognizers (PaddleOCR
+# weights, Apache-2.0, converted to ONNX by RapidOCR, Apache-2.0) with each recognizer's character list, plus the lazy-loaded Kraken PP-OCRv6
+# small HTR cursive line recognizer and codec (`rec-htr.onnx`, 12.37 MB, Inria/Kraken Apache-2.0, Zenodo 21788405), ~79 MB in all, each pinned
+# by SHA-256 in scripts/install-onnx-ocr-models.sh, which checks it before it is copied. They are data that onnxruntime reads in a sandboxed
+# helper process (docs/policy-decisions.md, entries 230, 246, and 651).
 FROM ${NODE_IMAGE} AS ocronnx
 
 RUN apt-get update \
@@ -736,7 +737,8 @@ RUN test -s /opt/ocr-onnx/det.onnx \
     && test -s /opt/ocr-onnx/rec-cjk.onnx && test -s /opt/ocr-onnx/dict-cjk.txt \
     && test -s /opt/ocr-onnx/rec-latin.onnx && test -s /opt/ocr-onnx/dict-latin.txt \
     && test -s /opt/ocr-onnx/rec-arabic.onnx && test -s /opt/ocr-onnx/dict-arabic.txt \
-    && test -s /opt/ocr-onnx/rec-eslav.onnx && test -s /opt/ocr-onnx/dict-eslav.txt
+    && test -s /opt/ocr-onnx/rec-eslav.onnx && test -s /opt/ocr-onnx/dict-eslav.txt \
+    && test -s /opt/ocr-onnx/rec-htr.onnx && test -s /opt/ocr-onnx/dict-htr.json
 
 # MIDI renderer: FluidSynth (LGPL, run unmodified as a separate sandboxed program) turns a Standard MIDI File into sound with the General MIDI
 # SoundFont of timgm6mb-soundfont (6 MB, GPL-2 data that the program only reads), which the Debian alternatives link default-GM.sf2 names.

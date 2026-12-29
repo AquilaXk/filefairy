@@ -663,7 +663,7 @@ fi
 # when a result frame comes back, so session creation AND an inference of both models ran under this container's seccomp profile; a refused system call
 # of the runtime shows in the first bytes of the helper's standard error, which are printed on failure.
 onnx_missing=""
-for onnx_file in det.onnx cls.onnx rec.onnx dict.txt rec-eng.onnx dict-eng.txt rec-cjk.onnx dict-cjk.txt rec-latin.onnx dict-latin.txt rec-arabic.onnx dict-arabic.txt rec-eslav.onnx dict-eslav.txt; do
+for onnx_file in det.onnx cls.onnx rec.onnx dict.txt rec-eng.onnx dict-eng.txt rec-cjk.onnx dict-cjk.txt rec-latin.onnx dict-latin.txt rec-arabic.onnx dict-arabic.txt rec-eslav.onnx dict-eslav.txt rec-htr.onnx dict-htr.json; do
   if [ ! -s "/opt/ocr-onnx/$onnx_file" ]; then
     onnx_missing="${onnx_missing:+${onnx_missing}, }${onnx_file}"
   fi

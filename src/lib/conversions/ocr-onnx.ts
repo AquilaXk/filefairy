@@ -9,6 +9,13 @@ import {
   classifyAndReorientSuspectLines,
   ONNX_OCR_CLS_FILE,
 } from './ocr-onnx-cls';
+import {
+  loadHtrCodecFile,
+  ONNX_OCR_HTR_DICT_FILE,
+  ONNX_OCR_HTR_FILE,
+  rescueCursiveLinesWithHtr,
+  type LoadedHtrRecognizer,
+} from './ocr-onnx-htr';
 import { rescueArabicEmbeddedDigits } from './ocr-onnx-arabic-digits';
 import {
   ARC_MAX_FILL_RATIO,
@@ -120,7 +127,7 @@ const SPACE_PROBABILITY_WITH_GAP = 0.003;
 /** A run of ink-free columns at least this share of the strip height wide is a gap between words. */
 const GAP_MIN_HEIGHT_SHARE = 0.25;
 
-export { ONNX_OCR_CLS_FILE };
+export { ONNX_OCR_CLS_FILE, ONNX_OCR_HTR_DICT_FILE, ONNX_OCR_HTR_FILE };
 export {
   cropLineArc,
   cropLineCurve,
@@ -1729,6 +1736,8 @@ interface LoadedModels {
   detector: OrtSession;
   /** Optional 180-degree line orientation classifier (`cls.onnx`), loaded lazily only when a page has suspect lines. */
   classifier: Promise<OrtSession | null> | null;
+  /** Optional Kraken PP-OCRv6 small HTR cursive recognizer (`rec-htr.onnx`), loaded lazily only on low-confidence English paper lines. */
+  htrRecognizer: Promise<LoadedHtrRecognizer | null> | null;
   /** Recognizers are loaded when a page first asks for one: a helper that reads Korean never pays for the English model. */
   recognizers: Map<OnnxRecognizer, Promise<LoadedRecognizer>>;
   recognizerOptions: Record<string, unknown>;
@@ -1824,6 +1833,24 @@ async function optionalEngRecognizerOf(models: LoadedModels): Promise<LoadedReco
   }
 }
 
+/** Optional Kraken PP-OCRv6 small HTR recognizer (`rec-htr.onnx` + `dict-htr.json`), loaded lazily on first qualifying cursive line; returns null when absent. */
+function htrRecognizerOf(models: LoadedModels): Promise<LoadedHtrRecognizer | null> {
+  if (models.htrRecognizer) return models.htrRecognizer;
+  const modelPath = path.join(models.modelDir, ONNX_OCR_HTR_FILE);
+  const dictPath = path.join(models.modelDir, ONNX_OCR_HTR_DICT_FILE);
+  if (!fs.existsSync(modelPath) || !fs.existsSync(dictPath)) return Promise.resolve(null);
+  const codec = loadHtrCodecFile(dictPath);
+  if (!codec) return Promise.resolve(null);
+  const entry = models.ort.InferenceSession.create(modelPath, models.recognizerOptions)
+    .then((session): LoadedHtrRecognizer => ({ session, codec }))
+    .catch(() => null);
+  models.htrRecognizer = entry;
+  void entry.then((loadedHtr) => {
+    if (loadedHtr === null && models.htrRecognizer === entry) models.htrRecognizer = null;
+  });
+  return entry;
+}
+
 async function loadDetector(modelDir: string, threads: number, runtime?: OnnxRuntime): Promise<LoadedModels> {
   const key = `${modelDir}|${threads}`;
   if (loaded) {
@@ -1846,7 +1873,7 @@ async function loadDetector(modelDir: string, threads: number, runtime?: OnnxRun
   const recognizerOptions = { ...baseOptions, enableCpuMemArena: true, enableMemPattern: false };
   const promise = (async (): Promise<LoadedModels> => {
     const detector = await ort.InferenceSession.create(detectorFile, detectorOptions);
-    return { ort, detector, classifier: null, recognizers: new Map(), recognizerOptions, modelDir, key };
+    return { ort, detector, classifier: null, htrRecognizer: null, recognizers: new Map(), recognizerOptions, modelDir, key };
   })();
   loaded = promise;
   try {
@@ -1870,12 +1897,18 @@ export async function releaseOnnxOcr(): Promise<void> {
   loaded = null;
   if (!current) return;
   try {
-    const { detector, classifier, recognizers } = await current;
-    const [clsSettled, ...sessions] = await Promise.allSettled([classifier ?? Promise.resolve(null), ...recognizers.values()]);
+    const { detector, classifier, htrRecognizer, recognizers } = await current;
+    const [clsSettled, htrSettled, ...sessions] = await Promise.allSettled([
+      classifier ?? Promise.resolve(null),
+      htrRecognizer ?? Promise.resolve(null),
+      ...recognizers.values(),
+    ]);
     const clsRelease = clsSettled.status === 'fulfilled' && clsSettled.value ? [clsSettled.value.release?.()] : [];
+    const htrRelease = htrSettled.status === 'fulfilled' && htrSettled.value ? [htrSettled.value.session.release?.()] : [];
     await Promise.all([
       detector.release?.(),
       ...clsRelease,
+      ...htrRelease,
       ...sessions.flatMap((r) => (r.status === 'fulfilled' ? [r.value.session.release?.()] : [])),
     ]);
   } catch {
@@ -2083,6 +2116,60 @@ async function tryWholeStripSingleLineRescue(params: {
   return betterEvidence || betterConfidence ? { box: wholeBox, crop: wholeCrop, line: wholeLine } : null;
 }
 
+function isSmallSingleLineCrop(width: number, height: number): boolean {
+  return (
+    (height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) ||
+    (height <= 128 && width >= 2 * height) ||
+    (height <= ONNX_WIDE_LINE_CROP_MAX_HEIGHT_PX && width >= ONNX_WIDE_LINE_CROP_MIN_ASPECT * height)
+  );
+}
+
+async function runPostPassLineRescues(params: {
+  models: LoadedModels;
+  recognizerKind: OnnxRecognizer;
+  wholeStripRescued: boolean;
+  rgb: Uint8Array;
+  width: number;
+  height: number;
+  language: string;
+  reads: readonly RotatedBox[];
+  allowVerticals: readonly boolean[];
+  crops: readonly OnnxCropStrip[];
+  lines: Map<number, DecodedLine>;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const { models, recognizerKind, wholeStripRescued, rgb, width, height, language, reads, allowVerticals, crops, lines, signal } = params;
+  // Item #5B: clean-room Arabic embedded Western digit rescue via `rec-eng.onnx` (only runs when unconsumed ink islands exist).
+  if (recognizerKind === 'arabic') {
+    await rescueArabicEmbeddedDigits({
+      ort: models.ort,
+      crops,
+      lines,
+      measureColumnInk: darkPixelsPerColumn,
+      groupBatches: groupRecognizerBatches,
+      decodeCtc,
+      loadEngRecognizer: () => optionalEngRecognizerOf(models),
+      signal,
+    });
+    return;
+  }
+  // Policy 651: lazy-loaded Kraken PP-OCRv6 small HTR rescue for low-confidence (< 0.80) English cursive lines on neutral paper.
+  if (recognizerKind === 'eng' && !wholeStripRescued) {
+    await rescueCursiveLinesWithHtr({
+      ort: models.ort,
+      loadHtrRecognizer: () => htrRecognizerOf(models),
+      rgb,
+      width,
+      height,
+      language,
+      boxes: reads,
+      allowVerticals,
+      lines,
+      signal,
+    });
+  }
+}
+
 /** Recognizes a page that `prepareOnnxInput` (ocr-onnx-input.ts) made; this is what the helper process runs. */
 export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrOptions = {}): Promise<OcrResult> {
   const modelDir = options.modelDir ?? readConfigVar(ONNX_OCR_MODEL_DIR_ENV);
@@ -2110,11 +2197,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   // A label or a cropped line (the same images that Tesseract reads as one block) is enlarged by the detector's minimum size until it is a
   // blur that finds no text: when nothing is found in such an image, the whole image is the line, which is how the recogniser is used on a crop.
   // Small line crops must take the whole-strip fallback before the 0.45 probability-map retry so blurred short strips do not shatter into per-glyph fragments.
-  const isSmallLineCrop =
-    (height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) ||
-    (height <= 128 && width >= 2 * height) ||
-    (height <= ONNX_WIDE_LINE_CROP_MAX_HEIGHT_PX && width >= ONNX_WIDE_LINE_CROP_MIN_ASPECT * height);
-  if (boxes.length === 0 && isSmallLineCrop) {
+  if (boxes.length === 0 && isSmallSingleLineCrop(width, height)) {
     boxes = [{ cx: width / 2, cy: height / 2, width, height, angle: 0, score: 1 }];
   }
   // When a full-size marked page yields zero boxes at 0.6 (e.g., faint cursive or low-contrast strokes), retry in-memory
@@ -2188,19 +2271,20 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
     signal,
   });
 
-  // Item #5B: clean-room Arabic embedded Western digit rescue via `rec-eng.onnx` (only runs when unconsumed ink islands exist).
-  if (recognizerKind === 'arabic') {
-    await rescueArabicEmbeddedDigits({
-      ort,
-      crops,
-      lines,
-      measureColumnInk: darkPixelsPerColumn,
-      groupBatches: groupRecognizerBatches,
-      decodeCtc,
-      loadEngRecognizer: () => optionalEngRecognizerOf(models),
-      signal,
-    });
-  }
+  await runPostPassLineRescues({
+    models,
+    recognizerKind,
+    wholeStripRescued: wholeStripRescue !== null,
+    rgb,
+    width,
+    height,
+    language: options.language ?? 'eng',
+    reads,
+    allowVerticals,
+    crops,
+    lines,
+    signal,
+  });
 
   const items = boxes.map((box, index) => ({ box, index }));
   const lineBlocks: OcrLineBlock[] = [];

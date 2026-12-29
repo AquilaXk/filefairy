@@ -34,6 +34,8 @@ const EXPECTED_MODEL_FILES = [
   'dict-arabic.txt',
   'rec-eslav.onnx',
   'dict-eslav.txt',
+  'rec-htr.onnx',
+  'dict-htr.json',
 ] as const;
 const PACKAGE = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8')) as { dependencies: Record<string, string> };
 const stages = parseDockerfile(DOCKERFILE);
@@ -115,26 +117,37 @@ describe('the install script of the ONNX OCR models', () => {
       'ARABIC_DICT_SHA256',
       'ESLAV_REC_SHA256',
       'ESLAV_DICT_SHA256',
+      'HTR_REC_SHA256',
+      'HTR_DICT_SHA256',
       'ORT_WHEEL_SHA256',
       'ORT_LICENSE_SHA256',
       'ORT_NOTICES_SHA256',
       'PADDLEOCR_LICENSE_SHA256',
       'RAPIDOCR_LICENSE_SHA256',
+      'KRAKEN_LICENSE_SHA256',
     ]) {
       expect(pin(name), name).toMatch(SHA256);
     }
     expect(pin('CLS_SHA256')).toBe('54379ae5174d026780215fc748a7f31910dee36818e63d49e17dc598ecc82df7');
+    expect(pin('HTR_REC_SHA256')).toBe('8a9442932438bd8b41506f863fd59e3d9708463472e403f8e1deef78e2b5c3a4');
+    expect(pin('HTR_DICT_SHA256')).toBe('2e4a7f570276883c105eb9b12658e4ecf5fb094376d68080f56ee1e3684db39c');
     for (const file of EXPECTED_MODEL_FILES) {
-      expect(INSTALL, `install_file for ${file}`).toMatch(new RegExp(`install_file "\\$\\w+" "\\$\\w+" ${file.replaceAll('.', '\\.')}$`, 'm'));
+      expect(INSTALL, `install_file/install_from for ${file}`).toMatch(
+        new RegExp(`install_(?:file|from) "[^"]+" "\\$\\w+" ${file.replaceAll('.', '\\.')}$`, 'm')
+      );
       expect(INSTALL, `NOTICE line for ${file}`).toMatch(new RegExp(`^${file.replaceAll('.', '\\.')}\\s+`, 'm'));
     }
-    for (const name of ['PADDLEOCR_COMMIT', 'RAPIDOCR_COMMIT']) expect(pin(name), name).toMatch(COMMIT);
+    for (const name of ['PADDLEOCR_COMMIT', 'RAPIDOCR_COMMIT', 'HTR_HF_COMMIT', 'KRAKEN_COMMIT']) {
+      expect(pin(name), name).toMatch(COMMIT);
+    }
     expect(pin('ORT_WHEEL_URL')).toMatch(new RegExp(`^https://files\\.pythonhosted\\.org/packages/[0-9a-f/]+/onnxruntime-${pin('ORT_VERSION').replaceAll('.', '\\.')}-[^/]+\\.whl$`));
     expect(INSTALL).toContain('install_from_wheel onnxruntime/LICENSE "$ORT_LICENSE_SHA256" licenses/onnxruntime.LICENSE');
     expect(INSTALL).toContain('install_from_wheel onnxruntime/ThirdPartyNotices.txt "$ORT_NOTICES_SHA256" licenses/onnxruntime.ThirdPartyNotices.txt');
     expect(INSTALL).not.toContain('microsoft/onnxruntime');
     expect(INSTALL).toContain('raw.githubusercontent.com/PaddlePaddle/PaddleOCR/${PADDLEOCR_COMMIT}/LICENSE');
     expect(INSTALL).toContain('raw.githubusercontent.com/RapidAI/RapidOCR/${RAPIDOCR_COMMIT}/LICENSE');
+    expect(INSTALL).toContain('raw.githubusercontent.com/mittagessen/kraken/${KRAKEN_COMMIT}/LICENSE');
+    expect(INSTALL).toContain('https://huggingface.co/Magn1mf/pp-ocrv6-small-htr-onnx/resolve/${HTR_HF_COMMIT}');
   });
 
   it('keeps the onnxruntime notices in step with the version of the package it ships', () => {
@@ -142,7 +155,13 @@ describe('the install script of the ONNX OCR models', () => {
   });
 
   it('installs the licence files named in the image copy and the licensing guide', () => {
-    for (const file of ['onnxruntime.LICENSE', 'onnxruntime.ThirdPartyNotices.txt', 'paddleocr.LICENSE', 'rapidocr.LICENSE']) {
+    for (const file of [
+      'onnxruntime.LICENSE',
+      'onnxruntime.ThirdPartyNotices.txt',
+      'paddleocr.LICENSE',
+      'rapidocr.LICENSE',
+      'kraken.LICENSE',
+    ]) {
       expect(INSTALL, file).toContain(`licenses/${file}`);
       expect(LICENSING, file).toContain(`/licenses/onnx-ocr.${file}`);
     }

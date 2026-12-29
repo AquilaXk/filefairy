@@ -938,7 +938,22 @@ describe.skipIf(multilingualModelsMissing)('real-engine handwriting, curved/pers
     const clara = await recognizePage(readRealworld('clara_barton_cursive.jpg'), 'eng', { detectOrientation: false });
     expect(clara.enginePath).toBe('onnx');
     expect(clara.result.wordCount).toBeGreaterThan(100);
-    expect(clara.result.text.toLowerCase()).toContain('before');
+    const claraLower = clara.result.text.toLowerCase();
+    const claraHighlights = ['90', '91', 'before', 'family'].filter((hl) => claraLower.includes(hl));
+    expect(claraHighlights.length).toBeGreaterThanOrEqual(3);
+    expect(claraLower).toContain('91');
+    expect(claraLower).toContain('before');
+    expect(claraLower).toContain('family');
+    expect(claraLower).toContain('from the hotel to a family');
+
+    // Historical English handwritten page keeps 4/4 highlights with zero non-Latin script leakage (Policy 651).
+    const h965 = await recognizePage(readRealworld('handwritten_pd_h96566k.jpg'), 'eng', { detectOrientation: false });
+    expect(h965.enginePath).toBe('onnx');
+    const h965Lower = h965.result.text.toLowerCase();
+    for (const hl of ['relay', 'first', 'actual', 'case']) {
+      expect(h965Lower, `handwritten_pd_h96566k missing ${hl}`).toContain(hl);
+    }
+    expect(h965.result.text).not.toMatch(/[\u0370-\u1FFF\u2E80-\uFFFF]/);
 
     // Perspective tilted outdoor sign rescued from >1200% Tesseract noise to <15% CER via quad homography + rescue tie-break.
     const persp = await recognizePage(readRealworld('perspective_en_img10.jpg'), 'eng', { detectOrientation: false });

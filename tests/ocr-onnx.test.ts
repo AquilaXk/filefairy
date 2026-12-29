@@ -18,6 +18,8 @@ import {
   normalizeVisualRtlWord,
   ONNX_MAX_LOADED_RECOGNIZERS,
   ONNX_OCR_CLS_FILE,
+  ONNX_OCR_HTR_DICT_FILE,
+  ONNX_OCR_HTR_FILE,
   ONNX_OCR_MODEL_DIR_ENV,
   ONNX_RECOGNIZER_FILES,
   onnxOcrAvailable,
@@ -67,6 +69,17 @@ import {
   slicePlanarStrip,
   spliceRescuedDigitsIntoLine,
 } from '../src/lib/conversions/ocr-onnx-arabic-digits';
+import {
+  buildLatinHtrClassMask,
+  cropLineForHtr,
+  decodeHtrCtc,
+  HTR_INPUT_HEIGHT,
+  HTR_SIDE_PADDING_PX,
+  isEligibleLineForHtr,
+  isNeutralLightPaperPage,
+  parseHtrCodecJson,
+  shouldAcceptHtrLine,
+} from '../src/lib/conversions/ocr-onnx-htr';
 import { prepareOnnxInput, recognizePageOnnx } from '../src/lib/conversions/ocr-onnx-input';
 import { createLosslessSandwichPdfFromImage } from '../src/lib/conversions/ocr-pdf-combiner';
 import { placeWords } from '../src/lib/conversions/ocr-text-layer';
@@ -2125,6 +2138,281 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
       }
     }
     expect(extractTextBoxes(ringMap, sealW, sealH)).toEqual([]);
+  });
+
+  it('masks non-Latin HTR CTC classes, enforces neutral light-paper & <0.80 guards, and loads rec-htr.onnx lazily (policy 651)', async () => {
+    // 1. Codec parsing (valid + fail-closed invalid) and Latin-only CTC class mask blocking Hebrew/Arabic/Cyrillic/CJK.
+    const codecJson = JSON.stringify({
+      versao: 1,
+      brancoIndice: 0,
+      classes: 10,
+      caracteres: {
+        ' ': 1,
+        '1': 2,
+        '3': 3,
+        '4': 4,
+        'ר': 5, // Hebrew resh that leaked in unmasked Kraken on handwritten_pd_h96566k.jpg
+        'Ж': 6, // Cyrillic
+        '中': 7, // CJK
+        a: 8,
+        '-': 9,
+      },
+    });
+    const codec = parseHtrCodecJson(codecJson);
+    expect(codec).not.toBeNull();
+    expect(codec!.latinMask).toEqual(new Uint8Array([1, 1, 1, 1, 1, 0, 0, 0, 1, 1]));
+    expect(buildLatinHtrClassMask(['', ' ', 'a', 'ר', 'أ', '中', '.'], 0)).toEqual(new Uint8Array([1, 1, 1, 0, 0, 0, 1]));
+    expect(parseHtrCodecJson('')).toBeNull();
+    expect(parseHtrCodecJson('{bad')).toBeNull();
+    expect(parseHtrCodecJson(JSON.stringify({ classes: 1, brancoIndice: 0, caracteres: {} }))).toBeNull();
+    expect(parseHtrCodecJson(JSON.stringify({ classes: 100_000, brancoIndice: 0, caracteres: {} }))).toBeNull();
+
+    // Decode [1, 10, 8] where step 3 gives Hebrew 'ר' (class 5) highest prob 0.72 and ASCII '-' (class 9) 0.25 -> masked out to '-'.
+    const steps = 8;
+    const classes = 10;
+    const probs = new Float32Array(classes * steps);
+    for (let t = 0; t < steps; t++) probs[0 * steps + t] = 0.01;
+    probs[2 * steps + 1] = 0.95; // '1'
+    probs[3 * steps + 2] = 0.94; // '3'
+    probs[5 * steps + 3] = 0.72; // 'ר' (masked out!)
+    probs[9 * steps + 3] = 0.25; // '-' (allowed!)
+    probs[4 * steps + 5] = 0.96; // '4'
+    probs[0 * steps + 0] = 0.99;
+    probs[0 * steps + 4] = 0.99;
+    probs[0 * steps + 6] = 0.99;
+    probs[0 * steps + 7] = 0.99;
+    const decoded = decodeHtrCtc(probs, classes, steps, codec!, { contentWidth: 96, padPx: HTR_SIDE_PADDING_PX });
+    expect(decoded.text).toBe('13-4');
+    expect(decoded.text).not.toContain('ר');
+
+    // 2. Neutral light-paper page guard accepts white/aged paper and rejects dark-mode & colorful outdoor scene pages.
+    const fillRgb = (w: number, h: number, r: number, g: number, b: number): Uint8Array => {
+      const buf = new Uint8Array(w * h * 3);
+      for (let i = 0; i < buf.length; i += 3) {
+        buf[i] = r;
+        buf[i + 1] = g;
+        buf[i + 2] = b;
+      }
+      return buf;
+    };
+    expect(isNeutralLightPaperPage(fillRgb(64, 64, 240, 236, 224), 64, 64)).toBe(true); // aged cream paper
+    expect(isNeutralLightPaperPage(fillRgb(64, 64, 20, 20, 22), 64, 64)).toBe(false); // dark-mode
+    expect(isNeutralLightPaperPage(fillRgb(64, 64, 90, 145, 55), 64, 64)).toBe(false); // colorful olive sign
+    expect(isNeutralLightPaperPage(fillRgb(64, 64, 210, 110, 40), 64, 64)).toBe(false); // vivid orange poster
+
+    // 3. Per-line eligibility & acceptance guards.
+    const horizBox: RotatedBox = { cx: 120, cy: 50, width: 200, height: 32, angle: 0, score: 0.9 };
+    const lowLine: DecodedLine = { text: 'fromthehtetoafam', confidence: 0.68, chars: [...'fromthehtetoafam'].map((char, i) => ({ char, step: i, probability: 0.68 })), steps: 32 };
+    const highLine: DecodedLine = { text: 'Printed clean line', confidence: 0.94, chars: [...'Printed clean line'].map((char, i) => ({ char, step: i, probability: 0.94 })), steps: 32 };
+    expect(isEligibleLineForHtr(horizBox, lowLine, false)).toBe(true);
+    expect(isEligibleLineForHtr(horizBox, highLine, false)).toBe(false);
+    expect(isEligibleLineForHtr(horizBox, lowLine, true)).toBe(false); // vertical
+    expect(isEligibleLineForHtr({ ...horizBox, width: 24 }, lowLine, false)).toBe(false); // tiny speck
+    expect(isEligibleLineForHtr({ ...horizBox, quad: [[0, 0], [100, 0], [100, 30], [0, 30]] }, lowLine, false)).toBe(false);
+    expect(isEligibleLineForHtr({ ...horizBox, curve: [{ x: 0, yTop: 0, yBot: 20 }] }, lowLine, false)).toBe(false);
+    expect(
+      isEligibleLineForHtr(
+        { ...horizBox, arc: { ox: 0, oy: 0, rInnerX: 80, rInnerY: 80, rOuterX: 100, rOuterY: 100, thetaStart: -2, thetaEnd: -1, topAtOuter: true } },
+        lowLine,
+        false
+      )
+    ).toBe(false);
+
+    const htrGood: DecodedLine = { text: 'from the hotel', confidence: 0.88, chars: [...'from the hotel'].map((char, i) => ({ char, step: i, probability: 0.88 })), steps: 32 };
+    const htrEmpty: DecodedLine = { text: '   ', confidence: 0, chars: [], steps: 32 };
+    const htrWeak: DecodedLine = { text: 'abc', confidence: 0.55, chars: [...'abc'].map((char, i) => ({ char, step: i, probability: 0.55 })), steps: 32 };
+    expect(shouldAcceptHtrLine(lowLine, htrGood)).toBe(true);
+    expect(shouldAcceptHtrLine(lowLine, htrEmpty)).toBe(false);
+    expect(shouldAcceptHtrLine(lowLine, htrWeak)).toBe(false);
+
+    // 4. HTR crop shape: height 96, 16 px zero-valued side margins, inverted ink > 0.
+    const cropRgb = fillRgb(200, 80, 240, 240, 240);
+    for (let y = 30; y < 50; y++) {
+      for (let x = 60; x < 140; x++) {
+        const p = (y * 200 + x) * 3;
+        cropRgb[p] = 20;
+        cropRgb[p + 1] = 20;
+        cropRgb[p + 2] = 20;
+      }
+    }
+    const htrCrop = cropLineForHtr(cropRgb, 200, 80, { cx: 100, cy: 40, width: 120, height: 30, angle: 0 });
+    expect(htrCrop.padPx).toBe(HTR_SIDE_PADDING_PX);
+    expect(htrCrop.totalWidth).toBe(htrCrop.contentWidth + 2 * HTR_SIDE_PADDING_PX);
+    expect(htrCrop.data.length).toBe(3 * HTR_INPUT_HEIGHT * htrCrop.totalWidth);
+    // Left and right 16-px margins stay exact 0.0; center ink pixel is strongly positive (> 0.7).
+    expect(htrCrop.data[48 * htrCrop.totalWidth + 2]).toBe(0);
+    expect(htrCrop.data[48 * htrCrop.totalWidth + htrCrop.totalWidth - 2]).toBe(0);
+    expect(htrCrop.data[48 * htrCrop.totalWidth + (htrCrop.totalWidth >> 1)]).toBeGreaterThan(0.7);
+
+    // 5. End-to-end lazy-loading, missing-file no-op, printed-page 0-call guard, and rescue + release with mock runtime.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onnx-htr-test-'));
+    const created: string[] = [];
+    const released: string[] = [];
+    let htrRuns = 0;
+    let engConf = 0.95;
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'det.onnx'), 'stub');
+      fs.writeFileSync(path.join(tmpDir, 'rec-eng.onnx'), 'stub');
+      fs.writeFileSync(path.join(tmpDir, 'dict-eng.txt'), 'a\nb\nc\n');
+      const whitePage = await sharp({ create: { width: 320, height: 120, channels: 3, background: { r: 248, g: 246, b: 240 } } })
+        .png()
+        .toBuffer();
+      const colorfulPage = await sharp({ create: { width: 320, height: 120, channels: 3, background: { r: 60, g: 140, b: 40 } } })
+        .png()
+        .toBuffer();
+
+      const runtime: OnnxRuntime = {
+        Tensor: class {
+          constructor(
+            public readonly type: 'float32',
+            public readonly data: Float32Array,
+            public readonly dims: number[]
+          ) {}
+        },
+        InferenceSession: {
+          async create(file: string) {
+            const base = path.basename(file);
+            created.push(base);
+            if (base === 'det.onnx') {
+              return {
+                inputNames: ['x'],
+                async run(feeds) {
+                  const [, , h, w] = Object.values(feeds)[0].dims;
+                  const map = new Float32Array(w * h);
+                  for (let y = Math.floor(h * 0.35); y < Math.floor(h * 0.65); y++) {
+                    for (let x = Math.floor(w * 0.1); x < Math.floor(w * 0.9); x++) map[y * w + x] = 0.95;
+                  }
+                  return { y: { data: map, dims: [1, 1, h, w] } };
+                },
+                async release() {
+                  released.push(base);
+                },
+              };
+            }
+            if (base === 'rec-eng.onnx') {
+              return {
+                inputNames: ['x'],
+                async run() {
+                  // classes = 5 (0: blank, 1: 'a', 2: 'b', 3: 'c', 4: ' '), steps = 6 -> emits "abc" at engConf
+                  const s = 6;
+                  const c = 5;
+                  const out = new Float32Array(s * c);
+                  for (let t = 0; t < s; t++) out[t * c + 0] = 0.99;
+                  out[1 * c + 0] = 1 - engConf;
+                  out[1 * c + 1] = engConf;
+                  out[3 * c + 0] = 1 - engConf;
+                  out[3 * c + 2] = engConf;
+                  out[5 * c + 0] = 1 - engConf;
+                  out[5 * c + 3] = engConf;
+                  return { y: { data: out, dims: [1, s, c] } };
+                },
+                async release() {
+                  released.push(base);
+                },
+              };
+            }
+            // rec-htr.onnx -> emits "13 4" (and tries to emit Hebrew 'ר' at step 3 which Latin mask blocks!)
+            return {
+              inputNames: ['imagem'],
+              async run() {
+                htrRuns++;
+                const s = 10;
+                const c = 10;
+                const out = new Float32Array(c * s);
+                for (let t = 0; t < s; t++) out[0 * s + t] = 0.99;
+                out[0 * s + 2] = 0.02;
+                out[2 * s + 2] = 0.95; // '1'
+                out[0 * s + 4] = 0.02;
+                out[3 * s + 4] = 0.95; // '3'
+                out[0 * s + 5] = 0.01;
+                out[5 * s + 5] = 0.7; // 'ר' -> masked!
+                out[1 * s + 5] = 0.28; // ' ' -> wins!
+                out[0 * s + 7] = 0.02;
+                out[4 * s + 7] = 0.96; // '4'
+                return { probs: { data: out, dims: [1, c, s] } };
+              },
+              async release() {
+                released.push(base);
+              },
+            };
+          },
+        },
+      };
+
+      // (a) High-confidence printed page -> 0 HTR loads even when rec-htr.onnx exists.
+      fs.writeFileSync(path.join(tmpDir, ONNX_OCR_HTR_FILE), 'stub');
+      fs.writeFileSync(path.join(tmpDir, ONNX_OCR_HTR_DICT_FILE), codecJson);
+      engConf = 0.94;
+      const printedRes = await recognizePageOnnx(whitePage, {
+        modelDir: tmpDir,
+        runtime,
+        recognizer: 'eng',
+        language: 'eng',
+        threads: 1,
+        detectorMinSide: 32,
+        detectorMaxSide: 320,
+        recoverSpaces: false,
+      });
+      expect(printedRes.text).toBe('abc');
+      expect(created).toEqual(['det.onnx', 'rec-eng.onnx']);
+      expect(htrRuns).toBe(0);
+
+      // (b) Low-confidence line on colorful outdoor scene -> page guard blocks HTR (0 loads, 0 runs).
+      engConf = 0.62;
+      const sceneRes = await recognizePageOnnx(colorfulPage, {
+        modelDir: tmpDir,
+        runtime,
+        recognizer: 'eng',
+        language: 'eng',
+        threads: 1,
+        detectorMinSide: 32,
+        detectorMaxSide: 320,
+        recoverSpaces: false,
+      });
+      expect(sceneRes.text).toBe('abc');
+      expect(created).toEqual(['det.onnx', 'rec-eng.onnx']);
+      expect(htrRuns).toBe(0);
+
+      // (c) Missing rec-htr.onnx on disk -> graceful silent no-op even on low-confidence light-paper page.
+      fs.rmSync(path.join(tmpDir, ONNX_OCR_HTR_FILE));
+      const missingHtrRes = await recognizePageOnnx(whitePage, {
+        modelDir: tmpDir,
+        runtime,
+        recognizer: 'eng',
+        language: 'eng',
+        threads: 1,
+        detectorMinSide: 32,
+        detectorMaxSide: 320,
+        recoverSpaces: false,
+      });
+      expect(missingHtrRes.text).toBe('abc');
+      expect(htrRuns).toBe(0);
+
+      // (d) Present rec-htr.onnx + low-confidence light-paper line -> lazy-loads HTR, rescues line, masks Hebrew, releases cleanly.
+      fs.writeFileSync(path.join(tmpDir, ONNX_OCR_HTR_FILE), 'stub');
+      const rescuedRes = await recognizePageOnnx(whitePage, {
+        modelDir: tmpDir,
+        runtime,
+        recognizer: 'eng',
+        language: 'eng',
+        threads: 1,
+        detectorMinSide: 32,
+        detectorMaxSide: 320,
+        recoverSpaces: false,
+      });
+      expect(rescuedRes.text).toBe('13 4');
+      expect(rescuedRes.text).not.toContain('ר');
+      expect(rescuedRes.lineBlocks![0].words.map((w) => w.text)).toEqual(['13', '4']);
+      expect(rescuedRes.lineBlocks![0].words[0].bbox.x).toBeLessThan(rescuedRes.lineBlocks![0].words[1].bbox.x);
+      expect(created).toEqual(['det.onnx', 'rec-eng.onnx', ONNX_OCR_HTR_FILE]);
+      expect(htrRuns).toBe(1);
+
+      await releaseOnnxOcr();
+      expect(released).toContain(ONNX_OCR_HTR_FILE);
+    } finally {
+      await releaseOnnxOcr();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 
