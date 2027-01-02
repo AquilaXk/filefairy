@@ -124,10 +124,10 @@ const SAMPLES: readonly SampleCase[] = [
     inkscape: 'alike',
   },
   // CorelDRAW X7 circular badge: libcdr 0.1.11 (LibreOffice 26.8.4.1+, commits 41d41e83 and 194446b3) fits each glyph of
-  // "POWERED BY" around its ellipse path and draws the CDR v16 character outline of "APACHE" as vector curves, whereas older
-  // libcdr 0.1.7 (used by Inkscape on Ubuntu 24.04) emitted both as flat straight-line text. Pin "tm" and verify all rendered
-  // pages visually via chain SSIM rather than comparing selectable text counts across divergent libcdr versions.
-  { id: 'office-pb-poi.cdr', extension: 'cdr', targets: DXF_TARGETS, pageSize: A4_POINTS, pages: 1, pagePhrases: [['tm']], embeddedPictures: 1, inkscape: 'none' },
+  // "POWERED BY" around its ellipse path and draws CDR v16 character outlines as vector curves, whereas older libcdr 0.1.7
+  // (used by Inkscape on Ubuntu 24.04) emitted straight-line selectable text. Verify page geometry, embedded bitmap, and
+  // rendered output across all targets via visual chain SSIM rather than comparing selectable text across libcdr versions.
+  { id: 'office-pb-poi.cdr', extension: 'cdr', targets: DXF_TARGETS, pageSize: A4_POINTS, pages: 1, pagePhrases: [NO_PHRASE], embeddedPictures: 1, inkscape: 'none' },
   { id: 'lo-fdo65220-2.cdr', extension: 'cdr', targets: DXF_TARGETS, pageSize: A4_POINTS, pages: 1, pagePhrases: [NO_PHRASE], inkscape: 'alike' },
   // Twelve gradient bitmaps under heavy outlines fill the page edge to edge: the renderers differ by a pixel along every edge and in the banding
   // (measured 0.75 for the SVG and above 0.8 for the rest of the chain). Inkscape draws the envelope's body dark where every other renderer draws it white
