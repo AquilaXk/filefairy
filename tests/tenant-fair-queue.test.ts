@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Queue, Worker } from '../src/lib/queue/bullmq-engine';
-import { mayEnqueue } from '../src/lib/queue/concurrency-limit';
+import { CONCURRENCY_LIMIT_ENV, DEFAULT_FREE_CONCURRENCY, mayEnqueue } from '../src/lib/queue/concurrency-limit';
+import { PLAN_CONCURRENCY } from '../src/lib/plan-limits';
 import { resourceQueues } from '../src/lib/queue/conversion-queue';
 import {
   DEFAULT_QUEUE_TENANT_ACTIVE_LIMIT,
@@ -158,17 +159,25 @@ describe('the cap of a heavy queue and the concurrency limit of an account', () 
   const data = (label: string): ConversionJobData => ({ userId: owner, sourceFormat: 'docx', targetFormat: 'pdf', fileName: label }) as unknown as ConversionJobData;
 
   it('hold back a job without hiding it from the count: waiting jobs over the cap still use the limit of the account', async () => {
-    for (let i = 1; i <= 5; i++) added.push((await cpuQueue.add('convert', data(`doc${i}`))).id);
+    for (let i = 1; i <= DEFAULT_FREE_CONCURRENCY; i++) added.push((await cpuQueue.add('convert', data(`doc${i}`))).id);
 
-    expect(await mayEnqueue(owner, 'free')).toEqual({ allowed: false, limit: 5 });
+    expect(await mayEnqueue(owner, 'free')).toEqual({ allowed: false, limit: DEFAULT_FREE_CONCURRENCY });
     const first = await cpuQueue._popNextWaiting?.();
     const second = await cpuQueue._popNextWaiting?.();
     const third = await cpuQueue._popNextWaiting?.();
 
     expect([Boolean(first), Boolean(second), third]).toEqual([true, true, undefined]);
-    expect(await cpuQueue.countJobsByUser?.(owner, ['active'])).toBe(2);
-    expect(await cpuQueue.countJobsByUser?.(owner, ['waiting'])).toBe(3);
-    expect(await mayEnqueue(owner, 'free')).toEqual({ allowed: false, limit: 5 });
+    expect(await cpuQueue.countJobsByUser?.(owner, ['active'])).toBe(DEFAULT_QUEUE_TENANT_ACTIVE_LIMIT);
+    expect(await cpuQueue.countJobsByUser?.(owner, ['waiting'])).toBe(
+      DEFAULT_FREE_CONCURRENCY - DEFAULT_QUEUE_TENANT_ACTIVE_LIMIT
+    );
+    expect(await mayEnqueue(owner, 'free')).toEqual({ allowed: false, limit: DEFAULT_FREE_CONCURRENCY });
+    expect(await mayEnqueue(owner, 'paid')).toEqual(
+      PLAN_CONCURRENCY.paid > DEFAULT_FREE_CONCURRENCY
+        ? { allowed: true }
+        : { allowed: false, limit: PLAN_CONCURRENCY.paid }
+    );
+    vi.stubEnv(CONCURRENCY_LIMIT_ENV.paid, String(DEFAULT_FREE_CONCURRENCY + 5));
     expect(await mayEnqueue(owner, 'paid')).toEqual({ allowed: true });
   });
 });

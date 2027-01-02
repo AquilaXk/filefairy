@@ -122,6 +122,10 @@ describe('Security, Developer API & Distributed Quota Hardening (Issue #178)', (
   });
 
   describe('2. Distributed Quota Accounting & API Key Scopes (guard.ts)', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
     it('isScopeAllowed supports exact, wildcard, and hierarchical scopes', () => {
       expect(isScopeAllowed(['*'], 'convert')).toBe(true);
       expect(isScopeAllowed(['jobs:*'], 'jobs:read')).toBe(true);
@@ -161,6 +165,7 @@ describe('Security, Developer API & Distributed Quota Hardening (Issue #178)', (
     });
 
     it('atomically reserves, commits, and rolls back quota through redisKeyStore transactions', async () => {
+      vi.stubEnv('PRICING_ENABLED', 'true');
       const req = new Request('http://localhost/api/v1/convert', {
         headers: { 'x-api-key': fullAccessKey.secretKey },
       });

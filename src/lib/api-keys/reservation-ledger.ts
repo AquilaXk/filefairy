@@ -204,6 +204,24 @@ export function parseReservationId(reservationId: string): { userId: string; day
   return named.userId && named.day ? named : undefined;
 }
 
+const FREE_ACTIVITY_PREFIX = 'free-activity:';
+
+/** Lightweight activity-only token carried through sync and queued conversions when pricing is suspended. */
+export function freeActivityReservationId(userId: string): string {
+  return `${FREE_ACTIVITY_PREFIX}${encodeURIComponent(userId)}`;
+}
+
+/** Extracts the actor id from a free-mode activity token, or undefined for regular credit reservations. */
+export function parseFreeActivityReservationId(reservationId: string | undefined): string | undefined {
+  if (!reservationId || !reservationId.startsWith(FREE_ACTIVITY_PREFIX)) return undefined;
+  try {
+    const userId = decodeURIComponent(reservationId.slice(FREE_ACTIVITY_PREFIX.length));
+    return userId || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const EXTENSION_STATUS: Readonly<Record<string, QuotaExtension['status']>> = { '1': 'extended', '0': 'does-not-fit', '-1': 'no-reservation' };
 
 /** The keys every step on one reservation is given: those of its window, the package balance, its extensions and the list of charges. */

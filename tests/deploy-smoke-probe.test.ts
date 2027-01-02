@@ -107,6 +107,7 @@ beforeEach(() => {
   keysClient = redisKeyStore.getRedisClient();
   redisKeyStore.setRedisClient(null);
   redisKeyStore.resetStore();
+  vi.stubEnv('PRICING_ENABLED', 'true');
   vi.stubEnv('TRUSTED_PROXIES', PROD_TRUSTED_PROXIES);
   vi.stubEnv('ANONYMOUS_DAILY_LIMIT', '10');
   vi.mocked(dispatchConversion).mockClear();

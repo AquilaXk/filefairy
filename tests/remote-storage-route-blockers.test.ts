@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { PLAN_MAX_FILE_BYTES } from '../src/lib/plan-limits';
 import { startS3StubServer, type S3StubServer, type StubRequestRecord } from './helpers/s3-stub-server';
 
 /**
@@ -31,7 +30,7 @@ const PROVIDER_DETAIL = ['SlowDown', 'AccessDenied', 'AKIAOCIEXAMPLE', 'S3 reque
 const PART_URL_WINDOW_SECONDS = 900;
 const SEVEN_DAYS_SECONDS = 604_800;
 const MIB = 1024 * 1024;
-const FREE_TIER_CAP_BYTES = PLAN_MAX_FILE_BYTES.free;
+const UNCHECKED_EXTRA_PART_BYTES = MIB;
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
 const CSV = Buffer.from('name,score\nAlice,100\nBob,95\n');
@@ -112,6 +111,10 @@ describe('object-store routes after the final review', () => {
   }
 
   describe('storage outages on the remaining routes', () => {
+    beforeEach(() => {
+      vi.stubEnv('PRICING_ENABLED', 'true');
+    });
+
     it('answers an upload to /api/queue/jobs that the store refuses with 503 and settles the quota', async () => {
       const { user, cookie } = await loadUser('qjobs');
       failStore((req) => req.method === 'POST' && req.query.has('uploads'), 503, 'SlowDown');
@@ -249,7 +252,7 @@ describe('object-store routes after the final review', () => {
         match: (req) => {
           if (req.method === 'GET' && req.query.has('uploadId')) {
             listings += 1;
-            if (listings === 2) server.uploads.get(req.query.get('uploadId') as string)?.set(2, Buffer.alloc(FREE_TIER_CAP_BYTES + 1));
+            if (listings === 2) server.uploads.get(req.query.get('uploadId') as string)?.set(2, Buffer.alloc(UNCHECKED_EXTRA_PART_BYTES, 0x78));
           }
           return false;
         },

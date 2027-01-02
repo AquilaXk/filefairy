@@ -20,6 +20,7 @@ import { concurrencyLimitResponse } from '../src/lib/queue/concurrency-limit';
 import { fileSizeLimitProblem } from '../src/lib/api/file-size-limit';
 import { importLargerThanLeftResponse, uploadBudgetRefusalResponse } from '../src/lib/api/upload-budget-response';
 import { conversionRefusalResponse } from '../src/lib/api/conversion-refusal-response';
+import { dailyBudgetBytes } from '../src/lib/api-keys/anonymous-upload-budget';
 import { AUTH_ERROR_CODES, URL_IMPORT_ERROR_CODES } from '../src/lib/refusal-codes';
 import { FREE_DAILY_CREDITS, PLAN_MAX_FILE_BYTES, SINGLE_REQUEST_BODY_MAX_BYTES } from '../src/lib/plan-limits';
 import type { TestLocale } from './helpers/intl';
@@ -76,12 +77,13 @@ describe('typed problems carry their numbers as fields, worded per locale', () =
   });
 
   it('words the plan limit of a file from the plan and the size the 413 names', async () => {
-    const res = fileSizeLimitProblem({ id: 'user-1', tier: 'free' }, 3 * 1024 ** 3, '/api/convert');
+    const overFreeLimitBytes = 12 * 1024 ** 3;
+    const res = fileSizeLimitProblem({ id: 'user-1', tier: 'free' }, overFreeLimitBytes, '/api/convert');
     const { status, body } = await bodyOf(res!);
-    expect(body).toMatchObject({ plan: 'free', sizeBytes: 3 * 1024 ** 3, limitBytes: PLAN_MAX_FILE_BYTES.free });
+    expect(body).toMatchObject({ plan: 'free', sizeBytes: overFreeLimitBytes, limitBytes: PLAN_MAX_FILE_BYTES.free });
     const korean = worded(useProblemWording, 'ko', body, status);
     expectKorean(korean, 'plan limit');
-    expect(korean).toContain('3 GB');
+    expect(korean).toContain('12 GB');
     expect(korean).not.toContain(body.detail as string);
   });
 
@@ -119,11 +121,11 @@ describe('typed problems carry their numbers as fields, worded per locale', () =
     expect(koreanSessions).not.toContain('계정 없이');
 
     const bytes = await bodyOf(uploadBudgetRefusalResponse('open-bytes', '/api/v1/uploads', 'free'));
-    expect(bytes.body).toMatchObject({ refusal: 'open-bytes', limitBytes: 2 * 1024 ** 3, plan: 'free' });
-    expect(worded(useProblemWording, 'en', bytes.body, bytes.status)).toBe('On your plan, the uploads open at once may total 2 GB. Finish or cancel one, then try again.');
+    expect(bytes.body).toMatchObject({ refusal: 'open-bytes', limitBytes: dailyBudgetBytes('free'), plan: 'free' });
+    expect(worded(useProblemWording, 'en', bytes.body, bytes.status)).toBe('On your plan, the uploads open at once may total 20 GB. Finish or cancel one, then try again.');
     const koreanBytes = worded(useProblemWording, 'ko', bytes.body, bytes.status);
     expectKorean(koreanBytes, 'open bytes');
-    expect(koreanBytes).toContain('2 GB');
+    expect(koreanBytes).toContain('20 GB');
   });
 
   /** The 429 of a job that needs `requiredUnits` conversions when `remaining` of a free account's day are left. */

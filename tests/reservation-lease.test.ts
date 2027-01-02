@@ -317,6 +317,7 @@ describe('POST /api/v1/jobs when the password of a job or a graph cannot be seal
   ])('answers 503 for %s and gives the unit back at once, since nothing was handed off', async (_label, body) => {
     const user = await userStore.createUser({ email: `seal_${crypto.randomBytes(6).toString('hex')}@lease.test`, name: 'seal', tier: 'paid' });
     const { secretKey } = await redisKeyStore.generateApiKey(user.id, 'seal', { scopes: ['convert:write'] });
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('KEY_HASH_PEPPER', 'pepper-for-this-test-0123456789abcdef');
     for (const name of ['JOB_SECRET_KEK', 'STORAGE_VAULT_KEY', 'KEY_ENCRYPTION_KEY', 'JWT_SECRET']) vi.stubEnv(name, '');
@@ -350,6 +351,9 @@ describe('POST /api/v1/jobs when the queue stores the job and then fails', () =>
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.stubEnv('REDIS_URL', '');
+    vi.stubEnv('REDIS_HOST', '');
     vi.restoreAllMocks();
     restoreIsolatedRetentionLedger();
     fs.rmSync(ledgerDir, { recursive: true, force: true });
@@ -369,6 +373,7 @@ describe('POST /api/v1/jobs when the queue stores the job and then fails', () =>
   }
 
   it('answers the stored job and leaves the unit to it, so the job is charged when it completes', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const { res, userId } = await submit({ filename: 'scores.csv', inputBufferBase64: Buffer.from(CSV).toString('base64') });
 
     expect(res.status).toBe(202);

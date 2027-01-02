@@ -157,6 +157,14 @@ async function checkPublicEndpoints(base, commonHeaders, origin) {
     '404 page must advertise noindex'
   );
 
+  const billingRes = await timedFetch(`${base}/api/billing/status`, { headers: commonHeaders });
+  assert.equal(billingRes.status, 200, `GET /api/billing/status returned ${billingRes.status}`);
+  const billingJson = await billingRes.json();
+  if (billingJson.enabled === false) {
+    const pricingRes = await timedFetch(`${base}/pricing`, { headers: commonHeaders });
+    assert.equal(pricingRes.status, 404, `GET /pricing when billing disabled returned ${pricingRes.status}, expected 404`);
+  }
+
   const validPng = makeValidPngBuffer();
   const syncConvertRes = await timedFetch(`${base}/api/convert`, {
     method: 'POST',
@@ -182,6 +190,13 @@ async function checkPublicEndpoints(base, commonHeaders, origin) {
   assert.equal(unauthRes.status, 401, `POST /api/v1/convert without API key returned ${unauthRes.status}`);
 
   return validPng;
+}
+
+async function readQuotaMode(base, apiHeaders) {
+  const res = await timedFetch(`${base}/api/keys/usage`, { headers: apiHeaders });
+  assert.equal(res.status, 200, `GET /api/keys/usage returned ${res.status}`);
+  const body = await res.json();
+  return { unlimited: body?.usage?.unlimited === true };
 }
 
 async function readQuota(base, apiHeaders, label) {
@@ -217,7 +232,20 @@ async function checkAuthenticatedApiFlows(base, commonHeaders, apiKey, validPng,
     `POST /api/v1/convert non-multipart returned ${nonMultipartRes.status}, expected 4xx`
   );
 
-  const beforeSyncQuota = await readQuota(base, apiHeaders, 'before POST /api/v1/convert');
+  const { unlimited } = await readQuotaMode(base, apiHeaders);
+  let beforeSyncQuota = 0;
+  if (unlimited) {
+    const jobsRes = await timedFetch(`${base}/api/v1/jobs?limit=1`, { headers: apiHeaders });
+    assert.equal(jobsRes.status, 200, `before POST /api/v1/convert: GET /api/v1/jobs returned ${jobsRes.status}`);
+    assert.equal(
+      jobsRes.headers.get('ratelimit-remaining'),
+      null,
+      'unlimited free mode must omit RateLimit-Remaining header'
+    );
+  } else {
+    beforeSyncQuota = await readQuota(base, apiHeaders, 'before POST /api/v1/convert');
+  }
+
   const syncV1Res = await timedFetch(`${base}/api/v1/convert`, {
     method: 'POST',
     headers: { ...apiHeaders, accept: 'application/octet-stream' },
@@ -227,12 +255,15 @@ async function checkAuthenticatedApiFlows(base, commonHeaders, apiKey, validPng,
   const syncJpg = Buffer.from(await syncV1Res.arrayBuffer());
   assertJpegBytes(syncJpg, 'POST /api/v1/convert');
 
-  const afterSyncQuota = await readQuota(base, apiHeaders, 'after POST /api/v1/convert');
-  assert.equal(
-    afterSyncQuota,
-    beforeSyncQuota - 1,
-    `expected quota to decrease by 1 after sync v1 convert (${beforeSyncQuota} -> ${afterSyncQuota})`
-  );
+  let afterSyncQuota = 0;
+  if (!unlimited) {
+    afterSyncQuota = await readQuota(base, apiHeaders, 'after POST /api/v1/convert');
+    assert.equal(
+      afterSyncQuota,
+      beforeSyncQuota - 1,
+      `expected quota to decrease by 1 after sync v1 convert (${beforeSyncQuota} -> ${afterSyncQuota})`
+    );
+  }
 
   const asyncSubmitRes = await timedFetch(`${base}/api/v1/jobs`, {
     method: 'POST',
@@ -253,12 +284,15 @@ async function checkAuthenticatedApiFlows(base, commonHeaders, apiKey, validPng,
   const asyncJpg = Buffer.from(await downloadRes.arrayBuffer());
   assertJpegBytes(asyncJpg, 'GET /api/storage/file (async job output)');
 
-  const afterAsyncQuota = await readQuota(base, apiHeaders, 'after completed async POST /api/v1/jobs');
-  assert.equal(
-    afterAsyncQuota,
-    afterSyncQuota - 1,
-    `expected quota to decrease by 1 after async v1 job (${afterSyncQuota} -> ${afterAsyncQuota})`
-  );
+  let afterAsyncQuota = 0;
+  if (!unlimited) {
+    afterAsyncQuota = await readQuota(base, apiHeaders, 'after completed async POST /api/v1/jobs');
+    assert.equal(
+      afterAsyncQuota,
+      afterSyncQuota - 1,
+      `expected quota to decrease by 1 after async v1 job (${afterSyncQuota} -> ${afterAsyncQuota})`
+    );
+  }
 
   const corruptRes = await timedFetch(`${base}/api/v1/jobs`, {
     method: 'POST',
@@ -277,12 +311,14 @@ async function checkAuthenticatedApiFlows(base, commonHeaders, apiKey, validPng,
     );
   }
 
-  const afterFailedQuota = await readQuota(base, apiHeaders, 'after failed corrupt POST /api/v1/jobs');
-  assert.equal(
-    afterFailedQuota,
-    afterAsyncQuota,
-    `expected quota not to decrease on failed corrupt input (${afterAsyncQuota} -> ${afterFailedQuota})`
-  );
+  if (!unlimited) {
+    const afterFailedQuota = await readQuota(base, apiHeaders, 'after failed corrupt POST /api/v1/jobs');
+    assert.equal(
+      afterFailedQuota,
+      afterAsyncQuota,
+      `expected quota not to decrease on failed corrupt input (${afterAsyncQuota} -> ${afterFailedQuota})`
+    );
+  }
 }
 
 /**

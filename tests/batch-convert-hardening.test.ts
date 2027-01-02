@@ -181,6 +181,7 @@ describe('/api/convert/batch per-worker concurrency slot charging', () => {
   });
 
   it('caps workerCount to available slots (4 held + 1 batch worker = 5) and returns 429 to a 6th request', async () => {
+    vi.stubEnv('CONVERSION_CONCURRENCY_FREE', '5');
     const caller = await createCaller('free');
     const waitingByName: Array<{ filename: string; release: () => void }> = [];
     let started = 0;

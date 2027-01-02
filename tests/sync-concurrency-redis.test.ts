@@ -173,13 +173,14 @@ describe('Redis ZSET Sync Concurrency Lease', () => {
 
   it('prevents parallel async burst TOCTOU via atomic acquireEnqueueLease in Redis and in-memory modes (F-07)', async () => {
     const limit = concurrencyLimitFor(tier);
+    const burstSize = limit + 15;
     const redisBurst = await Promise.all(
-      Array.from({ length: 20 }, () => acquireEnqueueLease(userId, tier))
+      Array.from({ length: burstSize }, () => acquireEnqueueLease(userId, tier))
     );
     const grantedRedis = redisBurst.filter((s) => s.granted);
     const rejectedRedis = redisBurst.filter((s) => !s.granted);
     expect(grantedRedis).toHaveLength(limit);
-    expect(rejectedRedis).toHaveLength(20 - limit);
+    expect(rejectedRedis).toHaveLength(burstSize - limit);
     for (const slot of grantedRedis) {
       if (slot.granted) slot.release();
     }
@@ -189,12 +190,12 @@ describe('Redis ZSET Sync Concurrency Lease', () => {
     setSyncSlotRedisClient(null);
     const memUser = `usr_burst_mem_${Date.now()}`;
     const memBurst = await Promise.all(
-      Array.from({ length: 20 }, () => acquireEnqueueLease(memUser, 'free'))
+      Array.from({ length: burstSize }, () => acquireEnqueueLease(memUser, 'free'))
     );
     const grantedMem = memBurst.filter((s) => s.granted);
     const rejectedMem = memBurst.filter((s) => !s.granted);
     expect(grantedMem).toHaveLength(limit);
-    expect(rejectedMem).toHaveLength(20 - limit);
+    expect(rejectedMem).toHaveLength(burstSize - limit);
     for (const slot of grantedMem) {
       if (slot.granted) slot.release();
     }

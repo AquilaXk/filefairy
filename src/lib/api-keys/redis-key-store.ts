@@ -68,6 +68,7 @@ import {
   RESERVATION_LEASE,
   RedisReservationLedger,
   reservationIdOf,
+  parseFreeActivityReservationId,
   parseReservationId,
   type ChargeOptions,
   type PackageGrant,
@@ -81,7 +82,7 @@ import {
   type Settlement,
 } from './reservation-ledger';
 import type { PromoGrant, PromoGrantOutcome, PromoVoidOutcome } from './promo-grants';
-import { recordConversionFromReservation } from '../metrics/daily-activity';
+import { recordConversionActivity, recordConversionFromReservation } from '../metrics/daily-activity';
 import { logChargedConversion } from './charge-request-log';
 import { createLogger } from '../logger';
 
@@ -535,6 +536,7 @@ export class RedisKeyStore extends KeyStore {
    * ended, or whose day's count is gone, is not extended and no count is written for it.
    */
   public async extendQuota(reservationId: string, extensionId: string, units: number): Promise<QuotaExtension> {
+    if (parseFreeActivityReservationId(reservationId)) return { status: 'extended' };
     const named = parseReservationId(reservationId);
     const extension: QuotaExtension = named
       ? await this.ledger().extend(reservationId, extensionId, units, (await quotaAllowanceOf(named.userId)).limit)
@@ -550,6 +552,7 @@ export class RedisKeyStore extends KeyStore {
    * Answers false when the reservation is gone. A failure in Redis throws.
    */
   public async renewReservation(reservationId: string, leaseMs: number): Promise<boolean> {
+    if (parseFreeActivityReservationId(reservationId)) return true;
     return this.ledger().renew(reservationId, leaseMs);
   }
 
@@ -576,6 +579,15 @@ export class RedisKeyStore extends KeyStore {
    * Confirms successful task completion and finalizes the reservation.
    */
   public async commitQuota(reservationId: string, charge?: ChargeOptions): Promise<boolean> {
+    const freeActor = parseFreeActivityReservationId(reservationId);
+    if (freeActor) {
+      void recordConversionActivity({
+        actorId: freeActor,
+        client: this.redisClient,
+        keyPrefix: this.keyPrefix,
+      }).catch(() => {});
+      return true;
+    }
     const committed = await this.endReservation('commit', reservationId, (ledger) => ledger.commit(reservationId, charge));
     if (committed?.success === false) log.warn(`[RedisKeyStore] Commit found no live reservation ${reservationId}`);
     this.warnUncharged(reservationId, committed);
@@ -614,10 +626,21 @@ export class RedisKeyStore extends KeyStore {
     charge?: ChargeOptions
   ): Promise<{ success: boolean; difference: number }> {
     const safeUnits = Math.max(0, Number.isFinite(actualUnits) ? Math.floor(actualUnits) : 0);
+    const extraUnits = Math.max(0, Number.isFinite(charge?.extra) ? Math.floor(charge?.extra ?? 0) : 0);
+    const freeActor = parseFreeActivityReservationId(reservationId);
+    if (freeActor) {
+      if (safeUnits > 0 || extraUnits > 0) {
+        void recordConversionActivity({
+          actorId: freeActor,
+          client: this.redisClient,
+          keyPrefix: this.keyPrefix,
+        }).catch(() => {});
+      }
+      return { success: true, difference: 0 };
+    }
     const settled = await this.endReservation('settle', reservationId, (ledger) => ledger.settle(reservationId, safeUnits, charge));
     if (settled?.success === false) log.warn(`[RedisKeyStore] Settle found no live reservation ${reservationId}`);
     this.warnUncharged(reservationId, settled);
-    const extraUnits = Math.max(0, Number.isFinite(charge?.extra) ? Math.floor(charge?.extra ?? 0) : 0);
     if (settled?.success === true && (safeUnits > 0 || extraUnits > 0)) {
       this.logCharge(reservationId, settled, charge);
       void recordConversionFromReservation(reservationId, {
@@ -633,6 +656,7 @@ export class RedisKeyStore extends KeyStore {
    * Rolls back reserved quota units when a conversion fails or times out.
    */
   public async rollbackQuota(reservationId: string): Promise<boolean> {
+    if (parseFreeActivityReservationId(reservationId)) return true;
     return (await this.endReservation('rollback', reservationId, (ledger) => ledger.rollback(reservationId))) === true;
   }
 

@@ -396,6 +396,10 @@ describe('Deep Review 2 — P0-01..P0-09 fixes', () => {
   });
 
   describe('P0-06: eliminates redundant per-request getQuotaUsage and findByUser lookups', () => {
+    beforeEach(() => {
+      vi.stubEnv('PRICING_ENABLED', 'true');
+    });
+
     it('calls getQuotaUsage once and subscriptionStore.findByUser once during POST /api/v1/jobs', async () => {
       const { secretKey } = await createAuthedApiKey('quota-dedupe-jobs');
       const quotaSpy = vi.spyOn(redisKeyStore, 'getQuotaUsage');

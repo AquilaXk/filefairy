@@ -66,6 +66,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   redisUserStore.setRedisClient(null);
   redisKeyStore.setRedisClient(null);
@@ -261,6 +262,7 @@ describe('the typed refusal reaches the routes as a 503', () => {
   });
 
   it('answers /api/keys/usage with 503 and Retry-After when the quota read is refused by the account store', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const user = await redisUserStore.createUser({ email: uniqueEmail(), name: 'Usage user' });
     const token = createSessionToken(redisUserStore.sanitizeUser(user));
     vi.spyOn(redisKeyStore, 'getQuotaUsage').mockRejectedValue(new AuthStoreUnavailableError());

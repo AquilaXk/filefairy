@@ -124,6 +124,7 @@ describe('the capture task in the graph engine', () => {
 
 describe.skipIf(skipUnless('a Python 3 interpreter for the stand-in driver', PYTHON !== undefined))('the capture task through the jobs API', () => {
   it('runs a named capture/website task with no upload, stores its URL sealed, charges one unit, and keeps the page for download', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     standIn();
     worker = new Worker<ConversionJobData, ConversionJobResult>([...allConversionQueues] as never, (job) => processNodeJob(job), { concurrency: 2 });
     attachJobLifecycleListeners(worker);
@@ -155,6 +156,7 @@ describe.skipIf(skipUnless('a Python 3 interpreter for the stand-in driver', PYT
   }, 40_000);
 
   it('accepts the capture node of a graph the same way, and refuses an address that cannot be captured before a unit is reserved', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     standIn();
     const who = await caller();
     const initGraph = vi.spyOn(graphScheduler, 'initGraph');
@@ -182,6 +184,7 @@ describe('the capture task is on by default and fails closed when switched off',
     ['zero', '0'],
     ['anything but true', 'on'],
   ])('refuses a graph and a named-task job with the 422 code capture_unavailable and reserves nothing when the switch is %s', async (_what, value) => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('CAPTURE_WEBSITE_ENABLED', value);
     const who = await caller();
     const initGraph = vi.spyOn(graphScheduler, 'initGraph');

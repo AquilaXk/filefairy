@@ -15,6 +15,7 @@ import { s3Storage } from '../src/lib/storage/s3-storage';
 import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
 import type { User } from '../src/lib/auth/types';
+import { formatBytes } from '../src/lib/format-bytes';
 import {
   PLAN_MAX_FILE_BYTES,
   SINGLE_REQUEST_BODY_MAX_BYTES,
@@ -300,6 +301,6 @@ describe('/api/v1/jobs holds every stored file of a graph to the plan limit', ()
     const body = await res.json();
     expect(res.status, JSON.stringify(body)).toBe(PAYLOAD_TOO_LARGE);
     expect(body.title).toBe('Payload Too Large');
-    expect(body.detail).toMatch(/exceeds the 1 GiB limit for the free plan\.$/);
+    expect(body.detail).toMatch(new RegExp(`exceeds the ${formatBytes(PLAN_MAX_FILE_BYTES.free)} limit for the free plan\\.$`));
   });
 });

@@ -37,6 +37,7 @@ describe.each([
   let redisClient: Redis | null = null;
 
   beforeEach(async (ctx) => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     fakeTime = Date.now();
     const clock = () => fakeTime;
 
@@ -87,6 +88,7 @@ describe.each([
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     setIdempotencyStore(null);
     setDiskProbe(undefined);
     if (redisClient) {

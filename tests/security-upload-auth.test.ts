@@ -9,6 +9,7 @@ import { UPLOAD_SESSION_NOT_FOUND } from '../src/lib/api/storage-error-response'
 import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
 import type { User } from '../src/lib/auth/types';
+import { PLAN_MAX_FILE_BYTES } from '../src/lib/plan-limits';
 
 const BASE_URL = 'http://localhost:3000';
 const createdKeys: string[] = [];
@@ -118,21 +119,21 @@ describe('Security: Multipart Upload Authentication and Ownership Guard', () => 
   it('(c) rejects parts exceeding 64 MiB with 413, and rejects totalSize exceeding tier limit with 413', async () => {
     const alice = await createUser('alice_size', 'free');
 
-    // 1. totalSize exceeds the free plan limit (1 GiB)
+    // 1. totalSize exceeds the free plan limit (10 GiB)
     const overTierReq = new NextRequest(`${BASE_URL}/api/storage/multipart?action=initiate`, {
       method: 'POST',
       headers: sessionHeaders(alice, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         filename: 'huge-archive.zip',
         mimeType: 'application/zip',
-        totalSize: 1024 * 1024 * 1024 + 1, // one byte over the 1 GiB free limit
+        totalSize: PLAN_MAX_FILE_BYTES.free + 1, // one byte over the 10 GiB free limit
       }),
     });
     const overTierRes = await multipartPost(overTierReq);
     expect(overTierRes.status).toBe(413);
     const overTierJson = await overTierRes.json();
     expect(overTierJson.status).toBe(413);
-    expect(overTierJson.detail).toContain('exceeds the 1 GiB limit for the free plan');
+    expect(overTierJson.detail).toContain('exceeds the 10 GiB limit for the free plan');
 
     // 2. Part size exceeds 64 MiB
     const validInitReq = new NextRequest(`${BASE_URL}/api/storage/multipart?action=initiate`, {

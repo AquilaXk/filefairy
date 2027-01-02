@@ -427,6 +427,7 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
   });
 
   it('replays Idempotency-Key without reserving a second credit', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const ip = nextAnonIp();
     const anonId = anonBucketId(ip);
     const key = `idem_${crypto.randomUUID()}`;
@@ -448,6 +449,7 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
   });
 
   it('cancels an anonymous queued capture job and refunds its quota reservation', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const ip = nextAnonIp();
     const anonId = anonBucketId(ip);
     const res = await captureJobsRoute(anonPost(ip, { url: 'https://example.com/wait', targetFormat: 'jpg' }));
@@ -503,6 +505,7 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
 
 describe.skipIf(skipUnless('a Python 3 interpreter for the stand-in driver', PYTHON !== undefined))('memory queue worker capture execution', () => {
   it('processes an anonymous capture job from the memory queue, stores the output, drops sealed data, and serves the download', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     standIn();
     worker = new Worker<ConversionJobData, ConversionJobResult>([resourceQueues.memory] as never, (job) => processConversionJob(job), { concurrency: 2 });
     attachJobLifecycleListeners(worker);
@@ -543,6 +546,7 @@ describe.skipIf(skipUnless('a Python 3 interpreter for the stand-in driver', PYT
   }, 30_000);
 
   it('rolls back quota when a queued capture fails on the worker and records the refusal code', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     standIn();
     worker = new Worker<ConversionJobData, ConversionJobResult>([resourceQueues.memory] as never, (job) => processConversionJob(job), { concurrency: 1 });
     attachJobLifecycleListeners(worker);

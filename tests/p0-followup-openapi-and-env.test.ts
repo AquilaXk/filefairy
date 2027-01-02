@@ -241,6 +241,7 @@ describe('P0-03 & P0-05 follow-up verification', () => {
       vi.stubEnv('GOOGLE_CLIENT_ID', 'client-id-123');
       expect(isGoogleSignInEnabled()).toBe(true);
 
+      vi.stubEnv('PRICING_ENABLED', 'true');
       vi.stubEnv('PADDLE_API_KEY', 'pdl_key');
       vi.stubEnv('PADDLE_WEBHOOK_SECRET', 'pdl_sec');
       vi.stubEnv('PADDLE_CLIENT_TOKEN', 'pdl_tok');
