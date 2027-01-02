@@ -11,12 +11,13 @@ import { ConversionFailedError, PayloadLimitError } from '../types';
 export const MAX_SVG_OPTIMIZE_BYTES = 16 * 1024 * 1024;
 
 const EDITOR_PREFIXES = ['inkscape', 'sodipodi', 'illustrator', 'sketch'] as const;
-const EDITOR_NAMESPACE_URIS = new Set([
-  'http://www.inkscape.org/namespaces/inkscape',
-  'http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd',
-  'http://ns.adobe.com/AdobeIllustrator/10.0/',
-  'http://www.bohemiancoding.com/sketch/ns',
+const EDITOR_NAMESPACE_SUFFIXES = new Set([
+  'www.inkscape.org/namespaces/inkscape',
+  'sodipodi.sourceforge.net/DTD/sodipodi-0.dtd',
+  'ns.adobe.com/AdobeIllustrator/10.0/',
+  'www.bohemiancoding.com/sketch/ns',
 ]);
+const URI_SCHEME_PREFIX_RE = /^https?:\/\//i;
 
 /** Elements whose interior whitespace and text content must remain untouched. */
 const PROTECTED_TAG_RE = /<(script|style|text|tspan|pre)(\s[^>]*)?>[\s\S]*?<\/\1\s*>|<!\[CDATA\[[\s\S]*?\]\]>/gi;
@@ -48,7 +49,7 @@ function stripEditorXmlns(segment: string): string {
     const uri = dq ?? sq ?? '';
     const lowerPrefix = prefix.toLowerCase();
     if (
-      EDITOR_NAMESPACE_URIS.has(uri) ||
+      EDITOR_NAMESPACE_SUFFIXES.has(uri.replace(URI_SCHEME_PREFIX_RE, '')) ||
       (EDITOR_PREFIXES as readonly string[]).includes(lowerPrefix)
     ) {
       return '';

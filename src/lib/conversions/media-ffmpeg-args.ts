@@ -850,6 +850,23 @@ async function addAudioBitrateArgs(ctx: BuildContext, stage: AudioStageInput, re
   }
 }
 
+function isValidSampleRate(rate: number): boolean {
+  return Number.isFinite(rate) && rate >= MIN_AUDIO_SAMPLE_RATE && rate <= MAX_AUDIO_SAMPLE_RATE;
+}
+
+function explicitSampleRateArg(options: ConversionOptions): string[] | undefined {
+  if (typeof options.audio?.sampleRate === 'number') {
+    if (!isValidSampleRate(options.audio.sampleRate)) {
+      throw new InvalidMediaOptionError(`Invalid audio sample rate: ${options.audio.sampleRate}. Allowed range: 8000 to 192000 Hz.`);
+    }
+    return ['-ar', String(options.audio.sampleRate)];
+  }
+  if (typeof options.audioSampleRate === 'number' && isValidSampleRate(options.audioSampleRate)) {
+    return ['-ar', String(options.audioSampleRate)];
+  }
+  return undefined;
+}
+
 /** `-ar`: the spec's fixed rate, the request's rate, or for a spec encoder the rate the input already keeps or is brought to. */
 async function audioSampleRateArgs(ctx: BuildContext, stage: AudioStageInput): Promise<string[]> {
   const { input, options, ffmpegBin } = ctx;
@@ -857,15 +874,8 @@ async function audioSampleRateArgs(ctx: BuildContext, stage: AudioStageInput): P
   if (audioSpec?.fixedSampleRate !== undefined) {
     return ['-ar', String(audioSpec.fixedSampleRate)];
   }
-  if (typeof options.audio?.sampleRate === 'number') {
-    if (!Number.isFinite(options.audio.sampleRate) || options.audio.sampleRate < MIN_AUDIO_SAMPLE_RATE || options.audio.sampleRate > MAX_AUDIO_SAMPLE_RATE) {
-      throw new InvalidMediaOptionError(`Invalid audio sample rate: ${options.audio.sampleRate}. Allowed range: 8000 to 192000 Hz.`);
-    }
-    return ['-ar', String(options.audio.sampleRate)];
-  }
-  if (typeof options.audioSampleRate === 'number' && Number.isFinite(options.audioSampleRate) && options.audioSampleRate >= MIN_AUDIO_SAMPLE_RATE && options.audioSampleRate <= MAX_AUDIO_SAMPLE_RATE) {
-    return ['-ar', String(options.audioSampleRate)];
-  }
+  const explicit = explicitSampleRateArg(options);
+  if (explicit !== undefined) return explicit;
   const limitSpec = stage.audioLimitSpec;
   if (limitSpec && (limitSpec.allowedSampleRates || limitSpec.maxSampleRate) && fs.existsSync(input.path)) {
     // The caller set no rate: an input the encoder codes natively keeps its rate (a forced rate makes libopus
@@ -877,10 +887,7 @@ async function audioSampleRateArgs(ctx: BuildContext, stage: AudioStageInput): P
   if (audioSpec?.defaultSampleRate !== undefined && specEncoderInUse) {
     return ['-ar', String(audioSpec.defaultSampleRate)];
   }
-  if (ctx.tgt === 'swf') {
-    return ['-ar', '44100'];
-  }
-  return [];
+  return ctx.tgt === 'swf' ? ['-ar', '44100'] : [];
 }
 
 function audioVolumeFilter(options: ConversionOptions): string | undefined {

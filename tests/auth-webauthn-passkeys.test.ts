@@ -11,18 +11,25 @@ import { hashPassword } from '../src/lib/auth/crypto';
 import { eraseAccount, planAccountErasure } from '../src/lib/auth/erase-account';
 import { resetLoginRateLimiterStore } from '../src/lib/auth/login-rate-limiter';
 import {
+  consumePasskeyChallenge,
   createPasskey,
   createPasskeyChallenge,
+  deleteAllPasskeysForUser,
+  deletePasskey,
   findPasskeyById,
   listPasskeysForUser,
+  passkeyRecordKey,
+  recordPasskeyUse,
   resetPasskeyStore,
+  sanitizePasskey,
+  userPasskeysIndexKey,
 } from '../src/lib/auth/passkey-store';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { createSessionCookie, createSessionToken, getSessionFromRequest } from '../src/lib/auth/session';
 import { revokeStandingAccess } from '../src/lib/auth/standing-access';
 import { generateTotpSecret, sealTotpSecret } from '../src/lib/auth/totp';
 import { coseKeyToPublicKey, MAX_PASSKEYS_PER_USER, WebAuthnVerificationError } from '../src/lib/auth/webauthn';
-import { CborDecodeError, decodeCborExact } from '../src/lib/auth/webauthn-cbor';
+import { CborDecodeError, decodeCborExact, decodeCborPrefix, MAX_CBOR_BYTES, MAX_CBOR_ITEMS } from '../src/lib/auth/webauthn-cbor';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
 
 const ORIGIN = 'http://localhost:3000';
@@ -761,5 +768,223 @@ describe('WebAuthn Passkeys', () => {
       [-2, new Uint8Array(paddedE)],
     ]);
     expect(() => coseKeyToPublicKey(paddedExpMap)).toThrow(WebAuthnVerificationError);
+  });
+
+  it('decodes RFC 8949 integer widths, simple values, and rejects malformed/oversized CBOR fail-closed', () => {
+    // 1-byte, 2-byte, 4-byte, and safe 8-byte unsigned integers plus simple values false/true/null
+    expect(decodeCborExact(new Uint8Array([0x18, 0x2a]))).toBe(42);
+    expect(decodeCborExact(new Uint8Array([0x19, 0x01, 0x00]))).toBe(256);
+    expect(decodeCborExact(new Uint8Array([0x1a, 0x00, 0x01, 0x00, 0x00]))).toBe(65536);
+    const safeU64 = Buffer.alloc(9);
+    safeU64[0] = 0x1b;
+    safeU64.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER), 1);
+    expect(decodeCborExact(new Uint8Array(safeU64))).toBe(Number.MAX_SAFE_INTEGER);
+    expect(decodeCborExact(new Uint8Array([0xf4]))).toBe(false);
+    expect(decodeCborExact(new Uint8Array([0xf5]))).toBe(true);
+    expect(decodeCborExact(new Uint8Array([0xf6]))).toBeNull();
+    expect(decodeCborExact(encodeCbor([1, 'ok', new Uint8Array([9])]))).toEqual([1, 'ok', new Uint8Array([9])]);
+
+    // Truncated 1/2/4/8-byte integers, unsafe 64-bit integer, unsafe negative integer, unsupported additional info
+    const unsafeU64 = Buffer.alloc(9);
+    unsafeU64[0] = 0x1b;
+    unsafeU64.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER) + 1n, 1);
+    const unsafeNeg = Buffer.alloc(9);
+    unsafeNeg[0] = 0x3b;
+    unsafeNeg.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER), 1);
+
+    const invalidInputs: Array<[string, Uint8Array, string]> = [
+      ['empty', new Uint8Array([]), 'CBOR input must be a non-empty Uint8Array'],
+      ['oversized', new Uint8Array(MAX_CBOR_BYTES + 1), `CBOR input exceeds ${MAX_CBOR_BYTES} byte limit`],
+      ['trunc1', new Uint8Array([0x18]), 'CBOR truncated 1-byte argument'],
+      ['trunc2', new Uint8Array([0x19, 0x01]), 'CBOR truncated 2-byte argument'],
+      ['trunc4', new Uint8Array([0x1a, 0x00, 0x01]), 'CBOR truncated 4-byte argument'],
+      ['trunc8', new Uint8Array([0x1b, 0x00, 0x01, 0x02]), 'CBOR truncated 8-byte argument'],
+      ['unsafeU64', new Uint8Array(unsafeU64), 'CBOR 64-bit integer exceeds safe integer range'],
+      ['unsafeNeg', new Uint8Array(unsafeNeg), 'CBOR negative integer exceeds safe integer range'],
+      ['reserved28', new Uint8Array([0x1c]), 'CBOR unsupported additional info 28'],
+      ['indefinite', new Uint8Array([0x5f]), 'CBOR unsupported additional info 31'],
+      ['badUtf8', new Uint8Array([0x62, 0xff, 0xfe]), 'CBOR invalid UTF-8 text string'],
+      ['bytesOob', new Uint8Array([0x45, 0x01, 0x02]), 'CBOR byte/text string length exceeds input bounds'],
+      ['arrayTooLong', new Uint8Array([0x98, MAX_CBOR_ITEMS + 1]), 'CBOR array exceeds maximum item limit'],
+      ['mapTooLong', new Uint8Array([0xb8, MAX_CBOR_ITEMS + 1]), 'CBOR map exceeds maximum item limit'],
+      ['badMapKey', new Uint8Array([0xa1, 0xf5, 0x01]), 'CBOR map key must be an integer or text string'],
+      ['dupMapKey', new Uint8Array([0xa2, 0x01, 0x02, 0x01, 0x03]), 'CBOR map contains duplicate key'],
+      ['unsupportedSimple', new Uint8Array([0xf7]), 'CBOR unsupported simple/float value 23'],
+      ['unsupportedMajor6', new Uint8Array([0xc0, 0x00]), 'CBOR unsupported major type 6'],
+      ['trailingBytes', new Uint8Array([0x01, 0x02]), 'CBOR input contains trailing bytes'],
+      ['truncatedArrayItem', new Uint8Array([0x82, 0x01]), 'CBOR unexpected end of input'],
+    ];
+    for (const [label, bytes, expectedMsg] of invalidInputs) {
+      let caught: unknown;
+      try {
+        decodeCborExact(bytes);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught, label).toBeInstanceOf(CborDecodeError);
+      expect((caught as Error).message, label).toBe(expectedMsg);
+    }
+
+    // Too many items total and out-of-bounds startOffset
+    const manyItems = new Uint8Array(MAX_CBOR_ITEMS + 2);
+    manyItems[0] = 0x98;
+    manyItems[1] = MAX_CBOR_ITEMS;
+    expect(() => decodeCborExact(manyItems)).toThrow('CBOR item count exceeds limit');
+    expect(() => decodeCborPrefix(new Uint8Array([0x01]), 1)).toThrow('CBOR start offset out of bounds');
+    expect(() => decodeCborPrefix(new Uint8Array([0x01]), -1)).toThrow('CBOR start offset out of bounds');
+  });
+
+  it('exercises passkey-store Redis paths, fail-closed errors, sanitizePasskey, and local edge cases', async () => {
+    expect(sanitizePasskey({
+      id: 'cred-s',
+      userId: 'u1',
+      label: 'MacBook',
+      publicKeyCose: 'secret-cose',
+      algorithm: -7,
+      counter: 5,
+      createdAt: 1000,
+      lastUsedAt: 2000,
+      transports: ['internal'],
+    })).toEqual({
+      id: 'cred-s',
+      label: 'MacBook',
+      createdAt: 1000,
+      lastUsedAt: 2000,
+      transports: ['internal'],
+    });
+
+    // Guard branches on invalid inputs
+    expect(await consumePasskeyChallenge('')).toBeNull();
+    expect(await consumePasskeyChallenge('x'.repeat(129))).toBeNull();
+    expect(await findPasskeyById('')).toBeNull();
+    expect(await listPasskeysForUser('')).toEqual([]);
+    expect(await recordPasskeyUse('', 'u1', 1)).toBe('not_found');
+    expect(await recordPasskeyUse('c1', 'u1', -1)).toBe('not_found');
+    expect(await deletePasskey('', 'c1')).toBe(false);
+
+    // Fake Redis backend covering every Redis branch in passkey-store.ts
+    const kv = new Map<string, string>();
+    const sets = new Map<string, Set<string>>();
+    const fakeRedis = {
+      setex: vi.fn(async (key: string, _ttl: number, val: string) => {
+        kv.set(key, val);
+        return 'OK';
+      }),
+      getdel: vi.fn(async (key: string) => {
+        const val = kv.get(key) ?? null;
+        kv.delete(key);
+        return val;
+      }),
+      get: vi.fn(async (key: string) => kv.get(key) ?? null),
+      smembers: vi.fn(async (key: string) => [...(sets.get(key) ?? [])]),
+      mget: vi.fn(async (...keys: string[]) => keys.map((k) => kv.get(k) ?? null)),
+      del: vi.fn(async (...keys: string[]) => {
+        let n = 0;
+        for (const k of keys) {
+          if (kv.delete(k) || sets.delete(k)) n++;
+        }
+        return n;
+      }),
+      eval: vi.fn(async (script: string, _numKeys: number, key1: string, argOrKey2: string, ...rest: string[]) => {
+        if (script.includes("return 'limit_reached'")) {
+          const [credId, rawJson, maxStr] = rest;
+          if (kv.has(key1)) return 'duplicate';
+          const set = sets.get(argOrKey2) ?? new Set<string>();
+          if (set.size >= Number(maxStr)) return 'limit_reached';
+          kv.set(key1, rawJson!);
+          set.add(credId!);
+          sets.set(argOrKey2, set);
+          return 'ok';
+        }
+        if (script.includes("return 'counter_rollback'")) {
+          const [nextCountStr, nowStr] = rest;
+          const raw = kv.get(key1);
+          if (!raw) return 'not_found';
+          const rec = JSON.parse(raw) as { userId: string; counter: number; lastUsedAt?: number };
+          if (rec.userId !== argOrKey2) return 'not_found';
+          const nextCount = Number(nextCountStr);
+          if ((rec.counter > 0 || nextCount > 0) && nextCount <= rec.counter) return 'counter_rollback';
+          rec.counter = nextCount;
+          rec.lastUsedAt = Number(nowStr);
+          kv.set(key1, JSON.stringify(rec));
+          return 'ok';
+        }
+        // DELETE_PASSKEY_LUA_SCRIPT
+        const [expectedUserId, credId] = rest;
+        const raw = kv.get(key1);
+        if (!raw) return 0;
+        const rec = JSON.parse(raw) as { userId: string };
+        if (rec.userId !== expectedUserId) return 0;
+        kv.delete(key1);
+        sets.get(argOrKey2)?.delete(credId!);
+        return 1;
+      }),
+    };
+
+    const spy = vi.spyOn(redisUserStore, 'getRedisClient').mockReturnValue(fakeRedis as never);
+    try {
+      const ch = await createPasskeyChallenge({ kind: 'register', rpId: RP_ID, origin: ORIGIN, userId: 'u-redis' });
+      expect(await consumePasskeyChallenge(ch.challengeId)).toEqual(ch);
+      expect(await consumePasskeyChallenge(ch.challengeId)).toBeNull();
+      // Corrupted JSON in Redis challenge returns null cleanly
+      kv.set(`${redisUserStore.getKeyPrefix()}passkey_challenge:badjson`, '{not-json');
+      expect(await consumePasskeyChallenge('badjson')).toBeNull();
+
+      const rec = {
+        id: 'cred-redis-1',
+        userId: 'u-redis',
+        label: 'Key 1',
+        publicKeyCose: 'abc',
+        algorithm: -7 as const,
+        counter: 1,
+        createdAt: 100,
+      };
+      expect(await createPasskey(rec)).toEqual({ status: 'ok', passkey: rec });
+      expect(await createPasskey(rec)).toEqual({ status: 'duplicate' });
+      expect(await findPasskeyById('cred-redis-1')).toEqual(rec);
+      expect(await findPasskeyById('missing')).toBeNull();
+
+      // Malformed record in mget is skipped while valid record is returned
+      sets.get(userPasskeysIndexKey('u-redis'))?.add('corrupt-id');
+      kv.set(passkeyRecordKey('corrupt-id'), '{broken');
+      expect(await listPasskeysForUser('u-redis')).toEqual([rec]);
+      expect(await listPasskeysForUser('no-keys-user')).toEqual([]);
+
+      expect(await recordPasskeyUse('cred-redis-1', 'u-redis', 2, 500)).toBe('ok');
+      expect(await recordPasskeyUse('cred-redis-1', 'u-redis', 2, 600)).toBe('counter_rollback');
+      expect(await recordPasskeyUse('cred-redis-1', 'other-user', 3, 700)).toBe('not_found');
+
+      expect(await deletePasskey('other-user', 'cred-redis-1')).toBe(false);
+      expect(await deletePasskey('u-redis', 'cred-redis-1')).toBe(true);
+
+      // Re-create and test deleteAllPasskeysForUser + limit_reached
+      for (let i = 0; i < MAX_PASSKEYS_PER_USER; i++) {
+        await createPasskey({ ...rec, id: `cred-r-${i}`, createdAt: 100 + i });
+      }
+      expect(await createPasskey({ ...rec, id: 'cred-r-over' })).toEqual({ status: 'limit_reached' });
+      await deleteAllPasskeysForUser('u-redis');
+      expect(await listPasskeysForUser('u-redis')).toEqual([]);
+
+      // Fail-closed Redis error paths
+      const boom = new Error('redis down');
+      fakeRedis.setex.mockRejectedValueOnce(boom);
+      await expect(createPasskeyChallenge({ kind: 'login', rpId: RP_ID, origin: ORIGIN })).rejects.toThrow();
+      fakeRedis.getdel.mockRejectedValueOnce(boom);
+      await expect(consumePasskeyChallenge('cid')).rejects.toThrow();
+      fakeRedis.eval.mockRejectedValueOnce(boom);
+      await expect(createPasskey(rec)).rejects.toThrow();
+      fakeRedis.get.mockRejectedValueOnce(boom);
+      await expect(findPasskeyById('cred-1')).rejects.toThrow();
+      fakeRedis.smembers.mockRejectedValueOnce(boom);
+      await expect(listPasskeysForUser('u-redis')).rejects.toThrow();
+      fakeRedis.eval.mockRejectedValueOnce(boom);
+      await expect(recordPasskeyUse('cred-1', 'u-redis', 1)).rejects.toThrow();
+      fakeRedis.eval.mockRejectedValueOnce(boom);
+      await expect(deletePasskey('u-redis', 'cred-1')).rejects.toThrow();
+      fakeRedis.smembers.mockRejectedValueOnce(boom);
+      await expect(deleteAllPasskeysForUser('u-redis')).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

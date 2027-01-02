@@ -8,6 +8,7 @@ import {
   CloudPickerError,
   getEnabledCloudPickers,
   isAllowedCloudPickerHost,
+  pickFileFromCloudProvider,
   readCloudPickerConfig,
   resetExternalScriptCache,
   sanitizeCloudPickerFilename,
@@ -309,5 +310,269 @@ describe('FileSourceButton cloud-picker menu gating and lazy script loading', ()
         'Selected file is larger than the 100 MB import limit.'
       )
     );
+  });
+});
+
+describe('pickFileFromCloudProvider provider flows and fail-closed errors', () => {
+  const fullConfig: CloudPickerConfig = {
+    googleDrive: { clientId: 'g-client', apiKey: 'g-key' },
+    dropbox: { appKey: 'dbx-key' },
+    onedrive: { clientId: 'od-client' },
+  };
+
+  function flushInjectedScripts(): void {
+    for (const script of [...document.head.querySelectorAll<HTMLScriptElement>('script')]) {
+      script.onload?.(new Event('load'));
+    }
+  }
+
+  async function runWithLoadedScripts<T>(promise: Promise<T>): Promise<T> {
+    await Promise.resolve();
+    flushInjectedScripts();
+    return promise;
+  }
+
+  it('rejects unconfigured providers with not_configured error code', async () => {
+    const empty: CloudPickerConfig = { googleDrive: null, dropbox: null, onedrive: null };
+    for (const provider of ['googleDrive', 'dropbox', 'onedrive'] as const) {
+      const err = await pickFileFromCloudProvider(provider, { config: empty }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(CloudPickerError);
+      expect((err as CloudPickerError).code).toBe('not_configured');
+    }
+  });
+
+  it('handles Google Drive success, auth errors, picker cancel, and HTTP/size failures', async () => {
+    const makePickerBuilder = (callbackData: { action: string; docs?: Array<Record<string, unknown>> }) =>
+      class FakePickerBuilder {
+        private cb: ((data: typeof callbackData) => void) | undefined;
+        addView() { return this; }
+        setOAuthToken() { return this; }
+        setDeveloperKey() { return this; }
+        setCallback(cb: (data: typeof callbackData) => void) { this.cb = cb; return this; }
+        build() {
+          return { setVisible: () => this.cb?.(callbackData) };
+        }
+      };
+
+    // Happy path: gapi loads picker, GIS returns token, fetch downloads with Bearer auth
+    const fetchOk = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://www.googleapis.com/drive/v3/files/file_123?alt=media');
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-abc');
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'content-type': 'application/pdf', 'content-length': '4' },
+      });
+    });
+    const googleObj: Record<string, unknown> = {
+      accounts: {
+        oauth2: {
+          initTokenClient: ({ callback }: { callback: (r: { access_token?: string }) => void }) => ({
+            requestAccessToken: () => callback({ access_token: 'tok-abc' }),
+          }),
+        },
+      },
+    };
+    Object.defineProperty(globalThis, 'google', { configurable: true, value: googleObj });
+    Object.defineProperty(globalThis, 'gapi', {
+      configurable: true,
+      value: {
+        load: (_name: string, cb: () => void) => {
+          googleObj.picker = {
+            Action: { PICKED: 'picked', CANCEL: 'cancel' },
+            ViewId: { DOCS: 'docs' },
+            PickerBuilder: makePickerBuilder({
+              action: 'picked',
+              docs: [{ id: 'file_123', name: 'notes.pdf', mimeType: 'application/pdf', sizeBytes: 4 }],
+            }),
+          };
+          cb();
+        },
+      },
+    });
+
+    const okFile = await runWithLoadedScripts(
+      pickFileFromCloudProvider('googleDrive', { config: fullConfig, maxBytes: 1024, fetchImpl: fetchOk })
+    );
+    expect(okFile.name).toBe('notes.pdf');
+    expect(okFile.type).toBe('application/pdf');
+    expect(okFile.size).toBe(4);
+
+    // HTTP 500 failure on Google Drive download
+    const fetchFail = vi.fn(async () => new Response('boom', { status: 500 }));
+    const err500 = await pickFileFromCloudProvider('googleDrive', {
+      config: fullConfig,
+      maxBytes: 1024,
+      fetchImpl: fetchFail,
+    }).catch((e: unknown) => e);
+    expect((err500 as CloudPickerError).code).toBe('download_failed');
+
+    // Picker cancel
+    googleObj.picker = {
+      Action: { PICKED: 'picked', CANCEL: 'cancel' },
+      ViewId: { DOCS: 'docs' },
+      PickerBuilder: makePickerBuilder({ action: 'cancel' }),
+    };
+    const errCancel = await pickFileFromCloudProvider('googleDrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errCancel as CloudPickerError).code).toBe('cancelled');
+
+    // Picker empty docs
+    googleObj.picker = {
+      Action: { PICKED: 'picked', CANCEL: 'cancel' },
+      ViewId: { DOCS: 'docs' },
+      PickerBuilder: makePickerBuilder({ action: 'picked', docs: [] }),
+    };
+    const errEmpty = await pickFileFromCloudProvider('googleDrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errEmpty as CloudPickerError).code).toBe('cancelled');
+
+    // GIS access_denied and popup_closed
+    googleObj.accounts = {
+      oauth2: {
+        initTokenClient: ({ callback }: { callback: (r: { error?: string }) => void }) => ({
+          requestAccessToken: () => callback({ error: 'access_denied' }),
+        }),
+      },
+    };
+    const errDenied = await pickFileFromCloudProvider('googleDrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errDenied as CloudPickerError).code).toBe('cancelled');
+
+    googleObj.accounts = {
+      oauth2: {
+        initTokenClient: ({ error_callback }: { error_callback?: (e: { type?: string }) => void }) => ({
+          requestAccessToken: () => error_callback?.({ type: 'popup_closed' }),
+        }),
+      },
+    };
+    const errPopup = await pickFileFromCloudProvider('googleDrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errPopup as CloudPickerError).code).toBe('cancelled');
+
+    // Missing gapi / GIS globals
+    Reflect.deleteProperty(globalThis, 'google');
+    Reflect.deleteProperty(globalThis, 'gapi');
+    const errNoSdk = await pickFileFromCloudProvider('googleDrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errNoSdk as CloudPickerError).code).toBe('sdk_load_failed');
+  });
+
+  it('handles Dropbox and OneDrive proxy errors, header filename decoding, cancel, and missing globals', async () => {
+    // Missing Dropbox global
+    const errNoDbx = await runWithLoadedScripts(
+      pickFileFromCloudProvider('dropbox', { config: fullConfig })
+    ).catch((e: unknown) => e);
+    expect((errNoDbx as CloudPickerError).code).toBe('sdk_load_failed');
+
+    // Dropbox cancel and empty selection
+    Object.defineProperty(globalThis, 'Dropbox', {
+      configurable: true,
+      value: { choose: ({ cancel }: { cancel?: () => void }) => cancel?.() },
+    });
+    const errDbxCancel = await pickFileFromCloudProvider('dropbox', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errDbxCancel as CloudPickerError).code).toBe('cancelled');
+
+    Object.defineProperty(globalThis, 'Dropbox', {
+      configurable: true,
+      value: { choose: ({ success }: { success: (files: unknown[]) => void }) => success([]) },
+    });
+    const errDbxEmpty = await pickFileFromCloudProvider('dropbox', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errDbxEmpty as CloudPickerError).code).toBe('cancelled');
+
+    // Dropbox proxy 413, 502, oversize Content-Length, and malformed percent-encoded X-Filename
+    Object.defineProperty(globalThis, 'Dropbox', {
+      configurable: true,
+      value: {
+        choose: ({ success }: { success: (files: Array<{ link: string; name: string; bytes: number }>) => void }) =>
+          success([{ link: 'https://dl.dropboxusercontent.com/s/1/doc.txt', name: 'doc.txt', bytes: 5 }]),
+      },
+    });
+    const err413 = await pickFileFromCloudProvider('dropbox', {
+      config: fullConfig,
+      maxBytes: 100,
+      fetchImpl: vi.fn(async () => new Response('', { status: 413 })),
+    }).catch((e: unknown) => e);
+    expect((err413 as CloudPickerError).code).toBe('file_too_large');
+
+    const err502 = await pickFileFromCloudProvider('dropbox', {
+      config: fullConfig,
+      maxBytes: 100,
+      fetchImpl: vi.fn(async () => new Response('', { status: 502 })),
+    }).catch((e: unknown) => e);
+    expect((err502 as CloudPickerError).code).toBe('download_failed');
+
+    const errDeclaredBig = await pickFileFromCloudProvider('dropbox', {
+      config: fullConfig,
+      maxBytes: 10,
+      fetchImpl: vi.fn(async () => new Response('abc', { status: 200, headers: { 'content-length': '500' } })),
+    }).catch((e: unknown) => e);
+    expect((errDeclaredBig as CloudPickerError).code).toBe('file_too_large');
+
+    const badPctFile = await pickFileFromCloudProvider('dropbox', {
+      config: fullConfig,
+      maxBytes: 100,
+      fetchImpl: vi.fn(
+        async () =>
+          new Response('hello', {
+            status: 200,
+            headers: { 'content-type': 'text/plain', 'X-Filename': '%E0%A4%A.txt' },
+          })
+      ),
+    });
+    expect(badPctFile.name).toBe('%E0%A4%A.txt');
+    expect(badPctFile.size).toBe(5);
+
+    // OneDrive missing global, cancel, error, empty, and happy path
+    const errNoOd = await runWithLoadedScripts(
+      pickFileFromCloudProvider('onedrive', { config: fullConfig })
+    ).catch((e: unknown) => e);
+    expect((errNoOd as CloudPickerError).code).toBe('sdk_load_failed');
+
+    Object.defineProperty(globalThis, 'OneDrive', {
+      configurable: true,
+      value: { open: ({ cancel }: { cancel?: () => void }) => cancel?.() },
+    });
+    const errOdCancel = await pickFileFromCloudProvider('onedrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errOdCancel as CloudPickerError).code).toBe('cancelled');
+
+    Object.defineProperty(globalThis, 'OneDrive', {
+      configurable: true,
+      value: { open: ({ error }: { error?: (e: unknown) => void }) => error?.(new Error('od boom')) },
+    });
+    const errOdFail = await pickFileFromCloudProvider('onedrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errOdFail as CloudPickerError).code).toBe('download_failed');
+
+    Object.defineProperty(globalThis, 'OneDrive', {
+      configurable: true,
+      value: { open: ({ success }: { success: (r: { value: unknown[] }) => void }) => success({ value: [] }) },
+    });
+    const errOdEmpty = await pickFileFromCloudProvider('onedrive', { config: fullConfig }).catch((e: unknown) => e);
+    expect((errOdEmpty as CloudPickerError).code).toBe('cancelled');
+
+    Object.defineProperty(globalThis, 'OneDrive', {
+      configurable: true,
+      value: {
+        open: ({ success }: { success: (r: { value: Array<Record<string, unknown>> }) => void }) =>
+          success({
+            value: [
+              {
+                name: 'sheet.csv',
+                size: 6,
+                '@microsoft.graph.downloadUrl': 'https://tenant.sharepoint.com/download/sheet.csv',
+                file: { mimeType: 'text/csv' },
+              },
+            ],
+          }),
+      },
+    });
+    const odFile = await pickFileFromCloudProvider('onedrive', {
+      config: fullConfig,
+      maxBytes: 100,
+      fetchImpl: vi.fn(
+        async () =>
+          new Response('a,b\n1,', {
+            status: 200,
+            headers: { 'content-type': 'text/csv', 'X-Filename': 'sheet%20final.csv' },
+          })
+      ),
+    });
+    expect(odFile.name).toBe('sheet final.csv');
+    expect(odFile.type).toBe('text/csv');
+    expect(odFile.size).toBe(6);
   });
 });
