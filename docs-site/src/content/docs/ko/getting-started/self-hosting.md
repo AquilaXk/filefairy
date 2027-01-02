@@ -85,12 +85,13 @@ FileFairy는 입력·출력 포맷, 옵션, 파일 크기에 따라 작업을 �
 
 ### Redis 분리와 로깅
 
-- `REDIS_STATE_URL`: 영구 제어 평면 상태(계정, 구독, API 키, 크레딧, 자격 증명 보관소, 웹훅, 프리셋, 서명 URL, 감시 소스, 보존 원장) 전용 Redis URL(`redis://` 또는 `rediss://`)입니다. 비워 두면 `REDIS_URL`을 사용합니다.
+- `REDIS_STATE_URL`: 영구 제어 평면 상태(계정, 패스키, API 키, 자격 증명 보관소, 웹훅, 프리셋, 서명 URL, 감시 소스, 보존 원장, `PRICING_ENABLED=true` 시 결제 상태 포함) 전용 Redis URL(`redis://` 또는 `rediss://`)입니다. 비워 두면 `REDIS_URL`을 사용합니다.
 - `REDIS_QUEUE_URL`: 휘발성 작업 큐, DAG 스케줄러, 멱등성 잠금, tus 업로드 스테이징 전용 Redis URL(`redis://` 또는 `rediss://`)입니다. 비워 두면 `REDIS_URL`을 사용합니다.
 - `LOG_LEVEL`: 구조화 JSON 서버 로거의 최소 출력 수준입니다(`debug`, `info`, `warn`, `error`, `silent`, 기본값 `info`). `debug`와 `info`는 stdout으로, `warn`과 `error`는 stderr로 출력합니다.
 
 ### 샌드박스, 한도, 프록시 신뢰
 
+- `PRICING_ENABLED`: 불리언 설정입니다(기본값 `false`). `false`일 때 유료 요금제를 중단하고 `/pricing`은 `404`, 결제 라우트는 `503`을 돌려주며 버스트·파일 크기·동시성·공정성 안전 한도를 유지한 채 일일 크레딧 제한 없이 변환을 제공합니다.
 - `STRICT_SANDBOX`: `true`로 설정하면 사용자·PID·네트워크 네임스페이스와 `pid-init` Landlock 파일·`/proc` 격리 없이 네이티브 CLI 도구를 실행하지 않습니다. 호스트가 격리를 적용할 수 없으면 HTTP `503`으로 실패 차단합니다.
 - `PID_INIT_PATH`: 각 네이티브 도구를 별도 PID 네임스페이스와 Linux Landlock 규칙 안에서 실행하는 `pid-init`(`native/pid-init`) 실행 파일 경로입니다. 비워 두면 표준 경로에서 탐색합니다.
 - `CAPTURE_WEBSITE_ENABLED`: `capture.website` 기능 활성화 여부입니다(기본값 `true`). 웹페이지 캡처를 끄려면 웹 앱과 워커 모두에 `false`를 설정하세요(요청 시 `422 capture_unavailable`).
@@ -98,6 +99,7 @@ FileFairy는 입력·출력 포맷, 옵션, 파일 크기에 따라 작업을 �
 - `EASYCONVERT_MAX_INPUT_PIXELS`: 정지 이미지(또는 문서 안 이미지)가 선언할 수 있는 최대 픽셀 수입니다. 초과 이미지는 디코딩 전에 헤더만 읽고 HTTP `413`으로 거부합니다. 기본값은 `100000000`(100메가픽셀, 십진 정수)이며 `268402689`(`16383 x 16383`)보다 큰 값은 이 상한으로 낮춥니다. 형식이 잘못된 값은 시작 시 스키마 검증에서 `ConfigurationError`로 실행을 거부합니다.
 - `TRUSTED_PROXIES` 또는 `TRUSTED_CDN`: 프로덕션에서는 둘 중 하나 이상을 반드시 설정해야 하며, 둘 다 비어 있으면 엣지 미들웨어가 API 요청에 `503`을 돌려줍니다. `TRUSTED_PROXIES`에는 리버스 프록시 CIDR 목록(직접 노출 시 `none`)을 넣고, 검증된 Cloudflare 엣지의 `CF-Connecting-IP`를 신뢰하려면 `TRUSTED_CDN=cloudflare`를 설정하세요.
 - `TRUSTED_PROXY_HEADER`: 프록시가 유지하는 단일 전달 헤더입니다(`x-forwarded-for` 기본값 또는 `forwarded`).
+- `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`: Google OAuth·WebAuthn 패스키와 함께 GitHub OAuth 로그인을 활성화하는 선택 설정입니다.
 
 프록시 설정 예시는 [docs/client-ip-trust.md](https://github.com/AquilaXk/filefairy/blob/main/docs/client-ip-trust.md)를 참고하세요.
 

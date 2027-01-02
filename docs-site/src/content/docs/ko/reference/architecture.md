@@ -3,12 +3,12 @@ title: 아키텍처
 description: Next.js 웹 앱, 분리된 Redis, 샌드박스 워커, 네이티브 엔진을 거치는 요청 흐름과 저장소 구조입니다.
 ---
 
-웹 앱(Next.js 15 App Router, TypeScript)이 요청을 검증하고 쿼터를 확인하며 구조화 JSON 로그(`LOG_LEVEL`)를 남깁니다. 영구 제어 평면 상태(`REDIS_STATE_URL`)와 휘발성 큐(`REDIS_QUEUE_URL`)는 별도 Redis 인스턴스로 분리할 수 있습니다. 워커는 작업마다 격리된 샌드박스에서 변환을 실행하고 로컬 디스크, S3, OCI 또는 BYOS 스토리지에 객체를 저장합니다.
+웹 앱(Next.js 15 App Router, TypeScript)이 요청을 검증하고 버스트·안전 한도를 적용하며 구조화 JSON 로그(`LOG_LEVEL`)를 남깁니다. 영구 제어 평면 상태(`REDIS_STATE_URL`)와 휘발성 큐(`REDIS_QUEUE_URL`)는 별도 Redis 인스턴스로 분리할 수 있습니다. 워커는 작업마다 격리된 샌드박스에서 변환을 실행하고 로컬 디스크, S3, OCI 또는 BYOS 스토리지에 객체를 저장합니다.
 
 ## 엔진과 샌드박스
 
-- **네임스페이스 + Landlock 샌드박스 CLI 엔진**: LibreOffice, FFmpeg, Poppler, Tesseract, 7-Zip, Calibre, veraPDF, Pandoc, QPDF, LibRaw(`dcraw_emu`)는 작업마다 `pid-init` 아래에서 실행합니다. 사용자·PID·네트워크 네임스페이스와 Linux Landlock 파일·`/proc` 격리를 적용하며, 지원 커널에서는 Landlock ABI v4+ TCP 차단과 ABI v6 시그널·추상 소켓 범위 제한을 함께 활성화합니다.
-- **웹페이지 캡처(`capture.website`)**: Qt WebEngine(`native/capture-website`)이 릴레이 전용 네트워크 네임스페이스와 Landlock 파일 격리 안에서 공개 페이지를 렌더링합니다.
+- **네임스페이스 + Landlock 샌드박스 CLI 엔진**: LibreOffice, FFmpeg, Poppler, Tesseract, 7-Zip, Calibre, veraPDF, Pandoc, QPDF, LibRaw(`dcraw_emu`)는 작업마다 `pid-init` 아래에서 실행합니다. 사용자·PID·네트워크 네임스페이스와 Linux Landlock 파일·`/proc` 격리를 적용하며 지원 커널에서는 Landlock ABI v4+ TCP 차단과 ABI v6 시그널·추상 소켓 범위 제한을 함께 활성화합니다.
+- **웹페이지 캡처와 오프라인 Chromium(`native/capture-website`)**: Qt WebEngine이 `capture.website`용 공개 페이지를 릴레이 전용 네트워크 네임스페이스와 Landlock 파일 격리 안에서 렌더링합니다. 선택형 `engine: "chrome"` HTML-PDF 변환은 같은 드라이버를 외부 통신이 전면 차단된 오프라인 모드로 실행합니다.
 - **이미지 처리(`libvips`)**: `sharp`는 기본값으로 프로세스 안에서 실행하며, Linux 프로덕션 컨테이너에서는 `sharp-sandbox-helper` 자식 프로세스로 격리합니다(`SANDBOX_SHARP_HELPER=auto`).
 - **OCR**: ONNX Runtime(`onnxruntime-node`) PP-OCRv5 모바일 모델과 Tesseract가 36개 언어와 자동 문자 감지를 처리합니다.
 - **순수 TypeScript 엔진과 `cpu-pool`**: HWP 5.0(OLE2 CFBF), BZip2, TrueType/OpenType 글꼴 테이블, B-스플라인·베지에 경로 평탄화, Oklab·NeuQuant 팔레트 양자화는 TypeScript로 처리하며, 무거운 바이너리 코덱은 `cpu-pool` 워커 스레드로 분리합니다.

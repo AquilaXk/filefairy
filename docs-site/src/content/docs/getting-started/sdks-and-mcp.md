@@ -29,7 +29,7 @@ All eight clients enforce the same rules:
 - **Bounded direct multipart uploads**: upload helpers enforce at most 10,000 parts, contiguous unique part numbers, on-demand presign pagination, and automatic expiry refresh.
 - **Bounded tus 1.0.0 uploads**: chunked upload helpers verify forward progress on every `Upload-Offset` response.
 - **Signed URLs and webhook verification**: local HMAC-SHA256 `signUrl` helpers and constant-time `verifyWebhookSignature` checks with timestamp replay protection.
-- **Backoff, usage, and DLQ helpers**: `Retry-After`-aware exponential backoff, quota lookups (`getUsage` / `filefairy usage`), and webhook dead-letter queue operations (`listDlqEntries`, `getDlqEntry`, `replayDlqEntry`, `deleteDlqEntry`, `clearDlq`, and `filefairy dlq`).
+- **Backoff, usage, webhook rotation, and DLQ helpers**: `Retry-After`-aware exponential backoff, usage status lookups (`getUsage` / `filefairy usage`), CLI webhook secret rotation (`filefairy webhooks secrets rotate`), and webhook dead-letter queue operations (`listDlqEntries`, `getDlqEntry`, `replayDlqEntry`, `deleteDlqEntry`, `clearDlq`, and `filefairy dlq`).
 
 ## MCP server (`filefairy-mcp`)
 

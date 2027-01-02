@@ -38,20 +38,21 @@
   <a href="README.md">English</a> | 한국어
 </p>
 
-**13개 카테고리**, **333개 포맷**, **3,152개 변환 쌍**을 지원합니다. Docker Compose로 자체 인프라에 직접 배포하거나 <https://convert.aquilaxk.site>에서 바로 사용할 수 있습니다.
+**13개 카테고리**, **333개 포맷**, **3,152개 변환 쌍**을 지원합니다. <https://convert.aquilaxk.site>에서 일일 크레딧 제한이나 유료 요금제 없이 무료로 바로 쓰거나 Docker Compose로 자체 인프라에 배포할 수 있습니다.
 
 ## 주요 기능
 
 - **13개 카테고리 333개 포맷 지원**: 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 동영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터·표, 벡터, 글꼴, CAD·3D 사이의 `3,152`개 변환 쌍을 지원합니다. 전체 목록은 [지원 포맷 매트릭스](#지원-포맷-매트릭스-13개-카테고리)에 있습니다.
-- **샌드박스 엔진**: 외부 CLI 도구(LibreOffice, FFmpeg, Poppler, Tesseract, 7-Zip, Calibre, veraPDF, Pandoc, qpdf, dcraw_emu)는 작업마다 Linux 네임스페이스와 Landlock ABI v4+/v6 자식 샌드박스에서 실행합니다. `sharp`/libvips는 기본 인프로세스 또는 Linux 프로덕션 컨테이너의 `sharp-sandbox-helper`에서 동작하며, 순수 TypeScript 바이너리 코덱(HWP 5.0, BZip2, 글꼴 테이블, 벡터 경로, 팔레트 양자화)은 `cpu-pool`에 격리합니다.
+- **유료 요금제 없는 완전 무료 이용**: 기본 설정(`PRICING_ENABLED=false`, 정책 결정 660, [docs/policy-decisions.md](docs/policy-decisions.md) 참고)에서 일일 크레딧 한도와 유료 요금제를 중단했습니다. 비로그인 사용자는 파일당 1 GB까지 올릴 수 있고 로그인 계정은 파일당 10 GB, 동시 작업 25개, 비동기 타임아웃 60분을 지원하며 서비스 남용 방지용 안전 한도는 유지합니다.
+- **샌드박스 엔진**: 외부 CLI 도구(LibreOffice, FFmpeg, Poppler, Tesseract, 7-Zip, Calibre, veraPDF, Pandoc, qpdf, dcraw_emu)는 작업마다 Linux 네임스페이스와 Landlock ABI v4+/v6 자식 샌드박스에서 실행합니다. HTML → PDF는 외부 네트워크가 차단된 오프라인 Chromium(`engine: "chrome"`)도 선택할 수 있습니다. `sharp`/libvips는 기본 인프로세스 또는 Linux 프로덕션 컨테이너의 `sharp-sandbox-helper`에서 동작하며 순수 TypeScript 바이너리 코덱(HWP 5.0, BZip2, 글꼴 테이블, 벡터 경로, 팔레트 양자화)은 `cpu-pool`에 격리합니다.
 - **다국어·구조화 OCR**: PP-OCRv5 모바일 ONNX 모델로 36개 언어와 `auto` 스크립트 자동 감지를 지원합니다. 검색 가능한 PDF와 구조화 출력(`hOCR`, `ALTO`, `JSON`), 브라우저 Edge OCR을 제공합니다.
 - **PDF/A 검증**: 모든 PDF/A 출력은 요청한 준수 수준에 맞춰 veraPDF로 검증합니다.
 - **동기 변환과 큐 변환**: `POST /api/v1/convert`는 즉시 응답하거나 `Prefer: respond-async`로 비동기 큐에 넣습니다. `POST /api/v1/jobs`는 단일 변환, `tasks` 파이프라인, `graph` DAG를 Redis 큐에서 실행하며 노드 제어와 HMAC-SHA256 웹훅을 지원합니다.
-- **유틸리티 도구와 웹사이트 캡처**: `/api/tools/*` 라우트로 PDF·이미지·오디오·동영상·압축 파일을 편집하고, `/api/capture/jobs`로 웹 페이지를 PDF·PNG·JPG로 캡처합니다.
-- **대용량 업로드**: tus 1.0.0 이어올리기와 사전 서명 직접 멀티파트 업로드를 지원하며, S3·OCI·로컬 디스크 저장소를 선택할 수 있습니다.
+- **유틸리티 도구·최적화·웹사이트 캡처**: `/api/tools/*` 라우트 31개로 PDF(쪽 번호, 복구, 선형화, 평탄화, 서명 검증, 자르기, N-up 포함)·이미지·오디오·동영상·압축 파일(압축률, ZIP/7z 암호, `tar.zst`/`tar.xz`, 선택 추출)을 편집합니다. PDF·PNG·JPEG·WebP·AVIF·GIF·SVG 최적화와 무손실 XMP 메타데이터 병합을 지원하며 `/api/capture/jobs`로 웹 페이지를 PDF·PNG·JPG로 캡처합니다.
+- **대용량 업로드**: tus 1.0.0 이어올리기와 사전 서명 직접 멀티파트 업로드를 지원하며 S3·OCI·로컬 디스크 저장소를 선택할 수 있습니다.
 - **엄격한 입력 검증**: 0바이트 파일, 위조된 매직 바이트, 손상된 헤더, 지원하지 않는 변환 쌍은 HTTP 400 또는 422로 거부합니다. 조용한 대체 처리는 없습니다.
 - **예약 삭제**: 변환 결과는 첫 완료 다운로드 후 10분 또는 변환 후 1시간이 지나면 삭제합니다. 업로드는 해당 파일을 읽는 마지막 작업이 끝난 뒤 10분 후에 삭제합니다(정책 결정 125, [docs/policy-decisions.md](docs/policy-decisions.md) 색인 참고).
-- **다국어 웹 앱과 상태 페이지**: 5개 UI 언어(`en`, `ko`, `es`, `de`, `fr`), 포맷 쌍 페이지(`/pdf-to-docx`, `/png-to-webp`, `/mp4-to-mp3`), 대화형 [`/job-builder`](https://convert.aquilaxk.site/ko/job-builder), 공개 [`/status`](https://convert.aquilaxk.site/ko/status) 페이지, OpenAPI 3.1 문서를 제공합니다.
+- **다국어 웹 앱·최신 인증·상태 페이지**: 5개 UI 언어(`en`, `ko`, `es`, `de`, `fr`), Google·GitHub OAuth, WebAuthn 패스키, TOTP 2단계 인증, 포맷 쌍 페이지(`/pdf-to-docx`, `/png-to-webp`, `/mp4-to-mp3`), 대화형 [`/job-builder`](https://convert.aquilaxk.site/ko/job-builder), 공개 [`/status`](https://convert.aquilaxk.site/ko/status) 페이지, OpenAPI 3.1 문서를 제공합니다.
 
 ## 지원 포맷 매트릭스 (13개 카테고리)
 
@@ -159,24 +160,24 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
   -F "file=@photo.png" -F "targetFormat=webp" -o photo.webp
 ```
 
-계정이 없는 호출자에게는 하루 한도가 적용됩니다(정책 결정 16, [docs/policy-decisions.md](docs/policy-decisions.md) 색인 참고).
+일일 크레딧 제한과 유료 요금제 없이 무료로 사용할 수 있습니다(`PRICING_ENABLED=false`, 정책 결정 660, [docs/policy-decisions.md](docs/policy-decisions.md) 색인 참고). 비로그인 호출자는 파일당 1 GB(로그인 시 10 GB)까지 올릴 수 있으며 버스트·동시성(25개)·타임아웃(비동기 60분 / 동기 90초)·크기 안전 한도는 유지합니다.
 
 <details>
 <summary>공개 v1 엔드포인트 (<code>/api/v1/*</code>)</summary>
 
-- **동기 변환**: `POST /api/v1/convert` (`multipart/form-data`, `file`, `targetFormat`, 선택 `options`, 선택 `Idempotency-Key` 헤더). 스트리밍 raw 동기 응답, `Prefer: respond-async`(`202`), `pdf` → `json` 구조화 OCR JSON, `customFonts` 번들, 엔진 선택을 지원합니다.
+- **동기 변환**: `POST /api/v1/convert` (`multipart/form-data`, `file`, `targetFormat`, 선택 `options`, 선택 `Idempotency-Key` 헤더). 스트리밍 raw 동기 응답, `Prefer: respond-async`(`202`), `pdf` → `json` 구조화 OCR JSON, `customFonts` 번들, 엔진 선택(HTML → PDF용 선택형 오프라인 Chromium `engine: "chrome"` 포함)을 지원합니다.
   - `layout` (PDF → TXT): `true`이면 페이지 배치를 유지해서 표의 행이 한 줄로 남습니다. 기본값은 읽기 순서대로 열 단위로 텍스트를 추출합니다.
   - `imageDpi` (72-1200)와 `jpegQuality` (1-100) (오피스 → PDF): 압축 프로필을 지정합니다. 기본값은 내장 JPEG 스트림, 문서 개요, 링크를 그대로 유지합니다.
   - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) 또는 `pdfStandard`: PDF/A 출력을 요청합니다. 수준을 지정하지 않으면(`{}` 또는 `"pdfa"`) PDF/A-2b로 생성합니다. veraPDF가 없으면 `503`을, 검증 실패 시 `failedRules`와 요청한 `profile`을 담아 `422`를 반환합니다.
-- **작업과 DAG 파이프라인**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`, `POST /api/v1/jobs/:id/retry`, `POST /api/v1/jobs/:id/nodes/:nodeId/cancel`, `POST /api/v1/jobs/:id/nodes/:nodeId/retry`. 단일 변환, 순차 `tasks` 파이프라인, 다중 노드 `graph` DAG를 지원하며 `ignore_error`, `waiting_reason`, pub/sub 완료 대기 깨우기, 2단계 쿼터 예약, HMAC-SHA256 웹훅을 제공합니다.
-- **작업 카탈로그**: `GET /api/v1/operations`는 지원하는 변환 작업, 설치된 엔진, 리전 가드 메타데이터를 돌려줍니다.
+- **작업과 DAG 파이프라인**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`, `POST /api/v1/jobs/:id/retry`, `POST /api/v1/jobs/:id/nodes/:nodeId/cancel`, `POST /api/v1/jobs/:id/nodes/:nodeId/retry`. 단일 변환, 순차 `tasks` 파이프라인, 다중 노드 `graph` DAG를 지원하며 `ignore_error`, `waiting_reason`, pub/sub 완료 대기 깨우기, 동시성·공정성 제한, HMAC-SHA256 웹훅을 제공합니다. `optimize`는 PDF·PNG·JPEG·WebP·AVIF·GIF·SVG를 지원하고 `metadata.write`는 XMP 패킷을 무손실로 병합합니다.
+- **작업 카탈로그**: `GET /api/v1/operations`는 40개 DAG 작업, 설치된 엔진, 무료 과금 메타데이터(`PRICING_ENABLED=false`에서 `baseWeight: 0`), 리전 가드 메타데이터를 돌려줍니다.
 - **프리셋**: `POST /api/v1/presets`, `GET /api/v1/presets`, `GET /api/v1/presets/:id`, `PATCH /api/v1/presets/:id`, `DELETE /api/v1/presets/:id`로 재사용 가능한 변환 옵션과 워크플로 템플릿을 관리합니다.
 - **감시 폴더**: `POST /api/v1/watched-sources`, `GET /api/v1/watched-sources`, `GET /api/v1/watched-sources/:id`, `PATCH /api/v1/watched-sources/:id`, `DELETE /api/v1/watched-sources/:id`, `POST /api/v1/watched-sources/:id/poll`로 원격 저장소 자동 폴링을 설정합니다.
 - **BYOS 저장소 자격 증명**: `POST /api/v1/storage/credentials`, `GET /api/v1/storage/credentials`, `DELETE /api/v1/storage/credentials/:id`로 고객 저장소 자격 증명을 암호화해 관리합니다.
 - **서명된 URL**: `POST /api/v1/signed-urls`, `GET /api/v1/signed-urls`, `GET /api/v1/signed-urls/:id`, `DELETE /api/v1/signed-urls/:id`, `GET`·`HEAD /api/v1/signed-urls/:id/run`으로 온디맨드 HMAC 서명 변환 링크를 관리하고 실행합니다.
-- **Sandbox 해시**: `POST /api/v1/sandbox/hashes`, `GET /api/v1/sandbox/hashes`, `DELETE /api/v1/sandbox/hashes/:hash`로 Sandbox API 키용 무과금 테스트 파일을 등록합니다.
-- **웹훅과 DLQ**: `POST /api/v1/webhooks`, `GET /api/v1/webhooks`, `GET /api/v1/webhooks/:id`, `PATCH /api/v1/webhooks/:id`, `DELETE /api/v1/webhooks/:id`, `POST /api/v1/webhooks/:id/test`, `GET /api/v1/webhooks/:id/deliveries`, `POST /api/v1/webhooks/secrets/rotate`. 전송 기록은 `GET /api/webhooks/deliveries`에서, 데드레터 큐는 `/api/webhooks/dlq`(`GET`, `DELETE`, `POST /api/webhooks/dlq/:id/replay`)에서 관리합니다.
-- **사용량**: `GET /api/keys/usage`는 현재 키의 크레딧 사용량과 잔여 한도를 돌려줍니다.
+- **Sandbox 해시**: `POST /api/v1/sandbox/hashes`, `GET /api/v1/sandbox/hashes`, `DELETE /api/v1/sandbox/hashes/:hash`로 Sandbox API 키용 허용 테스트 파일(최대 5 MiB, 시간당 60회)을 등록합니다.
+- **웹훅과 DLQ**: `POST /api/v1/webhooks`, `GET /api/v1/webhooks`, `GET /api/v1/webhooks/:id`, `PATCH /api/v1/webhooks/:id`, `DELETE /api/v1/webhooks/:id`, `POST /api/v1/webhooks/:id/test`, `GET /api/v1/webhooks/:id/deliveries`, `POST /api/v1/webhooks/secrets/rotate`(CLI `filefairy webhooks secrets rotate` 지원). 전송 기록은 `GET /api/webhooks/deliveries`에서, 데드레터 큐는 `/api/webhooks/dlq`(`GET`, `DELETE`, `POST /api/webhooks/dlq/:id/replay`)에서 관리합니다.
+- **사용량**: `GET /api/keys/usage`는 현재 키의 사용 상태를 돌려줍니다(`PRICING_ENABLED=false`에서는 `unlimited: true`).
 - **tus 1.0.0 업로드**: `OPTIONS`·`POST /api/v1/uploads`, `HEAD`·`PATCH`·`DELETE /api/v1/uploads/:id`.
 - **직접 멀티파트 업로드**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, `DELETE /api/v1/uploads/direct/:id`.
 - **압축 파일 검사**: `POST /api/v1/archives/inspect`는 압축을 풀지 않고 엔트리 목록과 암호화 여부를 알려 줍니다.
@@ -189,7 +190,7 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
 
 - `POST /api/convert`, `POST /api/convert/batch`(ZIP 묶음): 동기 변환입니다.
 - `GET /api/formats`: 포맷 레지스트리 조회입니다. 선택 쿼리 파라미터는 `category`, `source`, `target`, `engine`입니다.
-- `POST /api/tools/*`: PDF(병합·분할·회전·삭제·추출·순서 변경·암호 설정·해제·워터마크·서명·교정·메타데이터), 이미지(크기 조절·자르기·EXIF 제거·썸네일·워터마크), 오디오·동영상(자르기·추출·워터마크·미디어 패키지), 압축 파일(생성·해제) 유틸리티 라우트입니다.
+- `POST /api/tools/*`: PDF(병합·분할·회전·삭제·추출·순서 변경·암호 설정·해제·워터마크·서명·교정·메타데이터와 백엔드 전용 쪽 번호·복구·선형화·평탄화·서명 검증·자르기·N-up), 이미지(크기 조절·자르기·무손실 EXIF 제거·썸네일·워터마크), 오디오·동영상(무손실 지원 자르기·추출·워터마크·미디어 패키지), 압축 파일(압축률·ZIP/7z 암호·`tar.zst`/`tar.xz` 생성과 선택 추출) 유틸리티 라우트 31개입니다.
 - `POST /api/capture/jobs`: 웹 페이지를 PDF, PNG, JPG로 캡처합니다.
 - `POST /api/fetch-url`: 원격 URL 가져오기입니다. 본문은 `{"url": "https://example.com/asset.png"}`입니다.
 - `POST /api/queue/jobs`에 `{"filename": "model.step", "targetFormat": "stl", "storageKey": "...", "fileSize": 1048576, "options": {}}`를 보내 작업을 제출합니다. `GET /api/queue/jobs/:id`로 상태를 조회하고(`?stream=true`는 Server-Sent Events), `DELETE /api/queue/jobs/:id`로 취소합니다. `GET /api/queue/stats`는 큐 지표를 반환합니다(웹 서비스의 루프백 포트 전용이며, 프록시는 전달하지 않습니다).
@@ -217,7 +218,8 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
 - `TRUSTED_PROXIES`: 클라이언트 IP 신뢰 모드입니다. 프로덕션 엣지 미들웨어는 `TRUSTED_PROXIES` 또는 `TRUSTED_CDN` 중 하나를 요구하며, 둘 다 없으면 API 요청에 503을 반환합니다. 서버 앞 프록시 홉의 CIDR 목록을 넣거나, 서버가 직접 노출된 경우 `none`을 설정하세요(`none`일 때는 모든 클라이언트가 속도 제한 버킷 하나를 공유합니다).
 - `TRUSTED_CDN`: 검증된 Cloudflare 엣지 홉의 `CF-Connecting-IP`를 신뢰하려면 `cloudflare`로 설정하세요. 단독 설정만으로도 프로덕션 엣지 미들웨어 요구 조건을 충족합니다.
 - `TRUSTED_PROXY_HEADER`: 프록시가 관리하는 전달 헤더 하나입니다. `x-forwarded-for`(기본값) 또는 `forwarded`입니다.
-- `REDIS_STATE_URL` / `REDIS_QUEUE_URL`: 인증·쿼터 상태와 작업 큐의 Redis 연결을 분리하는 선택 설정입니다(미설정 시 `REDIS_URL`로 대체).
+- `PRICING_ENABLED`: 불리언 설정입니다(기본값 `false`). `false`일 때 유료 요금제를 중단하고 `/pricing`은 `404`, 결제 라우트는 `503`을 반환하며 DoS·안전 한도를 유지한 채 일일 크레딧 제한 없이 변환을 제공합니다.
+- `REDIS_STATE_URL` / `REDIS_QUEUE_URL`: 계정·API 키·제어 평면 상태와 작업 큐의 Redis 연결을 분리하는 선택 설정입니다(미설정 시 `REDIS_URL`로 대체).
 - `LOG_LEVEL`: 구조화 JSON 로그 출력 수준(`debug`, `info`, `warn`, `error`, `silent`)을 지정합니다.
 
 [docs/client-ip-trust.md](docs/client-ip-trust.md)도 함께 참고하세요.
@@ -226,7 +228,7 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
 
 ## 아키텍처
 
-웹 앱(Next.js 15 App Router, TypeScript)이 요청을 받아 쿼터를 확인하고 구조화 JSON 로그(`LOG_LEVEL`)를 남깁니다. 상태와 작업 큐는 Redis(Lua 스크립트, `REDIS_STATE_URL`·`REDIS_QUEUE_URL` 분리 지원)가 담당합니다. 워커는 외부 CLI 도구를 Linux 네임스페이스와 Landlock ABI v4+/v6 자식 샌드박스에서 실행하고, `sharp`/libvips는 인프로세스 또는 Linux 프로덕션 컨테이너의 `sharp-sandbox-helper`에서 처리하며, 순수 TypeScript 바이너리 코덱은 `cpu-pool`에 오프로드합니다. 파일은 로컬 디스크, S3, OCI 오브젝트 스토리지에 저장합니다.
+웹 앱(Next.js 15 App Router, TypeScript)이 요청을 받아 버스트·안전 한도를 확인하고 구조화 JSON 로그(`LOG_LEVEL`)를 남깁니다. 상태와 작업 큐는 Redis(Lua 스크립트, `REDIS_STATE_URL`·`REDIS_QUEUE_URL` 분리 지원)가 담당합니다. 워커는 외부 CLI 도구를 Linux 네임스페이스와 Landlock ABI v4+/v6 자식 샌드박스에서 실행하고 `sharp`/libvips는 인프로세스 또는 Linux 프로덕션 컨테이너의 `sharp-sandbox-helper`에서 처리하며 순수 TypeScript 바이너리 코덱은 `cpu-pool`에 오프로드합니다. 파일은 로컬 디스크, S3, OCI 오브젝트 스토리지에 저장합니다.
 
 <details>
 <summary>저장소 구조</summary>
@@ -235,7 +237,7 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
 filefairy/
 ├── src/
 │   ├── app/                 # Next.js 페이지와 API 라우트
-│   │   ├── [locale]/        # 5개 언어 UI (en, ko, es, de, fr): 변환기, /[slug], /api-docs, /job-builder, /status, /dashboard, /pricing
+│   │   ├── [locale]/        # 5개 언어 UI (en, ko, es, de, fr): 변환기, /[slug], /api-docs, /job-builder, /status, /dashboard
 │   │   └── api/             # convert, formats, tools, capture, queue, storage, keys, webhooks, health, v1/*
 │   ├── components/          # UI와 API 문서 컴포넌트
 │   ├── lib/

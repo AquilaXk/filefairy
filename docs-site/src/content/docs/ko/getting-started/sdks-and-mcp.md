@@ -29,7 +29,7 @@ FileFairy는 7개 언어 공식 SDK, 무의존 CLI, Model Context Protocol(MCP) 
 - **제한된 직접 멀티파트 업로드**: 최대 10,000개 파트, 연속 고유 파트 번호, 온디맨드 사전 서명 페이지네이션, 만료 전 URL 갱신을 강제합니다.
 - **제한된 tus 1.0.0 업로드**: 모든 청크 응답에서 `Upload-Offset`이 앞으로 진행하는지 검증합니다.
 - **서명 URL 및 웹훅 검증**: 로컬 HMAC-SHA256 `signUrl` 서명과 타임스탬프 재전송 방어가 포함된 상수 시간 `verifyWebhookSignature` 검증을 제공합니다.
-- **백오프, 사용량, DLQ 헬퍼**: `Retry-After`를 반영한 지수 백오프, 쿼터 사용량 조회(`getUsage` / `filefairy usage`), 웹훅 데드레터 큐 관리(`listDlqEntries`, `getDlqEntry`, `replayDlqEntry`, `deleteDlqEntry`, `clearDlq`, `filefairy dlq`)를 지원합니다.
+- **백오프, 사용량, 웹훅 교체, DLQ 헬퍼**: `Retry-After`를 반영한 지수 백오프, 사용 상태 조회(`getUsage` / `filefairy usage`), CLI 웹훅 비밀키 교체(`filefairy webhooks secrets rotate`), 웹훅 데드레터 큐 관리(`listDlqEntries`, `getDlqEntry`, `replayDlqEntry`, `deleteDlqEntry`, `clearDlq`, `filefairy dlq`)를 지원합니다.
 
 ## MCP 서버 (`filefairy-mcp`)
 

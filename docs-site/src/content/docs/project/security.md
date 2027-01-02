@@ -42,13 +42,13 @@ Browser-supported conversions run locally on your device without uploading files
 | Converted result | Deleted 10 minutes after first complete download, or 1 hour after creation if never downloaded. Inline website responses keep no copy. |
 | Temporary conversion files | Deleted within 2 hours after conversion starts. |
 | Conversion job | Deleted 25 hours after the job ends. |
-| Unverified accounts | Accounts with unconfirmed email addresses are deleted automatically after 30 days, along with their keys, credentials, files, and usage. Accounts with a purchase are not purged. |
+| Unverified accounts | Accounts with unconfirmed email addresses are deleted automatically after 30 days, along with their keys, credentials, files, and usage. |
 | Encrypted off-host backups | Account, API key, and job metadata are backed up every 6 hours, replicated off-host with AES-256-GCM encryption, and deleted after at most 7 days. Uploaded files and results are never backed up. |
 
 Key security controls from the privacy policy:
 
 - Every connection uses TLS encryption.
-- Accounts support TOTP two-factor authentication (2FA), salted password hashes, and granular v2 API key scopes (`scopeVersion: 2`).
+- Accounts support Google and GitHub OAuth, WebAuthn passkeys, TOTP two-factor authentication (2FA), salted password hashes, and granular v2 API key scopes (`scopeVersion: 2`).
 - API keys are stored only as keyed hashes, and webhook signing secrets are encrypted at rest.
 - Native conversion engines run inside isolated namespace and Landlock sandboxes, with website capture restricted to a relay-only network namespace.
 

@@ -133,8 +133,8 @@ const flow: { icon: LucideName; title: string; body: string }[] = [
 		icon: 'arrow-right-left',
 		title: t('Convert', '변환'),
 		body: t(
-			'The web app checks quota and queues work in Redis. Workers run each job inside a namespace and Landlock sandbox.',
-			'웹 앱이 쿼터를 확인하고 작업을 Redis에 쌓습니다. 워커는 작업마다 네임스페이스와 Landlock 샌드박스에서 변환을 실행합니다.',
+			'The web app validates inputs, enforces safety rate limits, and queues work in Redis. Workers run each job inside a namespace and Landlock sandbox.',
+			'웹 앱이 입력을 검증하고 안전 속도 제한을 적용한 뒤 작업을 Redis에 쌓습니다. 워커는 작업마다 네임스페이스와 Landlock 샌드박스에서 변환을 실행합니다.',
 		),
 	},
 	{
@@ -164,8 +164,8 @@ const features = [
 	{
 		title: t('Sandboxed engines', '샌드박스 엔진'),
 		body: t(
-			'CLI tools run inside user, PID, and network namespaces with Linux Landlock confinement. libvips uses sharp-sandbox-helper in production containers, and cpu-pool isolates heavy TypeScript codecs.',
-			'CLI 엔진은 사용자·PID·네트워크 네임스페이스와 Linux Landlock 격리 안에서 실행합니다. 프로덕션 컨테이너의 libvips는 sharp-sandbox-helper로, 무거운 TypeScript 코덱은 cpu-pool로 분리합니다.',
+			'CLI tools run inside user, PID, and network namespaces with Linux Landlock confinement. Opt-in offline Chromium renders HTML to PDF with zero egress, libvips uses sharp-sandbox-helper, and cpu-pool isolates TypeScript codecs.',
+			'CLI 엔진은 사용자·PID·네트워크 네임스페이스와 Linux Landlock 격리 안에서 실행합니다. 오프라인 Chromium은 외부 통신 없이 HTML을 PDF로 렌더링하고, libvips는 sharp-sandbox-helper로, 무거운 TypeScript 코덱은 cpu-pool로 분리합니다.',
 		),
 		href: `${prefix}reference/architecture/`,
 	},
@@ -186,10 +186,10 @@ const features = [
 		href: `${prefix}getting-started/api/`,
 	},
 	{
-		title: t('Utility tools and website capture', '유틸리티 도구와 웹페이지 캡처'),
+		title: t('Utility tools, optimizers, and capture', '유틸리티 도구·최적화·웹페이지 캡처'),
 		body: t(
-			'Use 26 web tool endpoints for PDF, image, audio, video, and archive editing. Capture public web pages to PDF, PNG, or JPEG inside a relay-only network sandbox.',
-			'PDF, 이미지, 오디오, 동영상, 압축 파일 편집용 웹 도구 엔드포인트 26개를 제공합니다. 공개 웹페이지는 릴레이 전용 네트워크 샌드박스에서 PDF, PNG, JPEG로 캡처합니다.',
+			'Use 31 utility routes for PDF, image, audio, video, and archive editing, plus PDF/image/SVG optimizers and lossless XMP metadata merging. Capture public web pages to PDF, PNG, or JPEG inside a relay-only network sandbox.',
+			'PDF, 이미지, 오디오, 동영상, 압축 파일 편집용 유틸리티 라우트 31개와 PDF·이미지·SVG 최적화, 무손실 XMP 메타데이터 병합을 제공합니다. 공개 웹페이지는 릴레이 전용 네트워크 샌드박스에서 PDF, PNG, JPEG로 캡처합니다.',
 		),
 		href: `${prefix}getting-started/api/`,
 	},
@@ -236,16 +236,16 @@ const features = [
 	{
 		title: t('Account security and scopes', '계정 보안과 세부 스코프'),
 		body: t(
-			'Protect accounts with TOTP 2FA and least-privilege v2 API key scopes. Verify HMAC-SHA256 webhook deliveries and replay failures from the dead-letter queue.',
-			'TOTP 2단계 인증과 최소 권한 v2 API 키 스코프로 계정을 보호합니다. HMAC-SHA256 웹훅 서명 검증과 실패 전송 재처리용 DLQ를 지원합니다.',
+			'Sign in with Google or GitHub OAuth, WebAuthn passkeys, and TOTP 2FA. Scope API keys with least-privilege v2 rules, verify HMAC-SHA256 webhooks, and replay failures from the dead-letter queue.',
+			'Google·GitHub OAuth, WebAuthn 패스키, TOTP 2단계 인증을 지원합니다. 최소 권한 v2 API 키 스코프, HMAC-SHA256 웹훅 서명 검증, 실패 전송 재처리용 DLQ로 계정을 보호합니다.',
 		),
 		href: `${prefix}project/security/`,
 	},
 	{
-		title: t('Multilingual web app', '다국어 웹 앱'),
+		title: t('Completely free web app', '무료 다국어 웹 앱'),
 		body: t(
-			'Browse the web app in five locales (English, Korean, Spanish, German, and French). Includes format pair pages, a live /status page, and OpenAPI 3.1 docs.',
-			'웹 앱은 한국어, 영어, 스페인어, 독일어, 프랑스어 5개 언어를 지원합니다. 포맷 쌍 페이지, 실시간 /status 페이지, OpenAPI 3.1 문서를 함께 제공합니다.',
+			'Use the web app in five locales (English, Korean, Spanish, German, and French) with no daily credit cap or paid plans. Includes format pair pages, a live /status page, and OpenAPI 3.1 docs.',
+			'일일 크레딧 제한과 유료 요금제 없이 한국어, 영어, 스페인어, 독일어, 프랑스어 5개 언어로 웹 앱을 쓸 수 있습니다. 포맷 쌍 페이지, 실시간 /status 페이지, OpenAPI 3.1 문서를 함께 제공합니다.',
 		),
 		href: liveServiceUrl,
 	},
@@ -290,8 +290,8 @@ const docsMap = [
 		<div class="lp-hero-copy">
 			<h1 id="_top">{t('Self-hostable open-source file conversion server', '직접 운영하는 오픈소스 파일 변환 서버')}</h1>
 			<p class="lp-sub">{t(
-				`Run a sandboxed conversion server with Docker, or call the hosted web app, HTTP API, SDKs, and MCP server. Convert across ${formats} file formats and ${pairs} pairs in ${categoryCount} categories.`,
-				`Docker로 격리된 변환 전용 서버를 직접 구축하거나, 호스팅 웹 앱·HTTP API·공식 SDK·MCP 서버를 바로 쓸 수 있습니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
+				`Run a sandboxed conversion server with Docker, or use the hosted web app, HTTP API, SDKs, and MCP server completely free with no daily credit cap or paid plans. Convert across ${formats} file formats and ${pairs} pairs in ${categoryCount} categories.`,
+				`Docker로 격리된 변환 서버를 직접 구축하거나 호스팅 웹 앱·HTTP API·공식 SDK·MCP 서버를 일일 크레딧 제한과 유료 요금제 없이 무료로 쓸 수 있습니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
 			)}</p>
 			<div class="lp-cta">
 				<a class="lp-btn-primary" href={`${prefix}getting-started/self-hosting/`}>
@@ -305,6 +305,7 @@ const docsMap = [
 				<li>{t(`${formats} formats`, `포맷 ${formats}개`)}</li>
 				<li>{t(`${pairs} conversion pairs`, `변환 쌍 ${pairs}개`)}</li>
 				<li>{t(`${categoryCount} categories`, `카테고리 ${categoryCount}개`)}</li>
+				<li>{t('Free · no daily cap', '무료 · 일일 한도 없음')}</li>
 				<li>Apache-2.0</li>
 				<li class="lp-chip-more"><a href={`${prefix}reference/formats/`}>{t('All formats', '전체 포맷')}</a></li>
 			</ul>

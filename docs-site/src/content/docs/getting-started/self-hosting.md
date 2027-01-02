@@ -85,12 +85,13 @@ The web server and every worker validate the environment at startup and refuse t
 
 ### Redis split and logging
 
-- `REDIS_STATE_URL`: optional Redis URL (`redis://` or `rediss://`) for persistent control-plane state. Stores accounts, subscriptions, API keys, credits, credentials, webhooks, presets, signed URLs, watched sources, and retention records. Falls back to `REDIS_URL`.
+- `REDIS_STATE_URL`: optional Redis URL (`redis://` or `rediss://`) for persistent control-plane state. Stores accounts, passkeys, API keys, credentials, webhooks, presets, signed URLs, watched sources, and retention records (plus parked billing state if `PRICING_ENABLED=true`). Falls back to `REDIS_URL`.
 - `REDIS_QUEUE_URL`: optional Redis URL (`redis://` or `rediss://`) dedicated to volatile queues, DAG scheduling, idempotency locks, and tus upload staging. Falls back to `REDIS_URL`.
 - `LOG_LEVEL`: minimum severity for the structured JSON server logger (`debug`, `info`, `warn`, `error`, or `silent`; defaults to `info`). `debug` and `info` write to stdout; `warn` and `error` write to stderr.
 
 ### Sandbox, limits, and proxy trust
 
+- `PRICING_ENABLED`: boolean (default `false`). When `false`, paid plans are suspended, `/pricing` returns `404`, billing routes return `503`, and conversions run without daily credit caps while burst, file size, concurrency, and fairness safety bounds stay active.
 - `STRICT_SANDBOX`: set `true` to refuse running native CLI tools without user/PID/network namespaces and `pid-init` Landlock file and `/proc` confinement. Any run the host cannot confine fails closed with HTTP `503`.
 - `PID_INIT_PATH`: path to the `pid-init` binary (`native/pid-init`) that isolates each native tool in its own PID namespace and applies Linux Landlock rulesets. Searched in standard paths when unset.
 - `CAPTURE_WEBSITE_ENABLED`: toggles `capture.website` (on by default). Set `false` on both web and worker processes to disable website capture (jobs return `422 capture_unavailable`).
@@ -98,6 +99,7 @@ The web server and every worker validate the environment at startup and refuse t
 - `EASYCONVERT_MAX_INPUT_PIXELS`: maximum pixels a still image (or embedded document image) may declare. Larger images fail with HTTP `413` from the header before decoding. Defaults to `100000000` (100 MP, decimal integer); values above `268402689` (`16383 x 16383`) are capped to that ceiling. A malformed value fails startup schema validation with `ConfigurationError`.
 - `TRUSTED_PROXIES` or `TRUSTED_CDN`: production requires at least one of these settings, or edge middleware answers API routes with `503`. Set `TRUSTED_PROXIES` to the reverse-proxy CIDR list (or `none` when directly exposed), or set `TRUSTED_CDN=cloudflare` to honor `CF-Connecting-IP` from verified Cloudflare edge hops.
 - `TRUSTED_PROXY_HEADER`: forwarding header maintained by your proxy, either `x-forwarded-for` (default) or `forwarded`.
+- `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`: optional credentials that enable GitHub OAuth sign-in alongside Google OAuth and WebAuthn passkeys.
 
 See [docs/client-ip-trust.md](https://github.com/AquilaXk/filefairy/blob/main/docs/client-ip-trust.md) for proxy configuration examples.
 

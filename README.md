@@ -38,20 +38,21 @@
   English | <a href="README.ko.md">한국어</a>
 </p>
 
-FileFairy converts files across **333 file formats** and **3,152 conversion pairs** in **13 categories**. Deploy it on your own infrastructure with Docker Compose, or try the hosted service at <https://convert.aquilaxk.site>.
+FileFairy converts files across **333 file formats** and **3,152 conversion pairs** in **13 categories**. Use the hosted service at <https://convert.aquilaxk.site> completely free with no daily credit cap or paid plans, or deploy it on your own infrastructure with Docker Compose.
 
 ## Highlights
 
 - **333 Formats Across 13 Categories** (`3,152` source-to-target pairs), one API. Covers images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data, vector graphics, fonts, and CAD and 3D. See the [format matrix](#supported-format-matrix-13-categories).
-- **Sandboxed engines.** CLI tools (LibreOffice, FFmpeg, Poppler, Tesseract, 7-Zip, Calibre, veraPDF, Pandoc, qpdf, dcraw_emu) run inside per-job Linux namespace and Landlock ABI v4+/v6 child sandboxes. `sharp`/libvips runs in-process or in `sharp-sandbox-helper` on Linux production containers. `cpu-pool` isolates pure-TypeScript binary codecs (HWP 5.0, BZip2, font tables, vector paths, palette quantization).
+- **Completely free with no paid plans.** Daily credit caps and paid tiers are suspended by default (`PRICING_ENABLED=false`, policy decision 660 in [docs/policy-decisions.md](docs/policy-decisions.md)). Anonymous uploads support up to 1 GB per file; signed-in accounts get up to 10 GB per file, 25 concurrent jobs, and 60-minute queued timeouts while DoS and safety limits stay active.
+- **Sandboxed engines.** CLI tools (LibreOffice, FFmpeg, Poppler, Tesseract, 7-Zip, Calibre, veraPDF, Pandoc, qpdf, dcraw_emu) run inside per-job Linux namespace and Landlock ABI v4+/v6 child sandboxes. Opt-in offline Chromium (`engine: "chrome"`) renders HTML to PDF with zero network egress. `sharp`/libvips runs in-process or in `sharp-sandbox-helper` on Linux production containers, and `cpu-pool` isolates pure-TypeScript binary codecs (HWP 5.0, BZip2, font tables, vector paths, palette quantization).
 - **Multilingual and structured OCR.** PP-OCRv5 mobile ONNX models recognize 36 languages plus `auto` script detection. Produce searchable PDFs, structured `hOCR`, `ALTO`, and `JSON` outputs, or run browser Edge OCR.
 - **PDF/A output.** veraPDF validates every PDF/A result against the requested conformance level.
 - **Synchronous and queued conversion.** `POST /api/v1/convert` answers inline or queues work with `Prefer: respond-async`. `POST /api/v1/jobs` runs single jobs, `tasks` pipelines, and `graph` DAGs on Redis with node controls and HMAC-SHA256 webhooks.
-- **Utility tools and website capture.** Built-in `/api/tools/*` routes edit PDFs, images, audio, video, and archives. `/api/capture/jobs` renders web pages to PDF, PNG, or JPG.
+- **Utility tools, optimizers, and website capture.** 31 `/api/tools/*` routes edit PDFs (including page numbers, repair, linearize, flatten, signature verification, crop, and N-up), images, audio, video, and archives (with compression levels, ZIP/7z passwords, `tar.zst`/`tar.xz`, and selective extraction). Built-in optimizers compress PDF, PNG, JPEG, WebP, AVIF, GIF, and SVG, metadata writes merge XMP losslessly, and `/api/capture/jobs` renders web pages to PDF, PNG, or JPG.
 - **Large uploads.** Supports tus 1.0.0 resumable uploads and presigned direct multipart uploads on S3, OCI, or local storage.
 - **Fail-closed validation.** The server rejects zero-byte files, spoofed magic bytes, corrupt headers, and unsupported pairs with HTTP 400 or 422. No silent fallback exists.
 - **Scheduled deletion.** Results expire 10 minutes after their first complete download or 1 hour after conversion. Uploads expire 10 minutes after the last job reading them finishes (policy decision 125 in the [docs/policy-decisions.md](docs/policy-decisions.md) index).
-- **Localized web app and status page.** Ships 5 UI locales (`en`, `ko`, `es`, `de`, `fr`), pair pages (`/pdf-to-docx`, `/png-to-webp`, `/mp4-to-mp3`), interactive [`/job-builder`](https://convert.aquilaxk.site/job-builder), public [`/status`](https://convert.aquilaxk.site/status), and OpenAPI 3.1 docs.
+- **Localized web app, modern auth, and status page.** Ships 5 UI locales (`en`, `ko`, `es`, `de`, `fr`), Google and GitHub OAuth, WebAuthn passkeys, TOTP 2FA, pair pages (`/pdf-to-docx`, `/png-to-webp`, `/mp4-to-mp3`), interactive [`/job-builder`](https://convert.aquilaxk.site/job-builder), public [`/status`](https://convert.aquilaxk.site/status), and OpenAPI 3.1 docs.
 
 ## Supported Format Matrix (13 Categories)
 
@@ -159,24 +160,24 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
   -F "file=@photo.png" -F "targetFormat=webp" -o photo.webp
 ```
 
-Callers without an account have a daily limit (policy decision 16 in the [docs/policy-decisions.md](docs/policy-decisions.md) index).
+Usage is completely free with no daily credit cap or paid plans (`PRICING_ENABLED=false`, policy decision 660 in [docs/policy-decisions.md](docs/policy-decisions.md)). Anonymous callers have a 1 GB file limit (10 GB when signed in), and standard burst, concurrency (25 jobs), timeout (60 min async / 90 s sync), and size safety limits remain active.
 
 <details>
 <summary>Public v1 endpoints (<code>/api/v1/*</code>)</summary>
 
-- **Synchronous conversion**: `POST /api/v1/convert` (`multipart/form-data` with `file`, `targetFormat`, optional `options`, and optional `Idempotency-Key`). Supports streaming raw sync responses, `Prefer: respond-async` (`202`), `pdf` to `json` structured OCR JSON, `customFonts` bundles, and engine selection.
+- **Synchronous conversion**: `POST /api/v1/convert` (`multipart/form-data` with `file`, `targetFormat`, optional `options`, and optional `Idempotency-Key`). Supports streaming raw sync responses, `Prefer: respond-async` (`202`), `pdf` to `json` structured OCR JSON, `customFonts` bundles, and engine selection (including opt-in offline Chromium `engine: "chrome"` for HTML to PDF).
   - `layout` (PDF to TXT): `true` keeps the physical page layout so table rows stay on one line. The default reads text in reading order, column by column.
   - `imageDpi` (72-1200) and `jpegQuality` (1-100) (Office to PDF): opt into a compression profile. By default, embedded JPEG streams, outlines, and links pass through unchanged.
   - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) or `pdfStandard`: request PDF/A output. A request without a level (`{}` or `"pdfa"`) defaults to PDF/A-2b. Missing veraPDF returns `503`. Validation failure returns `422` with `failedRules` and the requested `profile`.
-- **Jobs and DAG pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`, `POST /api/v1/jobs/:id/retry`, `POST /api/v1/jobs/:id/nodes/:nodeId/cancel`, and `POST /api/v1/jobs/:id/nodes/:nodeId/retry`. Supports single conversions, sequential `tasks` pipelines, and multi-node `graph` DAGs with `ignore_error`, `waiting_reason`, pub/sub wait wakeup, two-phase quota reservation, and HMAC-SHA256 webhooks.
-- **Operations catalog**: `GET /api/v1/operations` lists supported conversion operations, installed engines, and region guard metadata.
+- **Jobs and DAG pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`, `POST /api/v1/jobs/:id/retry`, `POST /api/v1/jobs/:id/nodes/:nodeId/cancel`, and `POST /api/v1/jobs/:id/nodes/:nodeId/retry`. Supports single conversions, sequential `tasks` pipelines, and multi-node `graph` DAGs with `ignore_error`, `waiting_reason`, pub/sub wait wakeup, concurrency and fairness limits, and HMAC-SHA256 webhooks. `optimize` supports PDF, PNG, JPEG, WebP, AVIF, GIF, and SVG, and `metadata.write` merges XMP packets losslessly.
+- **Operations catalog**: `GET /api/v1/operations` lists all 40 DAG operations, installed engines, free billing metadata (`baseWeight: 0` when `PRICING_ENABLED=false`), and region guard metadata.
 - **Presets**: `POST /api/v1/presets`, `GET /api/v1/presets`, `GET /api/v1/presets/:id`, `PATCH /api/v1/presets/:id`, and `DELETE /api/v1/presets/:id` manage reusable conversion options and workflow templates.
 - **Watched sources**: `POST /api/v1/watched-sources`, `GET /api/v1/watched-sources`, `GET /api/v1/watched-sources/:id`, `PATCH /api/v1/watched-sources/:id`, `DELETE /api/v1/watched-sources/:id`, and `POST /api/v1/watched-sources/:id/poll` automate remote storage polling.
 - **BYOS storage credentials**: `POST /api/v1/storage/credentials`, `GET /api/v1/storage/credentials`, and `DELETE /api/v1/storage/credentials/:id` store encrypted customer storage credentials.
 - **Signed URLs**: `POST /api/v1/signed-urls`, `GET /api/v1/signed-urls`, `GET /api/v1/signed-urls/:id`, `DELETE /api/v1/signed-urls/:id`, and `GET`/`HEAD /api/v1/signed-urls/:id/run` manage on-demand HMAC-signed conversion links.
-- **Sandbox hashes**: `POST /api/v1/sandbox/hashes`, `GET /api/v1/sandbox/hashes`, and `DELETE /api/v1/sandbox/hashes/:hash` register zero-credit test files for sandbox API keys.
-- **Webhooks and DLQ**: `POST /api/v1/webhooks`, `GET /api/v1/webhooks`, `GET /api/v1/webhooks/:id`, `PATCH /api/v1/webhooks/:id`, `DELETE /api/v1/webhooks/:id`, `POST /api/v1/webhooks/:id/test`, `GET /api/v1/webhooks/:id/deliveries`, and `POST /api/v1/webhooks/secrets/rotate`. Delivery logs live at `GET /api/webhooks/deliveries`, and dead-letter queue operations live at `/api/webhooks/dlq` (`GET`, `DELETE`, and `POST /api/webhooks/dlq/:id/replay`).
-- **Usage**: `GET /api/keys/usage` reports credit usage and remaining allowance for the current key.
+- **Sandbox hashes**: `POST /api/v1/sandbox/hashes`, `GET /api/v1/sandbox/hashes`, and `DELETE /api/v1/sandbox/hashes/:hash` register allowlisted test files (up to 5 MiB, 60 requests/hour) for sandbox API keys.
+- **Webhooks and DLQ**: `POST /api/v1/webhooks`, `GET /api/v1/webhooks`, `GET /api/v1/webhooks/:id`, `PATCH /api/v1/webhooks/:id`, `DELETE /api/v1/webhooks/:id`, `POST /api/v1/webhooks/:id/test`, `GET /api/v1/webhooks/:id/deliveries`, and `POST /api/v1/webhooks/secrets/rotate` (also via `filefairy webhooks secrets rotate`). Delivery logs live at `GET /api/webhooks/deliveries`, and dead-letter queue operations live at `/api/webhooks/dlq` (`GET`, `DELETE`, and `POST /api/webhooks/dlq/:id/replay`).
+- **Usage**: `GET /api/keys/usage` reports key usage status (`unlimited: true` when `PRICING_ENABLED=false`).
 - **tus 1.0.0 uploads**: `OPTIONS` and `POST /api/v1/uploads`, plus `HEAD`, `PATCH`, and `DELETE /api/v1/uploads/:id`.
 - **Direct multipart uploads**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, and `DELETE /api/v1/uploads/direct/:id`.
 - **Archive inspection**: `POST /api/v1/archives/inspect` lists entries and encryption status without extracting payloads.
@@ -189,7 +190,7 @@ Callers without an account have a daily limit (policy decision 16 in the [docs/p
 
 - `POST /api/convert` and `POST /api/convert/batch` (ZIP bundling): synchronous conversion.
 - `GET /api/formats`: format registry with optional `category`, `source`, `target`, and `engine` query parameters.
-- `POST /api/tools/*`: utility routes for PDF (merge, split, rotate, delete, extract, reorder, protect, unlock, watermark, sign, redact, metadata), images (resize, crop, EXIF strip, thumbnail, watermark), audio and video (trim, extract, watermark, media package), and archives (create, extract).
+- `POST /api/tools/*`: 31 utility routes covering PDF editing (merge, split, rotate, delete, extract, reorder, protect, unlock, watermark, sign, redact, metadata, plus backend endpoints for page numbers, repair, linearize, flatten, signature verification, crop, and N-up), images (resize, crop, lossless EXIF strip, thumbnail, watermark), audio and video (lossless-capable trim, extract, watermark, media package), and archives (create with compression levels, ZIP/7z passwords, and `tar.zst`/`tar.xz`; selective extraction).
 - `POST /api/capture/jobs`: website capture to PDF, PNG, or JPG.
 - `POST /api/fetch-url`: remote ingestion with body `{"url": "https://example.com/asset.png"}`.
 - `POST /api/queue/jobs` with `{"filename": "model.step", "targetFormat": "stl", "storageKey": "...", "fileSize": 1048576, "options": {}}`: submit a job. `GET /api/queue/jobs/:id` polls status (`?stream=true` streams Server-Sent Events), `DELETE /api/queue/jobs/:id` cancels it, and `GET /api/queue/stats` reports queue metrics (loopback port only; the proxy does not forward it).
@@ -217,7 +218,8 @@ The server and worker validate the full environment at startup and refuse to run
 - `TRUSTED_PROXIES`: client-IP trust mode. Production edge middleware requires either `TRUSTED_PROXIES` or `TRUSTED_CDN`; without either, the edge answers API routes with 503. Set `TRUSTED_PROXIES` to the CIDR list of proxy hops in front of the server, or `none` when exposed directly (every client then shares one rate-limit bucket).
 - `TRUSTED_CDN`: set to `cloudflare` to honor `CF-Connecting-IP` from verified Cloudflare edge hops. Satisfies production edge middleware on its own when configured.
 - `TRUSTED_PROXY_HEADER`: the single forwarding header your proxy maintains, `x-forwarded-for` (default) or `forwarded`.
-- `REDIS_STATE_URL` and `REDIS_QUEUE_URL`: optional split Redis connections that separate auth/quota state from job queues (both fall back to `REDIS_URL`).
+- `PRICING_ENABLED`: boolean (default `false`). When `false`, paid plans are suspended, `/pricing` returns `404`, billing routes return `503`, and conversions run without daily credit caps while retaining DoS and safety bounds.
+- `REDIS_STATE_URL` and `REDIS_QUEUE_URL`: optional split Redis connections that separate account, API key, and control-plane state from job queues (both fall back to `REDIS_URL`).
 - `LOG_LEVEL`: controls structured JSON log verbosity (`debug`, `info`, `warn`, `error`, `silent`).
 
 See also [docs/client-ip-trust.md](docs/client-ip-trust.md).
@@ -226,7 +228,7 @@ See also [docs/client-ip-trust.md](docs/client-ip-trust.md).
 
 ## Architecture
 
-The web app (Next.js 15 App Router, TypeScript) accepts requests, enforces quotas, and emits structured JSON logs (`LOG_LEVEL`). Redis stores state and queues via Lua scripts, with optional split `REDIS_STATE_URL` and `REDIS_QUEUE_URL` connections. Workers isolate CLI tools in Linux namespace and Landlock ABI v4+/v6 child sandboxes. `sharp`/libvips runs in-process or in `sharp-sandbox-helper` on Linux production containers, while `cpu-pool` isolates pure-TypeScript binary codecs. Objects live on local disk, S3, or OCI object storage.
+The web app (Next.js 15 App Router, TypeScript) accepts requests, enforces burst and safety limits, and emits structured JSON logs (`LOG_LEVEL`). Redis stores state and queues via Lua scripts, with optional split `REDIS_STATE_URL` and `REDIS_QUEUE_URL` connections. Workers isolate CLI tools in Linux namespace and Landlock ABI v4+/v6 child sandboxes. `sharp`/libvips runs in-process or in `sharp-sandbox-helper` on Linux production containers, while `cpu-pool` isolates pure-TypeScript binary codecs. Objects live on local disk, S3, or OCI object storage.
 
 <details>
 <summary>Repository layout</summary>
@@ -235,7 +237,7 @@ The web app (Next.js 15 App Router, TypeScript) accepts requests, enforces quota
 filefairy/
 ├── src/
 │   ├── app/                 # Next.js pages and API routes
-│   │   ├── [locale]/        # 5-locale UI (en, ko, es, de, fr): converter, /[slug], /api-docs, /job-builder, /status, /dashboard, /pricing
+│   │   ├── [locale]/        # 5-locale UI (en, ko, es, de, fr): converter, /[slug], /api-docs, /job-builder, /status, /dashboard
 │   │   └── api/             # convert, formats, tools, capture, queue, storage, keys, webhooks, health, v1/*
 │   ├── components/          # UI and API documentation components
 │   ├── lib/
