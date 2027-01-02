@@ -34,8 +34,8 @@ function sanitizePublicKey(raw: string | undefined): string | null {
 
 /**
  * Reads optional public consumer cloud-picker keys.
- * Uses direct static property accesses when `env` is omitted so Next.js
- * statically inlines configured values into client bundles.
+ * Uses direct static property accesses when `env` is omitted so Next.js DefinePlugin
+ * statically inlines configured NEXT_PUBLIC_* literals into client bundles.
  */
 export function readCloudPickerConfig(env?: CloudPickerEnvSource): CloudPickerConfig {
   const googleClientId = sanitizePublicKey(

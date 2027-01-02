@@ -409,6 +409,8 @@ describe('P0-03 & P0-05 follow-up verification', () => {
         'src/hooks/useClientQueue.ts',
         // Client bundle Next.js DefinePlugin compile-time NEXT_PUBLIC_* literal inlining
         'src/lib/client-errors/reporter.ts',
+        // Client bundle Next.js DefinePlugin compile-time NEXT_PUBLIC_* literal inlining for optional cloud-drive pickers
+        'src/lib/cloud-pickers/config.ts',
         // Pre-loadConfig bootstrap that loads .env.local into process.env via process.loadEnvFile
         'src/lib/config/load-local-env.ts',
       ]);
