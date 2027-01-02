@@ -36,6 +36,7 @@ beforeEach(() => {
   redisClients = { keys: redisKeyStore.getRedisClient(), users: redisUserStore.getRedisClient() };
   redisKeyStore.setRedisClient(null);
   redisUserStore.setRedisClient(null);
+  vi.stubEnv('CONVERSION_CONCURRENCY_FREE', String(SLOTS));
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
   vi.stubEnv('ANONYMOUS_DAILY_LIMIT', String(ANONYMOUS_DAILY_CREDITS));
   redisKeyStore.resetStore();

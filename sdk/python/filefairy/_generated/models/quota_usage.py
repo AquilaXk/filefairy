@@ -35,6 +35,8 @@ class QuotaUsage:
             credits that can be spent now. Absent when none of them ends.
         reset_at (float | Unset): Unix timestamp in milliseconds when the count of the window starts again: midnight UTC
             for a day, the next renewal of the subscription for a period. Package credits do not reset.
+        unlimited (bool | Unset): True when commercial pricing is suspended (`PRICING_ENABLED=false`) and conversions
+            have no daily or monthly credit cap.
     """
 
     tier: QuotaUsageTier | Unset = UNSET
@@ -46,6 +48,7 @@ class QuotaUsage:
     promo_credits: int | Unset = UNSET
     promo_expires_at: float | Unset = UNSET
     reset_at: float | Unset = UNSET
+    unlimited: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +74,8 @@ class QuotaUsage:
 
         reset_at = self.reset_at
 
+        unlimited = self.unlimited
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -92,6 +97,8 @@ class QuotaUsage:
             field_dict["promoExpiresAt"] = promo_expires_at
         if reset_at is not UNSET:
             field_dict["resetAt"] = reset_at
+        if unlimited is not UNSET:
+            field_dict["unlimited"] = unlimited
 
         return field_dict
 
@@ -126,6 +133,8 @@ class QuotaUsage:
 
         reset_at = d.pop("resetAt", UNSET)
 
+        unlimited = d.pop("unlimited", UNSET)
+
         quota_usage = cls(
             tier=tier,
             period=period,
@@ -136,6 +145,7 @@ class QuotaUsage:
             promo_credits=promo_credits,
             promo_expires_at=promo_expires_at,
             reset_at=reset_at,
+            unlimited=unlimited,
         )
 
         quota_usage.additional_properties = d

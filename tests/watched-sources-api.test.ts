@@ -102,6 +102,7 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     watchedSourceStore.setRedisClient(null);
     watchedSourceStore.resetStore();
     resetLocalSweepLocksForTests();
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('TRUSTED_PROXIES', '127.0.0.1/32');
     vi.stubEnv('JOB_SECRET_KEK', 'k'.repeat(64));
     vi.stubEnv('WEBHOOK_SECRET_KEK', 'w'.repeat(64));

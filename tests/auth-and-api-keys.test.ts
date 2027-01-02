@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { hashPassword, verifyPassword, sha256 } from '../src/lib/auth/crypto';
 import { signJwt, verifyJwt } from '../src/lib/auth/jwt';
 import { userStore } from '../src/lib/auth/user-store';
@@ -41,8 +41,13 @@ const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
 describe('Auth & API Key Infrastructure', () => {
   beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     userStore.resetStore();
     keyStore.resetStore();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe('Password Hashing & PBKDF2 Crypto', () => {

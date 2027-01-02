@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { redisKeyStore, type RedisKeyStore } from '../api-keys/redis-key-store';
 import { observeBillingEvent } from '../metrics/instruments';
 import type { BillingResult } from '../metrics/labels';
+import { isPricingEnabled } from './config';
 import { getBillingProvider } from './index';
 import { entitlementOf, isEntitlingStatus } from './entitlement';
 import { creditPackagePurchase, refundPackagePurchase } from './package-credits';
@@ -355,11 +356,12 @@ let timer: NodeJS.Timeout | undefined;
 let firstRun: NodeJS.Timeout | undefined;
 
 /**
- * Runs the reconciliation `RECONCILE_FIRST_RUN_DELAY_MS` after the call and every `RECONCILE_INTERVAL_MS`, while billing is configured
- * (a worker without the thirteen variables does nothing). Every worker calls it; the lock lets one run at a time. A failed run is logged.
+ * Runs the reconciliation `RECONCILE_FIRST_RUN_DELAY_MS` after the call and every `RECONCILE_INTERVAL_MS`, while pricing is enabled
+ * and billing is configured (a worker with pricing suspended or without the thirteen variables stays inert). Every worker calls it;
+ * the lock lets one run at a time. A failed run is logged.
  */
 export function startBillingReconcile(): void {
-  if (timer) return;
+  if (timer || !isPricingEnabled()) return;
   const run = (): void => {
     reconcileSubscriptions().catch((error: unknown) => log.error('[billing] reconcile could not start:', { error: error }));
   };

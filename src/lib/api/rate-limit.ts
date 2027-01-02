@@ -11,6 +11,7 @@ const WINDOW_SECONDS = { day: 86_400, month: 2_592_000 } as const;
  * and legacy X-RateLimit headers for developer experience and cross-client compatibility.
  */
 export function buildRateLimitHeaders(quota: QuotaUsage): Record<string, string> {
+  if (quota.unlimited) return {};
   const now = Date.now();
   const resetDeltaSeconds = Math.max(0, Math.ceil((quota.resetAt - now) / 1000));
   // The credits the account can spend in the period: the window's allowance, the promotional credits and the package balance, which `remaining` counts too.

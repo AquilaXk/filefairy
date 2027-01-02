@@ -58,7 +58,18 @@ async function submitJob(headers: Record<string, string>) {
   );
 }
 
-describe('/api/v1/convert for an account whose address was never confirmed', () => {
+describe('/api/v1/convert and /api/v1/jobs in default free mode (PRICING_ENABLED=false)', () => {
+  it('allows unconfirmed accounts to convert and submit jobs without daily credit 403 lockout', async () => {
+    const account = await caller(await passwordAccount('free.unconfirmed'));
+    expect((await convert(account.withKey)).status).toBe(200);
+    expect((await submitJob(account.withKey)).status).toBe(202);
+  });
+});
+
+describe('/api/v1/convert for an account whose address was never confirmed (PRICING_ENABLED=true)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
+  });
   it('refuses it with 403 by API key and by session, and charges neither its own counter nor any visitor bucket', async () => {
     const account = await caller(await passwordAccount('unconfirmed'));
     for (const headers of [account.withKey, account.withSession]) {
@@ -90,7 +101,10 @@ describe('/api/v1/convert for an account whose address was never confirmed', () 
   });
 });
 
-describe('/api/v1/jobs for an account whose address was never confirmed', () => {
+describe('/api/v1/jobs for an account whose address was never confirmed (PRICING_ENABLED=true)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
+  });
   it('refuses it with 403 by API key and by session, and charges no counter', async () => {
     const account = await caller(await passwordAccount('unconfirmed'));
     for (const headers of [account.withKey, account.withSession]) {

@@ -20,6 +20,7 @@ vi.mock('@/lib/conversions/dispatch', async (importOriginal) => {
 });
 
 import { fetch as undiciFetch } from 'undici';
+import { GET as keyUsageRoute } from '../src/app/api/keys/usage/route';
 import { POST as convertRoute } from '../src/app/api/convert/route';
 import { POST as batchRoute } from '../src/app/api/convert/batch/route';
 import { POST as fetchUrlRoute } from '../src/app/api/fetch-url/route';
@@ -156,6 +157,7 @@ function endlessConversion(started: () => void = () => undefined) {
 }
 
 async function holdEverySlot(userId: string): Promise<() => void> {
+  vi.stubEnv('CONVERSION_CONCURRENCY_FREE', String(FREE_CONCURRENCY));
   const held: ConversionSlot[] = [];
   for (let i = 0; i < FREE_CONCURRENCY; i++) held.push(await acquireSyncSlot(userId, 'free'));
   return () => held.forEach((slot) => slot.granted && slot.release());
@@ -177,6 +179,7 @@ afterEach(() => {
 
 describe('what a request is charged', () => {
   beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
     vi.stubEnv('ANONYMOUS_DAILY_LIMIT', String(DAY_ALLOWANCE));
     redisKeyStore.resetStore();
@@ -300,7 +303,7 @@ describe('what a request is charged', () => {
     });
 
     it.each([
-      ['free', 2 * GIB],
+      ['free', 20 * GIB],
       ['paid', 20 * GIB],
     ] as const)('by a %s account is refused once the plan allowance of %d bytes is spent', async (tier, allowance) => {
       const caller = await account(tier);
@@ -835,6 +838,7 @@ describe('the anonymous allowance behind the production proxy', () => {
   const productionTrustedProxies = typeof rawTrustedProxies === 'string' ? rawTrustedProxies : '';
 
   beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('TRUSTED_PROXIES', productionTrustedProxies);
     vi.stubEnv('ANONYMOUS_DAILY_LIMIT', String(DAY_ALLOWANCE));
     redisKeyStore.resetStore();
@@ -879,5 +883,67 @@ describe('the anonymous allowance behind the production proxy', () => {
     const second = await reserve('198.51.100.8');
     expect([first.user?.id, second.user?.id]).toEqual(['anon:unattributed', 'anon:unattributed']);
     expect([first.reservationId, second.reservationId]).toEqual([undefined, undefined]);
+  });
+});
+
+describe('free mode (PRICING_ENABLED=false default): unlimited conversions with retained burst protection', () => {
+  beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', '');
+    vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
+    vi.stubEnv('ANONYMOUS_BURST_CAPACITY', '100');
+    redisKeyStore.resetStore();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('allows more than 10 consecutive anonymous conversions without HTTP 429 quota_exceeded', async () => {
+    const client = visitor();
+    for (let i = 0; i < ANONYMOUS_DAILY_CREDITS + 3; i++) {
+      const res = await convertRoute(convertRequest(client, { name: 'scores.csv', content: CSV, target: 'json' }));
+      expect(res.status, `conversion #${i + 1}`).toBe(200);
+      expect(res.headers.get('RateLimit-Limit')).toBeNull();
+    }
+  });
+
+  it('allows more than 10 consecutive signed-in API conversions without 429 and returns unlimited usage', async () => {
+    const user = userStore.sanitizeUser(
+      await userStore.createUser({ emailVerified: true, email: `free-unlimited-${Date.now()}@quota.test`, name: 'Free', tier: 'free' })
+    );
+    const { secretKey } = await redisKeyStore.generateApiKey(user.id, 'free unlimited key', { scopes: ['*'] });
+    for (let i = 0; i < FREE_DAILY_CREDITS + 3; i++) {
+      const form = new FormData();
+      form.append('file', new File([CSV], 'scores.csv'));
+      form.append('targetFormat', 'json');
+      const res = await v1ConvertRoute(
+        new NextRequest('http://localhost/api/v1/convert', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${secretKey}` },
+          body: form,
+        })
+      );
+      expect(res.status, `v1 conversion #${i + 1}`).toBe(200);
+      expect(res.headers.get('RateLimit-Limit')).toBeNull();
+    }
+
+    const usageRes = await keyUsageRoute(
+      new NextRequest('http://localhost/api/keys/usage', { headers: { authorization: `Bearer ${secretKey}` } })
+    );
+    expect(usageRes.status).toBe(200);
+    expect(await usageRes.json()).toMatchObject({
+      success: true,
+      usage: {
+        tier: 'free',
+        period: 'day',
+        dailyLimit: 0,
+        usedToday: 0,
+        remaining: 0,
+        packageCredits: 0,
+        promoCredits: 0,
+        unlimited: true,
+      },
+      charges: [],
+    });
   });
 });

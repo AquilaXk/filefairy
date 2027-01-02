@@ -75,11 +75,13 @@ describe('POST /api/queue/jobs pre-quota validation and stored.release() cleanup
   let exhausted: TestCaller;
 
   beforeEach(async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     funded = await createCaller(false);
     exhausted = await createCaller(true);
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     for (const key of createdKeys.splice(0)) {
       await storageProvider.deleteObject(key);

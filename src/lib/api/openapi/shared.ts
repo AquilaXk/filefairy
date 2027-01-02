@@ -4,8 +4,7 @@ import { CONVERSION_WARNINGS_HEADER } from '@/lib/api/conversion-warnings';
 import { DROPPED_STREAMS_HEADER } from '@/lib/api/dropped-streams';
 import { FRAME_USED_HEADER, SOURCE_FRAMES_HEADER } from '@/lib/api/frame-headers';
 import { formatBytes } from '@/lib/format-bytes';
-import { isBillingConfigured } from '@/lib/billing/config';
-import { PLAN_MAX_FILE_BYTES, SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';
+import { PLAN_CONCURRENCY, PLAN_MAX_FILE_BYTES, SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';
 import { PDFA_VALIDATION_PROBLEM_TYPE, PDF_POSTPROCESS_PROBLEM_TYPE, RATE_LIMITED_PROBLEM_TYPE } from '@/lib/api/problem-details';
 import { QUOTA_EXCEEDED_PROBLEM_TYPE, type ConversionRefusalCode, PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import {
@@ -179,8 +178,8 @@ const TOO_MANY_REQUESTS_SCHEMA = {
 export const createTooManyRequestsResponse = (extra: string) => ({
   description:
     `Too Many Requests, by problem type. \`${RATE_LIMITED_PROBLEM_TYPE}\`: the burst limit of the API key, of the client address or of the edge is spent; wait \`Retry-After\` seconds. ` +
-    `\`${QUOTA_EXCEEDED_PROBLEM_TYPE}\`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (\`dailyLimit\`, \`remaining\`, \`requiredUnits\` in the body, the quota headers, and \`Retry-After\` until the reset when none is left). ` +
-    `\`${PROBLEM_TYPE_BASE}concurrency-limit\`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (\`limit\` in the body, \`Retry-After\` 5); the request takes no quota.${extra}`,
+    `\`${QUOTA_EXCEEDED_PROBLEM_TYPE}\`: emitted only when commercial pricing (\`PRICING_ENABLED=true\`) is enabled and credits are used up or too few are left for the request (\`dailyLimit\`, \`remaining\`, \`requiredUnits\` in the body, the quota headers, and \`Retry-After\` until the reset when none is left). When pricing is suspended (default), conversions are unlimited. ` +
+    `\`${PROBLEM_TYPE_BASE}concurrency-limit\`: the account already has the most conversions in flight its limits allow (${PLAN_CONCURRENCY.free} by default; \`limit\` in the body, \`Retry-After\` 5).${extra}`,
   headers: RATE_LIMIT_RESPONSE_HEADERS,
   content: {
     'application/problem+json': { schema: TOO_MANY_REQUESTS_SCHEMA },
@@ -217,11 +216,9 @@ const PIXELS_PER_MEGAPIXEL = 1_000_000;
  */
 export const PLAN_FILE_LIMITS_PLACEHOLDER = '{plan file limits}';
 
-/** The most one file may have, by plan, as the API documents it: the free limit, and the paid plans once they can be bought. */
+/** The most one file may have, as the API documents it: 1 GiB for anonymous callers and 10 GiB for signed-in accounts. */
 export function planFileLimitsText(): string {
-  return isBillingConfigured()
-    ? `${formatBytes(PLAN_MAX_FILE_BYTES.free)} for anonymous callers and the free plan, ${formatBytes(PLAN_MAX_FILE_BYTES.paid)} for an account with package credits or a subscription`
-    : `${formatBytes(PLAN_MAX_FILE_BYTES.free)} for anonymous callers and accounts`;
+  return `${formatBytes(PLAN_MAX_FILE_BYTES.anonymous)} for anonymous callers and ${formatBytes(PLAN_MAX_FILE_BYTES.free)} for signed-in accounts`;
 }
 
 /** Description of the 413 answer for a file over the limit of the caller's plan. */
@@ -404,4 +401,4 @@ export const CLIENT_CLOSED_DESCRIPTION =
 
 /** Appended to the 429 of a conversion endpoint: the other reason for a 429 besides the rate limit and the quota. */
 export const CONCURRENCY_LIMIT_NOTE =
-  ' Or: the account already has the most conversions in flight (queued and running) its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (problem type `' + PROBLEM_TYPE_BASE + 'concurrency-limit`, with `Retry-After`); the request takes no quota.';
+  ` Or: the account already has the most conversions in flight (queued and running) its limits allow, which is ${PLAN_CONCURRENCY.free} by default (problem type \`${PROBLEM_TYPE_BASE}concurrency-limit\`, with \`Retry-After\`).`;

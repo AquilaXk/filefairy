@@ -188,6 +188,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
         },
       });
 
+      vi.stubEnv('PRICING_ENABLED', 'true');
       const auth = await validateApiAccess(req, {
         requiredUnits: 1,
         requiredScope: 'convert:write',
@@ -198,6 +199,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
       expect(auth.user?.id).toBe('anon:203.0.113.88');
       expect(auth.user?.name).toBe('Anonymous Client');
       expect(auth.reservationId).toBeDefined();
+      vi.unstubAllEnvs();
     });
 
     it('rejects unauthenticated request when allowAnonymous is false', async () => {
@@ -371,7 +373,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
       uploadIdsToAbort.push(json.uploadId);
     });
 
-    it('rejects multipart upload exceeding the free plan 1 GB limit with 413 Payload Too Large', async () => {
+    it('rejects multipart upload exceeding the free plan 10 GB limit with 413 Payload Too Large', async () => {
       const token = createSessionToken(testUser!);
       const req = new NextRequest('http://localhost:3000/api/storage/multipart?action=initiate', {
         method: 'POST',
@@ -382,7 +384,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
         body: JSON.stringify({
           filename: 'giant-video.mp4',
           mimeType: 'video/mp4',
-          totalSize: 1024 * 1024 * 1024 + 1, // one byte over the 1 GiB free limit
+          totalSize: 10 * 1024 * 1024 * 1024 + 1, // one byte over the 10 GiB signed-in limit
         }),
       });
 
@@ -390,7 +392,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
       expect(res.status).toBe(413);
       const json = await res.json();
       expect(json.status).toBe(413);
-      expect(json.detail).toBe('File size 1,073,741,825 bytes exceeds the 1 GiB limit for the free plan.');
+      expect(json.detail).toBe('File size 10,737,418,241 bytes exceeds the 10 GiB limit for the free plan.');
     });
   });
 

@@ -32,6 +32,7 @@ import { CONFIG_SCHEMA } from '../src/lib/config/schema';
  */
 
 const BASE_URL = 'http://localhost:3000';
+const DEFAULT_LIMIT = 25;
 const LIMIT = 5;
 const HTTP_TOO_MANY = 429;
 const CSV_INPUT = 'name,score\nAlice,100\nBob,95\n';
@@ -121,9 +122,9 @@ afterEach(() => {
 });
 
 describe('the setting', () => {
-  it('is one documented configuration variable for each tier, with the defaults of QA\'s plan table', () => {
-    expect(DEFAULT_FREE_CONCURRENCY).toBe(LIMIT);
-    const defaults = { free: 5, paid: 25 } as const;
+  it('is one documented configuration variable for each tier, unified at 25 in free mode', () => {
+    expect(DEFAULT_FREE_CONCURRENCY).toBe(DEFAULT_LIMIT);
+    const defaults = { free: 25, paid: 25 } as const;
     for (const [tier, name] of Object.entries(CONCURRENCY_LIMIT_ENV)) {
       const spec = CONFIG_SCHEMA.find((entry) => entry.name === name);
       expect(spec?.default).toBe(defaults[tier as keyof typeof defaults]);
@@ -132,13 +133,13 @@ describe('the setting', () => {
     expect(CONCURRENCY_LIMIT_ENV.free).toBe('CONVERSION_CONCURRENCY_FREE');
   });
 
-  it('gives every tier its own limit, an unknown or missing tier the free one, and can be changed', () => {
-    expect(concurrencyLimitFor('free')).toBe(LIMIT);
-    expect(concurrencyLimitFor(undefined)).toBe(LIMIT);
-    expect(concurrencyLimitFor('unknown-tier')).toBe(LIMIT);
+  it('gives every tier its unified limit by default, an unknown or missing tier the free one, and can be changed', () => {
+    expect(concurrencyLimitFor('free')).toBe(DEFAULT_LIMIT);
+    expect(concurrencyLimitFor(undefined)).toBe(DEFAULT_LIMIT);
+    expect(concurrencyLimitFor('unknown-tier')).toBe(DEFAULT_LIMIT);
     expect(concurrencyLimitFor('paid')).toBe(25);
     expect(concurrencyLimitFor('PAID')).toBe(25);
-    expect(concurrencyLimitFor('pro')).toBe(LIMIT);
+    expect(concurrencyLimitFor('pro')).toBe(DEFAULT_LIMIT);
     vi.stubEnv(CONCURRENCY_LIMIT_ENV.free, '2');
     vi.stubEnv(CONCURRENCY_LIMIT_ENV.paid, '30');
     expect(concurrencyLimitFor('free')).toBe(2);
@@ -156,6 +157,9 @@ describe.each([
   ['POST /api/v1/convert', '/api/v1/convert', v1ConvertRoute, csvForm, false],
   ['POST /api/convert/batch', '/api/convert/batch', batchRoute, batchForm, true],
 ])('%s', (_label, path, route, form, allowsAnonymous) => {
+  beforeEach(() => {
+    vi.stubEnv(CONCURRENCY_LIMIT_ENV.free, String(LIMIT));
+  });
   /** The key of a caller without an account where the route allows it; a fresh free account otherwise. */
   async function caller(): Promise<string | undefined> {
     return allowsAnonymous ? undefined : (await account('free')).key;
@@ -251,6 +255,10 @@ describe.each([
 });
 
 describe('queued jobs count as in flight', () => {
+  beforeEach(() => {
+    vi.stubEnv(CONCURRENCY_LIMIT_ENV.free, String(LIMIT));
+  });
+
   const submissions = [
     ['POST /api/queue/jobs', '/api/queue/jobs', queueJobsRoute, 200],
     ['POST /api/v1/jobs', '/api/v1/jobs', v1JobsRoute, 202],

@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 224 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 225 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -132,6 +132,7 @@ Generate a secret with `openssl rand -hex 32`.
 
 | Variable | Type and rule | Default | Required in production | Process |
 | --- | --- | --- | --- | --- |
+| `PRICING_ENABLED` | `true` or `false` | `false` | no | web, worker |
 | `PADDLE_API_KEY` | secret text; secret, never logged | none | no | web |
 | `PADDLE_WEBHOOK_SECRET` | secret text; secret, never logged | none | no | web |
 | `PADDLE_CLIENT_TOKEN` | text | none | no | web |
@@ -146,7 +147,8 @@ Generate a secret with `openssl rand -hex 32`.
 | `PADDLE_PRICE_ID_SUBSCRIPTION_5000` | text | none | no | web |
 | `PADDLE_PRICE_ID_SUBSCRIPTION_10000` | text | none | no | web |
 
-- `PADDLE_API_KEY`: Server-side API key of the Paddle account that sells the packages and subscriptions (opens customer portal sessions, and moves a subscription to another size). Packages and subscriptions are on sale only when this and the twelve other PADDLE_ variables (the webhook secret, the client token, the environment and nine price ids) are all set; set only some of them and start-up fails. Until then the pricing page marks them "coming soon" and every billing route answers 503 billing_unavailable.
+- `PRICING_ENABLED`: Turns on commercial pricing plans, paid checkouts, Paddle webhook processing, and daily credit caps. False by default so EasyConvert runs completely free with unlimited conversions and billing routes answer 503 billing_unavailable even when PADDLE_ variables are set.
+- `PADDLE_API_KEY`: Server-side API key of the Paddle account that sells the packages and subscriptions (opens customer portal sessions, and moves a subscription to another size). Packages and subscriptions are on sale only when PRICING_ENABLED is true and this and the twelve other PADDLE_ variables (the webhook secret, the client token, the environment and nine price ids) are all set; set only some of the PADDLE_ variables and start-up fails. Otherwise every billing route answers 503 billing_unavailable.
 - `PADDLE_WEBHOOK_SECRET`: Secret key of the Paddle notification destination that points at /api/billing/webhook. It verifies the Paddle-Signature header of every event, and signs the user id that a checkout carries as custom data.
 - `PADDLE_CLIENT_TOKEN`: Client-side token that Paddle.js opens the checkout with. It is meant to be public: the billing status route hands it to the browser.
 - `PADDLE_ENVIRONMENT`: The Paddle environment the API key, the client token and the price ids belong to: `sandbox` for tests with test cards, `production` for real payments.
@@ -342,14 +344,14 @@ Generate a secret with `openssl rand -hex 32`.
 | `EASYCONVERT_OCR_ONNX_THREADS` | integer, 1 to 2147483647 | floor(CPUs / helper count), capped at 6 | no | web, worker |
 | `EASYCONVERT_OCR_LAYOUT_ONNX_THREADS` | integer, 1 to 2147483647 | floor(CPUs / helper count), capped at 6 | no | web, worker |
 | `EASYCONVERT_PDF_PAGE_CONCURRENCY` | integer, 1 to 2147483647 | min(available CPUs, 8) | no | web, worker |
-| `JOB_DEADLINE_BASE_MS_FREE` | integer, 1 to 3600000 | `60000` | no | web, worker |
+| `JOB_DEADLINE_BASE_MS_FREE` | integer, 1 to 3600000 | `120000` | no | web, worker |
 | `JOB_DEADLINE_BASE_MS_PAID` | integer, 1 to 3600000 | `120000` | no | web, worker |
-| `JOB_DEADLINE_MAX_MS_FREE` | integer, 1 to 3600000 | `300000` | no | web, worker |
+| `JOB_DEADLINE_MAX_MS_FREE` | integer, 1 to 3600000 | `3600000` | no | web, worker |
 | `JOB_DEADLINE_MAX_MS_PAID` | integer, 1 to 3600000 | `3600000` | no | web, worker |
 | `JOB_DEADLINE_PER_MIB_MS` | integer, 1 to 2147483647 | `2000` | no | web, worker |
 | `JOB_DEADLINE_PER_MEDIA_SECOND_MS` | integer, 1 to 2147483647 | `3000` | no | web, worker |
 | `SYNC_DEADLINE_MAX_MS` | integer, 1 to 2147483647 | `90000` | no | web, worker |
-| `CONVERSION_CONCURRENCY_FREE` | integer, 1 to 2147483647 | `5` | no | web, worker |
+| `CONVERSION_CONCURRENCY_FREE` | integer, 1 to 2147483647 | `25` | no | web, worker |
 | `CONVERSION_CONCURRENCY_PAID` | integer, 1 to 2147483647 | `25` | no | web, worker |
 | `QUEUE_TENANT_ACTIVE_LIMIT` | integer, 1 to 1024 | `2` | no | web, worker |
 | `WORKER_TENANT_SLOT_LIMIT` | integer, 1 to 1024 | WORKER_CONCURRENCY minus one (no limit for a worker with one slot) | no | web, worker |
@@ -390,7 +392,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `EASYCONVERT_XLS_MAX_CELL_TEXT_CHARS`: Most characters the cells of a legacy XLS sheet may expand to for an HTML, ODS, XLSX or PDF conversion, shared strings counted once per cell that uses them; a sheet over it is refused with HTTP 413 (protects against one long shared string used by many cells).
 - `EASYCONVERT_XLSX_MAX_CELL_TEXT_CHARS`: Most characters the cells of an XLSX workbook may expand to, shared strings counted once per cell that uses them; a workbook over it is refused with HTTP 413 (protects against one long shared string used by many cells).
 - `EASYCONVERT_MAX_DOCUMENT_MEDIA_BYTES`: Most bytes of embedded media (pictures, video) one deck or document may decode to, each part counted once however many pictures use it; a document over it is refused with HTTP 413 (keeps the memory of a deck with large or repeated media within a job share).
-- `ANONYMOUS_DAILY_LIMIT`: Conversions per day for an anonymous caller. In the OCI deployment it is the repository variable of the same name, which the deploy writes into the env file of the release; the pages and the 429 answers read it at request time.
+- `ANONYMOUS_DAILY_LIMIT`: Conversions per day for an anonymous caller when PRICING_ENABLED is true. Ignored while pricing is suspended (unlimited free mode). In the OCI deployment it is the repository variable of the same name.
 - `ANONYMOUS_BURST_CAPACITY`: Token bucket size (largest burst of requests) of one anonymous caller.
 - `ANONYMOUS_BURST_REFILL_RATE`: Requests per second that refill the token bucket of one anonymous caller.
 - `ANONYMOUS_UNATTRIBUTED_BURST_CAPACITY`: Token bucket size shared by every anonymous caller whose address cannot be trusted.

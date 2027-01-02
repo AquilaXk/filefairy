@@ -52,6 +52,7 @@ const BILLING_ENV = {
 };
 
 function configure(on: boolean) {
+  vi.stubEnv('PRICING_ENABLED', on ? 'true' : '');
   for (const [name, value] of Object.entries(BILLING_ENV)) vi.stubEnv(name, on ? value : '');
 }
 
@@ -143,6 +144,22 @@ describe('while billing is not configured', () => {
     const res = await startCheckout(post('/api/billing/checkout', await cookieOf(user), { kind: 'subscription', credits: 10000 }));
     expect(res.status).toBe(503);
     expect((await redisUserStore.findById(user.id))?.tier).toBe('free');
+  });
+
+  it('stays disabled with 503 billing_unavailable even when all Paddle variables are set without PRICING_ENABLED=true', async () => {
+    for (const [name, value] of Object.entries(BILLING_ENV)) vi.stubEnv(name, value);
+    vi.stubEnv('PRICING_ENABLED', '');
+    expect(isBillingConfigured()).toBe(false);
+    expect(await json(await billingStatus(request('/api/billing/status')))).toEqual({ success: true, enabled: false });
+    for (const call of [
+      () => startCheckout(post('/api/billing/checkout', undefined, { kind: 'package', credits: 1000 })),
+      () => openPortal(post('/api/billing/portal')),
+      () => webhook(eventBody()),
+    ]) {
+      const res = await call();
+      expect(res.status).toBe(503);
+      expect(await json(res)).toMatchObject({ success: false, code: 'billing_unavailable' });
+    }
   });
 
   it('refuses a webhook with a valid signature, because there is no secret to hold it against', async () => {
@@ -343,7 +360,6 @@ describe('the webhook route', () => {
     expect(session?.tier).toBe('paid');
     expect(planOfCaller(session)).toBe('paid');
     expect(maxFileBytes(planOfCaller(session))).toBe(PLAN_MAX_FILE_BYTES.paid);
-    expect(maxFileBytes(planOfCaller(session))).toBeGreaterThan(PLAN_MAX_FILE_BYTES.free);
     // The period of the subscription holds its credits, counted by the month of the subscription.
     const quota = await redisKeyStore.getQuotaUsage(user.id);
     expect({ tier: quota.tier, period: quota.period, dailyLimit: quota.dailyLimit, packageCredits: quota.packageCredits }).toEqual({ tier: 'paid', period: 'month', dailyLimit: 1000, packageCredits: 0 });

@@ -1,3 +1,4 @@
+import { isPricingEnabled } from '@/lib/billing/config';
 import { CAPTURE_OUTPUT_FORMATS, websiteCaptureEnabled } from '@/lib/capture/capture-enabled';
 import { ConversionOptionsSchema } from '@/lib/api/contracts/schemas';
 import { buildEngineOptionsSchema, buildPairOptionsSchema, type ConversionOptionJsonSchema } from '@/lib/api/format-option-schemas';
@@ -437,6 +438,8 @@ export interface OperationsCatalogResult {
  * Builds the filtered operations catalog across all 40 `GRAPH_OPERATIONS` using live deployment
  * engine inventory (`getLiveWorkerEngines` in `queue-only` mode) and runtime capture flags.
  */
+const FREE_OPERATION_BILLING: ChargeSpec = { rule: 'free', baseWeight: 0, surchargeEligible: false };
+
 export async function buildOperationsCatalog(
   filter: OperationsCatalogFilter = {}
 ): Promise<OperationsCatalogResult> {
@@ -494,7 +497,7 @@ export async function buildOperationsCatalog(
       operation: publicOperationName(op),
       category: categoryOfOperation(op),
       available: resolveOperationAvailability(op, spec, opEngines, op === 'convert' ? pairs : undefined),
-      billing: chargeSpecOf(op),
+      billing: isPricingEnabled() ? chargeSpecOf(op) : FREE_OPERATION_BILLING,
       targetFormatRequired: TARGET_FORMAT_REQUIRED_OPERATIONS.has(op),
       inputFormats: spec.inputFormats,
       outputFormats: spec.outputFormats,

@@ -390,7 +390,7 @@ describe('3. Legacy enterprise account tier normalizes safely across user store,
     const zeroBalanceTier = await redisKeyStore.withCreditTier(legacyUserObj);
     expect(zeroBalanceTier.tier).toBe('free');
 
-    // Legacy user record stored in memory with un-migrated 'enterprise' tier string still gets free burst cap (20), not fallback default (50)
+    // Legacy user record stored in memory with un-migrated 'enterprise' tier string still gets unified free burst cap (100)
     const created = await userStore.createUser({
       email: `ent_guard_${Math.random()}@ent.test`,
       name: 'Enterprise Guard',
@@ -399,14 +399,14 @@ describe('3. Legacy enterprise account tier normalizes safely across user store,
     });
     const { secretKey } = await redisKeyStore.generateApiKey(created.id, 'ent-key', { scopes: ['*'] });
     let authorized = 0;
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 105; i++) {
       const auth = await validateApiAccess(
         new NextRequest('http://localhost:3000/api/v1/jobs', { headers: { Authorization: `Bearer ${secretKey}` } }),
         0
       );
       if (auth.authorized) authorized++;
     }
-    expect(authorized).toBe(20);
+    expect(authorized).toBe(100);
   });
 
   it('displays normalized Free tier badge in AccountQuotaPanel instead of raw legacy tier', () => {

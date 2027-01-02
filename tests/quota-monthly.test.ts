@@ -273,6 +273,9 @@ describe('the allowance of an account', () => {
   });
 
   describe('through the guard', () => {
+    beforeEach(() => vi.stubEnv('PRICING_ENABLED', 'true'));
+    afterEach(() => vi.unstubAllEnvs());
+
     it('words the refusal of a subscriber by the period, with its credits and the period in the usage', async () => {
       const owner = await account('paid', { credits: 1000, currentPeriodEnd: at('2026-12-02T08:00:00Z') });
       const user = (await userStore.findById(owner))!;

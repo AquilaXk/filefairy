@@ -1,5 +1,6 @@
 import { extractQuotaAllowance, redisKeyStore } from './redis-key-store';
-import type { QuotaAllowance } from './quota-window';
+import { unlimitedQuotaUsage, type QuotaAllowance } from './quota-window';
+import { isPricingEnabled } from '../billing/config';
 import { parseStrictIntEnv } from '../config/env-parse';
 import { RESERVATION_LEASE } from './reservation-ledger';
 import { chargeOptionsOf } from './conversion-charge';
@@ -298,6 +299,10 @@ async function checkQuotaAndReserve(
   allowance?: QuotaAllowance,
   cachedUsage?: QuotaUsage
 ): Promise<QuotaCheck> {
+  if (!isPricingEnabled()) {
+    const usage = cachedUsage ?? unlimitedQuotaUsage();
+    return { allowed: true, remaining: usage.remaining, usage };
+  }
   if (need > 0) {
     const reservation = await redisKeyStore.reserveQuota(userId, need, allowance);
     if (!reservation.allowed) {
@@ -620,6 +625,7 @@ async function accessOfUnconfirmedAccount(
   need: number,
   allowAnonymous: boolean
 ): Promise<ApiAuthResult | undefined> {
+  if (!isPricingEnabled()) return undefined;
   if (!countsAsAnonymousForConversions(user)) return undefined;
   if (allowAnonymous) {
     const resolved = resolveClientIpForAuth(request);
@@ -740,9 +746,10 @@ export async function recordUsage(userId: string, count: number = 1): Promise<{ 
 }
 
 /**
- * Retrieves distributed quota usage for a user via redisKeyStore.
+ * Retrieves distributed quota usage for a user via redisKeyStore, or an unlimited snapshot when pricing is suspended.
  */
 export async function getQuotaUsage(userId: string): Promise<QuotaUsage> {
+  if (!isPricingEnabled()) return unlimitedQuotaUsage();
   return redisKeyStore.getQuotaUsage(userId);
 }
 
@@ -788,6 +795,7 @@ export async function reserveConversionUnit(
   units: number = 1,
   options?: { sandbox?: boolean; allowance?: QuotaAllowance; rateLimit?: QuotaUsage }
 ): Promise<ConversionUnit> {
+  if (!isPricingEnabled()) return { reserved: true };
   if (isUnattributedAnonymous(user.id)) return { reserved: true };
   if (!isAnonymousUserId(user.id) && countsAsAnonymousForConversions(user)) {
     return { reserved: false, refusal: { reason: 'unconfirmed', error: UNCONFIRMED_ADDRESS_MESSAGE } };
@@ -808,6 +816,7 @@ export async function reserveConversionUnit(
  * it knew the formats: the cost minus the credit already held. Answers the refusal to send when the account cannot cover it, else undefined.
  */
 export async function holdBaseCredits(unit: ReservedUnit, user: User, baseCredits: number): Promise<ConversionRefusal | undefined> {
+  if (!isPricingEnabled()) return undefined;
   if (baseCredits <= 1) return undefined;
   const held = await unit.hold('class', baseCredits - 1);
   if (held.status === 'extended') return undefined;

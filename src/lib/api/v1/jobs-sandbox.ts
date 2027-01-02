@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   authErrorHeaders,
   creditsUsedUp,
+  getQuotaUsage,
   reserveConversionUnit,
   validateApiAccess,
   type ApiAuthResult,
@@ -14,7 +15,6 @@ import {
   SandboxFileRejectedError,
   withSandboxHeader,
 } from '@/lib/api-keys/sandbox-hashes';
-import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import type { QuotaUsage } from '@/lib/api-keys/types';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import { checkSubmittedEngineChoices } from '@/lib/api/engine-choice-check';
@@ -71,8 +71,8 @@ export async function admitPostJobRequest(
 
   let releaseEnqueueLease: (() => void) | undefined;
   try {
-    const quota = auth.rateLimit ?? (await redisKeyStore.getQuotaUsage(auth.user.id));
-    if (!auth.sandbox && quota.remaining <= 0) {
+    const quota = auth.rateLimit ?? (await getQuotaUsage(auth.user.id));
+    if (!auth.sandbox && !quota.unlimited && quota.remaining <= 0) {
       return { refusal: await reply(conversionRefusalResponse(creditsUsedUp(auth.user, quota, 1), instanceUri)) };
     }
 

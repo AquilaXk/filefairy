@@ -1308,7 +1308,7 @@ const SCHEMA_ENTRIES = [
     INT32_MAX,
     'min(available CPUs, 8)'
   ),
-  intLimit('JOB_DEADLINE_BASE_MS_FREE', `${deadlineBase('free')} Must not exceed JOB_DEADLINE_MAX_MS_FREE.`, JOB_DEADLINE_CEILING_MS, 60_000),
+  intLimit('JOB_DEADLINE_BASE_MS_FREE', `${deadlineBase('free')} Must not exceed JOB_DEADLINE_MAX_MS_FREE.`, JOB_DEADLINE_CEILING_MS, 120_000),
   intLimit('JOB_DEADLINE_BASE_MS_PAID', `${deadlineBase('paid')} Must not exceed JOB_DEADLINE_MAX_MS_PAID.`, JOB_DEADLINE_CEILING_MS, 120_000),
   intLimit('JOB_DEADLINE_MAX_MS_FREE', deadlineMax('free'), JOB_DEADLINE_CEILING_MS, PLAN_PROCESSING_MINUTES.free * 60_000),
   intLimit('JOB_DEADLINE_MAX_MS_PAID', deadlineMax('paid'), JOB_DEADLINE_CEILING_MS, PLAN_PROCESSING_MINUTES.paid * 60_000),
@@ -1373,7 +1373,7 @@ const SCHEMA_ENTRIES = [
   ),
   intLimit(
     'ANONYMOUS_DAILY_LIMIT',
-    'Conversions per day for an anonymous caller. In the OCI deployment it is the repository variable of the same name, which the deploy writes into the env file of the release; the pages and the 429 answers read it at request time.',
+    'Conversions per day for an anonymous caller when PRICING_ENABLED is true. Ignored while pricing is suspended (unlimited free mode). In the OCI deployment it is the repository variable of the same name.',
     INT32_MAX,
     ANONYMOUS_DAILY_CREDITS
   ),

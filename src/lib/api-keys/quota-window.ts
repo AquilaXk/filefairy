@@ -2,6 +2,7 @@ import { isAnonymousUserId } from '../auth/anonymous-identity';
 import { entitlementOf } from '../billing/entitlement';
 import { subscriptionStore } from '../billing/subscription-store';
 import { FREE_DAILY_CREDITS, getAnonymousDailyLimit, type QuotaPeriod } from '../plan-limits';
+import type { QuotaUsage } from './types';
 
 /**
  * The span of time whose credits are counted together (docs/policy-decisions.md, entries 280 and 285). The free plan and the callers
@@ -88,6 +89,22 @@ async function subscriptionAllowance(userId: string, now: number): Promise<Quota
   const periodEnd = subscription.currentPeriodEnd;
   const window = (periodEnd === undefined ? undefined : billingMonthWindow(periodEnd, now)) ?? calendarMonthWindow(now);
   return { window, limit: subscription.credits, subscribed: true };
+}
+
+/** Unlimited quota snapshot returned when commercial pricing is suspended (`PRICING_ENABLED=false`, docs/policy-decisions.md, entry 660). */
+export function unlimitedQuotaUsage(now: number = Date.now()): QuotaUsage {
+  const window = dayWindow(now);
+  return {
+    tier: 'free',
+    period: window.period,
+    dailyLimit: 0,
+    usedToday: 0,
+    remaining: 0,
+    resetAt: window.endsAt,
+    packageCredits: 0,
+    promoCredits: 0,
+    unlimited: true,
+  };
 }
 
 /** What `userId` may spend, and since when it has been counted: the subscription's period when it has one, else the UTC day. One read of the subscription for an account. */

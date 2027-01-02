@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
+import { validateApiAccess, authErrorHeaders, getQuotaUsage } from '@/lib/api-keys/guard';
 import { formatSafeLogError } from '@/lib/security/redact';
-import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { buildRateLimitHeaders, withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { createEngineUnavailableResponse, createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { queueErrorResponse } from '@/lib/api/queue-error-response';
@@ -267,7 +266,7 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
   if (!auth.authorized || !auth.user) {
     let headers = authErrorHeaders(auth);
     if (auth.user) {
-      const userQuota = auth.rateLimit ?? (await redisKeyStore.getQuotaUsage(auth.user.id));
+      const userQuota = auth.rateLimit ?? (await getQuotaUsage(auth.user.id));
       headers = { ...buildRateLimitHeaders(userQuota), ...headers };
     }
     return createProblemDetailsResponse(

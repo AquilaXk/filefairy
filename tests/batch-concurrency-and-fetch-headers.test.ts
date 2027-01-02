@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { POST as batchPost } from '../src/app/api/convert/batch/route';
 import { POST as fetchUrlPost } from '../src/app/api/fetch-url/route';
@@ -53,6 +53,7 @@ describe('Batch Concurrency & Fetch-URL Custom Headers', () => {
           emailVerified: true,
         })
       );
+      vi.stubEnv('PRICING_ENABLED', 'true');
       const beforeUsage = await redisKeyStore.getQuotaUsage(partialUser.id);
       expect(beforeUsage.remaining).toBe(beforeUsage.dailyLimit);
 
@@ -76,6 +77,7 @@ describe('Batch Concurrency & Fetch-URL Custom Headers', () => {
 
       const afterUsage = await redisKeyStore.getQuotaUsage(partialUser.id);
       expect(beforeUsage.remaining - afterUsage.remaining).toBe(1);
+      vi.unstubAllEnvs();
     });
   });
 

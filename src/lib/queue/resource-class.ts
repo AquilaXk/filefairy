@@ -1,4 +1,5 @@
 import type { ConversionOptions, FormatCategory, ResourceClass } from '../types';
+import { isPricingEnabled } from '../billing/config';
 import { getFormatByExtension } from '../registry';
 import { isEngineId, type EngineId } from '../conversions/engine-ids';
 import { RAW_CAMERA_FORMATS } from '../conversions/raw-formats';
@@ -308,10 +309,12 @@ export function parseVersionedEngineQueueToken(rawToken: string): VersionedEngin
 }
 
 /**
- * Maps account tier ('paid' | 'free') to scheduling priority: a paid account is served first (docs/policy-decisions.md, entry 285).
- * BullMQ priority: 1 (highest) to 3 (lowest).
+ * Maps account tier ('paid' | 'free') to scheduling priority. When pricing is suspended (`PRICING_ENABLED=false`,
+ * docs/policy-decisions.md, entry 660), all callers share uniform priority 1. When pricing is enabled, a paid account
+ * is served first (entry 285). BullMQ priority: 1 (highest) to 3 (lowest).
  */
 export function tierToPriority(tier?: string): number {
+  if (!isPricingEnabled()) return 1;
   return (tier || '').toLowerCase().trim() === 'paid' ? 1 : 3;
 }
 

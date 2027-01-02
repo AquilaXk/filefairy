@@ -745,8 +745,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Credits
-         * @description Retrieves the credits counted in the current window (a day for anonymous callers and the free plan, the billing period of a subscription), the credits the window gives, the promotional credits, the package credits, and the account's newest charges (`charges`: one entry for each charged conversion with its formats, its credits, the credits from the promotional credits and the credits from the package).
+         * Get Usage
+         * @description Retrieves the account usage snapshot. When commercial pricing is suspended (`PRICING_ENABLED=false`, default), returns `usage.unlimited: true` with empty `charges`. When pricing is enabled, returns the current credit window, promotional credits, package credits, and newest charges.
          */
         get: operations["getQuotaUsage"];
         put?: never;
@@ -2499,6 +2499,8 @@ export interface components {
             promoExpiresAt?: number;
             /** @description Unix timestamp in milliseconds when the count of the window starts again: midnight UTC for a day, the next renewal of the subscription for a period. Package credits do not reset. */
             resetAt?: number;
+            /** @description True when commercial pricing is suspended (`PRICING_ENABLED=false`) and conversions have no daily or monthly credit cap. */
+            unlimited?: boolean;
         };
         WebhookSecretRotateRequest: {
             /** @description Webhook endpoint identifier to rotate. Either endpointId or apiKeyId is required. */
@@ -3572,7 +3574,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Payload Too Large: the file is over the limit of the caller's plan (1 GiB for anonymous callers and accounts). The detail states the size and the limit. Or: Payload Too Large: the request body is over 64 MiB of file and form fields. A larger file is uploaded in parts through `/api/v1/uploads` and converted by `POST /api/v1/jobs` on the stored file. Or: the file would decode past a size limit: a compressed stream or table larger than 64 MiB, more than 256 MiB of decoded data in one document, or more text blocks or character mappings than the engine allows. The quota reservation is rolled back. */
+            /** @description Payload Too Large: the file is over the limit of the caller's plan (1 GiB for anonymous callers and 10 GiB for signed-in accounts). The detail states the size and the limit. Or: Payload Too Large: the request body is over 64 MiB of file and form fields. A larger file is uploaded in parts through `/api/v1/uploads` and converted by `POST /api/v1/jobs` on the stored file. Or: the file would decode past a size limit: a compressed stream or table larger than 64 MiB, more than 256 MiB of decoded data in one document, or more text blocks or character mappings than the engine allows. The quota reservation is rolled back. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3654,7 +3656,7 @@ export interface operations {
                 "multipart/form-data": {
                     /**
                      * Format: binary
-                     * @description Source input file binary (up to 1 GiB for anonymous callers and accounts).
+                     * @description Source input file binary (up to 1 GiB for anonymous callers and 10 GiB for signed-in accounts).
                      */
                     file: string;
                     /** @description Target format extension or identifier (e.g., "pdf", "step", "webp"). Required unless `presetId` supplies it. */
@@ -3862,7 +3864,7 @@ export interface operations {
                     }) | components["schemas"]["PdfaValidationProblem"];
                 };
             };
-            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (`limit` in the body, `Retry-After` 5); the request takes no quota. */
+            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: emitted only when commercial pricing (`PRICING_ENABLED=true`) is enabled and credits are used up or too few are left for the request (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). When pricing is suspended (default), conversions are unlimited. `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow (25 by default; `limit` in the body, `Retry-After` 5). */
             429: {
                 headers: {
                     /** @description Seconds to wait before the request is repeated (RFC 9110 delay-seconds, at least 1). Sent with every 429 except a `quota-exceeded` that leaves some credits (a conversion or batch that needs more than are left); there it is the time to the reset (midnight UTC for a day, the renewal of the subscription for a period) when none is left, and for `concurrency-limit` it is 5. */
@@ -4290,7 +4292,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The account has fewer credits left than the job needs: the cost of the class of each conversion in it, 1 credit for most, 2 for Office or iWork documents to PDF and 4 for PDF to Office documents (problem type `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`, with `dailyLimit`, `period`, `remaining` and `requiredUnits`). A graph reserves one credit for each input declared by a node that makes one output of each input (`convert`, `ocr`, `optimize`, `thumbnail`, `metadata.write`, `media.package`, `watermark` and the `pdf.*` page operations) and one for each `merge`, `metadata`, `capture.website`, `archive.create` or `archive.extract` node, and is charged by class as its `convert` nodes end (a `convert` node that makes outputs costs the credits of its class for each, and one more for each started minute beyond the first); what is charged above the reservation comes from the credits left, and is not charged where none are left. A node whose inputs hold more files than it declares (an unpacked archive) takes the rest of its credits when it starts, and fails with the refusal code `quota_exceeded` when the account has too few left. Or: the account already has the most conversions in flight (queued and running) its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (problem type `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`, with `Retry-After`); the request takes no quota. */
+            /** @description The account has fewer credits left than the job needs: the cost of the class of each conversion in it, 1 credit for most, 2 for Office or iWork documents to PDF and 4 for PDF to Office documents (problem type `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`, with `dailyLimit`, `period`, `remaining` and `requiredUnits`). A graph reserves one credit for each input declared by a node that makes one output of each input (`convert`, `ocr`, `optimize`, `thumbnail`, `metadata.write`, `media.package`, `watermark` and the `pdf.*` page operations) and one for each `merge`, `metadata`, `capture.website`, `archive.create` or `archive.extract` node, and is charged by class as its `convert` nodes end (a `convert` node that makes outputs costs the credits of its class for each, and one more for each started minute beyond the first); what is charged above the reservation comes from the credits left, and is not charged where none are left. A node whose inputs hold more files than it declares (an unpacked archive) takes the rest of its credits when it starts, and fails with the refusal code `quota_exceeded` when the account has too few left. Or: the account already has the most conversions in flight (queued and running) its limits allow, which is 25 by default (problem type `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`, with `Retry-After`). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -4550,7 +4552,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (`limit` in the body, `Retry-After` 5); the request takes no quota. */
+            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: emitted only when commercial pricing (`PRICING_ENABLED=true`) is enabled and credits are used up or too few are left for the request (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). When pricing is suspended (default), conversions are unlimited. `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow (25 by default; `limit` in the body, `Retry-After` 5). */
             429: {
                 headers: {
                     /** @description Seconds to wait before the request is repeated (RFC 9110 delay-seconds, at least 1). Sent with every 429 except a `quota-exceeded` that leaves some credits (a conversion or batch that needs more than are left); there it is the time to the reset (midnight UTC for a day, the renewal of the subscription for a period) when none is left, and for `concurrency-limit` it is 5. */
@@ -4889,7 +4891,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (`limit` in the body, `Retry-After` 5); the request takes no quota. */
+            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: emitted only when commercial pricing (`PRICING_ENABLED=true`) is enabled and credits are used up or too few are left for the request (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). When pricing is suspended (default), conversions are unlimited. `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow (25 by default; `limit` in the body, `Retry-After` 5). */
             429: {
                 headers: {
                     /** @description Seconds to wait before the request is repeated (RFC 9110 delay-seconds, at least 1). Sent with every 429 except a `quota-exceeded` that leaves some credits (a conversion or batch that needs more than are left); there it is the time to the reset (midnight UTC for a day, the renewal of the subscription for a period) when none is left, and for `concurrency-limit` it is 5. */
@@ -5056,7 +5058,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (`limit` in the body, `Retry-After` 5); the request takes no quota. */
+            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: emitted only when commercial pricing (`PRICING_ENABLED=true`) is enabled and credits are used up or too few are left for the request (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). When pricing is suspended (default), conversions are unlimited. `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow (25 by default; `limit` in the body, `Retry-After` 5). */
             429: {
                 headers: {
                     /** @description Seconds to wait before the request is repeated (RFC 9110 delay-seconds, at least 1). Sent with every 429 except a `quota-exceeded` that leaves some credits (a conversion or batch that needs more than are left); there it is the time to the reset (midnight UTC for a day, the renewal of the subscription for a period) when none is left, and for `concurrency-limit` it is 5. */
@@ -5967,7 +5969,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Payload Too Large: the file is over the limit of the caller's plan (1 GiB for anonymous callers and accounts). The detail states the size and the limit. `Tus-Max-Size` is the largest limit of any plan; the limit of the caller's plan applies. */
+            /** @description Payload Too Large: the file is over the limit of the caller's plan (1 GiB for anonymous callers and 10 GiB for signed-in accounts). The detail states the size and the limit. `Tus-Max-Size` is the largest limit of any plan; the limit of the caller's plan applies. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -6310,7 +6312,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Payload Too Large: the file is over the limit of the caller's plan (1 GiB for anonymous callers and accounts). The detail states the size and the limit. Or: the upload needs more parts than the part-count limit. */
+            /** @description Payload Too Large: the file is over the limit of the caller's plan (1 GiB for anonymous callers and 10 GiB for signed-in accounts). The detail states the size and the limit. Or: the upload needs more parts than the part-count limit. */
             413: {
                 headers: {
                     [name: string]: unknown;

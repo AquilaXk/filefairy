@@ -209,7 +209,7 @@ function partSizeProblemOf(partSize: unknown): string | undefined {
  */
 async function jobStartRefusal(user: User, instanceUri: string, rateLimit?: QuotaUsage): Promise<NextResponse | null> {
   const quota = rateLimit ?? (await getQuotaUsage(user.id));
-  if (quota.remaining < 1) {
+  if (!quota.unlimited && quota.remaining < 1) {
     return createProblemDetailsResponse(
       HTTP_TOO_MANY_REQUESTS,
       `The ${PERIOD_WORDS[quota.period].adjective.toLowerCase()} limit of ${quota.dailyLimit} conversions is used up. ${PERIOD_WORDS[quota.period].resets}`,

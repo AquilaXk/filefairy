@@ -128,8 +128,17 @@ describe('GET /api/v1/operations catalog and X-FileFairy-Region routing', () => 
       operation: 'capture/website',
       category: 'process',
       available: true,
+      billing: { rule: 'free', baseWeight: 0, surchargeEligible: false },
+    });
+
+    // When PRICING_ENABLED=true, nominal credit rules are exposed.
+    vi.stubEnv('PRICING_ENABLED', 'true');
+    const pricedCapture = (await (await getOps('?operation=capture/website')).json()).operations[0];
+    expect(pricedCapture).toMatchObject({
+      id: 'capture.website',
       billing: { rule: 'once', baseWeight: 2, surchargeEligible: true },
     });
+    vi.stubEnv('PRICING_ENABLED', '');
 
     const importS3 = body.operations.find((op: { id: string }) => op.id === 'import.s3');
     expect(importS3).toMatchObject({

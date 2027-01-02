@@ -44,6 +44,7 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
   const createdBaseIds: Array<{ id: string; headers: Record<string, string> }> = [];
 
   beforeEach(async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.spyOn(dns.promises, 'lookup').mockImplementation((async (host: string) => {
       if (host === 'public.example.org') return [{ address: '93.184.215.14', family: 4 }];
       if (host === '127.0.0.1' || host === 'localhost') return [{ address: '127.0.0.1', family: 4 }];

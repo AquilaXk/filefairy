@@ -27,6 +27,7 @@ describe('Enterprise Auth, Distributed Quotas, DLQ & SDK Parity', () => {
   let sessionCookie: string;
 
   beforeEach(async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     redisKeyStore.resetStore();
     webhookDispatcher.clearHistory();
 
@@ -52,6 +53,7 @@ describe('Enterprise Auth, Distributed Quotas, DLQ & SDK Parity', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     redisKeyStore.resetStore();
     await webhookDispatcher.clearDlq(testUser.id);
     vi.restoreAllMocks();

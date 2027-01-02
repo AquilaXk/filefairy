@@ -18,7 +18,7 @@ T = TypeVar("T", bound="ConvertFileV1Body")
 class ConvertFileV1Body:
     """
     Attributes:
-        file (File): Source input file binary (up to 1 GiB for anonymous callers and accounts).
+        file (File): Source input file binary (up to 1 GiB for anonymous callers and 10 GiB for signed-in accounts).
         target_format (str | Unset): Target format extension or identifier (e.g., "pdf", "step", "webp"). Required
             unless `presetId` supplies it.
         preset_id (str | Unset): Optional saved preset identifier (`prs_...`) for default targetFormat and conversion

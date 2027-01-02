@@ -28,10 +28,10 @@ const BASE_URL = 'http://localhost:3000';
 const MIB = 1024 * 1024;
 const CSV_INPUT = 'name,score\nAlice,100\nBob,95\n';
 const CSV_BYTES = Buffer.byteLength(CSV_INPUT);
-/** Free: 60 s base + 2 s for the first started MiB. Pro: 120 s base + 2 s. */
-const FREE_CSV_DEADLINE_MS = 62_000;
+/** Free & paid unified: 120 s base + 2 s for the first started MiB, 60 min max (entry 660). */
+const FREE_CSV_DEADLINE_MS = 122_000;
 const PRO_CSV_DEADLINE_MS = 122_000;
-const FREE_MAX_MS = 300_000;
+const FREE_MAX_MS = 3_600_000;
 const PRO_MAX_MS = 3_600_000;
 
 const SRC_DIR = path.resolve(__dirname, '..', 'src');
@@ -168,7 +168,7 @@ describe('no conversion job is queued without a deadline', () => {
       inputBufferBase64: Buffer.from(CSV_INPUT).toString('base64'),
     };
     const job = await enqueueConversionJob(queue, 'convert', data, { attempts: 2 }, { tier: 'free', inputBytes: 3 * MIB });
-    expect(job.opts.timeout).toBe(60_000 + 3 * 2_000);
+    expect(job.opts.timeout).toBe(120_000 + 3 * 2_000);
     expect(job.opts.attempts).toBe(2);
     // A caller that sneaks a timeout in through a cast does not get it: the deadline is computed, not supplied.
     const sneaky = await enqueueConversionJob(
@@ -178,7 +178,7 @@ describe('no conversion job is queued without a deadline', () => {
       { timeout: 1 } as never,
       { tier: 'free', inputBytes: 3 * MIB }
     );
-    expect(sneaky.opts.timeout).toBe(60_000 + 3 * 2_000);
+    expect(sneaky.opts.timeout).toBe(120_000 + 3 * 2_000);
     await queue.close();
   });
 });
@@ -256,7 +256,7 @@ describe('each route leaves a job with its tier deadline', () => {
     );
     expect(res.status).toBe(200);
     const job = await conversionQueue.getJob((await res.json()).jobId);
-    expect(job?.opts.timeout).toBe(60_000 + 5 * 2_000);
+    expect(job?.opts.timeout).toBe(120_000 + 5 * 2_000);
   });
 
   it('POST /api/queue/jobs (multipart upload) uses the size of the uploaded file', async () => {

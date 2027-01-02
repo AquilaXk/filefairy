@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
@@ -200,6 +200,9 @@ describe('Worker Native Engines & API DX Enterprise Enhancements', () => {
   });
 
   describe('4. /api/v1/convert Enterprise API Enhancements', () => {
+    beforeEach(() => vi.stubEnv('PRICING_ENABLED', 'true'));
+    afterEach(() => vi.unstubAllEnvs());
+
     it('returns RFC 9457 problem details when unauthenticated', async () => {
       const req = new NextRequest('http://localhost:3000/api/v1/convert', {
         method: 'POST',

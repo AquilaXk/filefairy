@@ -11,8 +11,8 @@ import { GET as keyUsageRoute } from '../src/app/api/keys/usage/route';
 import type { ApiKeyScope } from '../src/lib/api-keys/types';
 import type { UserTier } from '../src/lib/auth/types';
 
-// Decided per-tier burst design for #242 (authored independently of the guard constants).
-const FREE_BURST_CAPACITY = 20;
+// Unified API key burst capacity (entry 660): 100 burst, 20 tokens/s for all accounts.
+const FREE_BURST_CAPACITY = 100;
 const PRO_BURST_CAPACITY = 100;
 // The free allowance of entry 15, hand-written as an oracle independent of src/lib/plan-limits.ts: the headers must state it.
 const FREE_DAILY_LIMIT = 10;
@@ -57,6 +57,7 @@ describe('Per-key burst rate limit and Retry-After (#242)', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -146,22 +147,30 @@ describe('Per-key burst rate limit and Retry-After (#242)', () => {
       expect(body.error).toContain('Rate limit exceeded');
     });
 
-    it('POST /api/v1/convert uses the burst delay, not the daily reset, and reports the real daily remaining', async () => {
+    it('POST /api/v1/convert uses the burst delay, omits credit quota headers in free mode, and reports real daily remaining when PRICING_ENABLED=true', async () => {
       const user = await createUser('free');
       const { secretKey } = await createKey(user.id, ['convert:write']);
       await drainBucket(secretKey, FREE_BURST_CAPACITY);
 
-      const res = await v1ConvertRoute(keyRequest('/api/v1/convert', secretKey, { method: 'POST' }));
-      expect(res.status).toBe(429);
-      expect(res.headers.get('retry-after')).toBe(String(EXPECTED_BURST_RETRY_AFTER_SECONDS));
-      expect(res.headers.get('ratelimit-remaining')).toBe(String(FREE_DAILY_LIMIT));
+      const freeRes = await v1ConvertRoute(keyRequest('/api/v1/convert', secretKey, { method: 'POST' }));
+      expect(freeRes.status).toBe(429);
+      expect(freeRes.headers.get('retry-after')).toBe(String(EXPECTED_BURST_RETRY_AFTER_SECONDS));
+      expect(freeRes.headers.get('ratelimit-remaining')).toBeNull();
+
+      vi.stubEnv('PRICING_ENABLED', 'true');
+      const pricedRes = await v1ConvertRoute(keyRequest('/api/v1/convert', secretKey, { method: 'POST' }));
+      expect(pricedRes.status).toBe(429);
+      expect(pricedRes.headers.get('retry-after')).toBe(String(EXPECTED_BURST_RETRY_AFTER_SECONDS));
+      expect(pricedRes.headers.get('ratelimit-remaining')).toBe(String(FREE_DAILY_LIMIT));
     });
   });
 
-  describe('daily quota 429 carries Retry-After until the UTC-midnight reset', () => {
-    it('buildRateLimitHeaders adds Retry-After only when the quota is exhausted', () => {
+  describe('daily quota 429 carries Retry-After until the UTC-midnight reset when PRICING_ENABLED=true', () => {
+    it('buildRateLimitHeaders omits credit headers for unlimited snapshots and adds Retry-After only when finite quota is exhausted', () => {
       const now = FIXED_NOW.getTime();
       const base = { tier: 'free' as const, period: 'day' as const, dailyLimit: FREE_DAILY_LIMIT };
+
+      expect(buildRateLimitHeaders({ ...base, dailyLimit: 0, usedToday: 0, remaining: 0, resetAt: now + 90_500, packageCredits: 0, promoCredits: 0, unlimited: true })).toEqual({});
 
       const exhausted = buildRateLimitHeaders({ ...base, usedToday: FREE_DAILY_LIMIT, remaining: 0, resetAt: now + 90_500 , packageCredits: 0, promoCredits: 0});
       expect(exhausted['Retry-After']).toBe('91');
@@ -175,11 +184,15 @@ describe('Per-key burst rate limit and Retry-After (#242)', () => {
       expect(available['RateLimit-Remaining']).toBe('3');
     });
 
-    it('POST /api/v1/jobs and POST /api/v1/convert send Retry-After on daily quota exhaustion', async () => {
+    it('POST /api/v1/jobs and POST /api/v1/convert do not return quota_exceeded when PRICING_ENABLED is false, and enforce Retry-After when PRICING_ENABLED=true', async () => {
       const user = await createUser('free');
       const { secretKey } = await createKey(user.id, ['convert:write']);
       await redisKeyStore.recordUsage(user.id, FREE_DAILY_LIMIT);
 
+      const freeJobsRes = await createJobRoute(keyRequest('/api/v1/jobs', secretKey, { method: 'POST' }));
+      expect(freeJobsRes.status).not.toBe(429);
+
+      vi.stubEnv('PRICING_ENABLED', 'true');
       const jobsRes = await createJobRoute(keyRequest('/api/v1/jobs', secretKey, { method: 'POST' }));
       expect(jobsRes.status).toBe(429);
       const jobsBody = await jobsRes.json();

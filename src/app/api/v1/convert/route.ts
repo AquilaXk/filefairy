@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
-import { validateApiAccess, authErrorHeaders, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
+import { validateApiAccess, authErrorHeaders, getQuotaUsage, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
 import {
   assertSandboxBufferAllowed,
   assertSandboxStoredObjectAllowed,
@@ -17,7 +17,6 @@ import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response
 import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import { formText, releaseMultipartForm } from '@/lib/api/multipart-body';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
-import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { getLiveWorkerEngines, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
 import { EngineVersionNotOfferedError } from '@/lib/conversions/engine-errors';
@@ -67,7 +66,7 @@ async function convertAuthRefusal(
       headers = { ...buildRateLimitHeaders(auth.rateLimit), ...headers };
     } else {
       try {
-        const userQuota = await redisKeyStore.getQuotaUsage(auth.user.id);
+        const userQuota = await getQuotaUsage(auth.user.id);
         headers = { ...buildRateLimitHeaders(userQuota), ...headers };
       } catch (quotaError) {
         // The quota headers are a courtesy: the guard's rejection stands without them.

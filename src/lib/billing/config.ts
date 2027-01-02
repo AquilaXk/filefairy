@@ -35,11 +35,25 @@ function readPriceIds<Size extends number>(kind: 'package' | 'subscription', siz
 }
 
 /**
- * The billing settings, or null when billing is not fully configured: the API key, the webhook secret, the client token, the
- * environment and a price id for every package and every subscription (nine, all different) are all required. A null result keeps
- * the purchases off: the pricing page shows them as coming soon and every billing route answers 503.
+ * Whether commercial pricing plans, Paddle billing routes, and daily credit caps are enabled (`PRICING_ENABLED=true`).
+ * Defaults to false so EasyConvert runs completely free with billing parked (docs/policy-decisions.md, entry 660).
+ */
+export function isPricingEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  try {
+    return readConfigVar('PRICING_ENABLED', env) === true;
+  } catch (error) {
+    if (error instanceof ConfigurationError) return false;
+    throw error;
+  }
+}
+
+/**
+ * The billing settings, or null when pricing is suspended (`PRICING_ENABLED` is false) or billing is not fully configured:
+ * the API key, the webhook secret, the client token, the environment and a price id for every package and every subscription
+ * (nine, all different) are all required. A null result keeps purchases off and makes every billing route answer 503.
  */
 export function readBillingConfig(): BillingConfig | null {
+  if (!isPricingEnabled()) return null;
   const apiKey = readBillingVar('PADDLE_API_KEY');
   const webhookSecret = readBillingVar('PADDLE_WEBHOOK_SECRET');
   const clientToken = readBillingVar('PADDLE_CLIENT_TOKEN');

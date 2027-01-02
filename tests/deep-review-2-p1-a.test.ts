@@ -58,6 +58,7 @@ async function makeCaller(label: string, scopes: Array<'*' | 'convert:read' | 'c
 
 describe('Deep Review 2 — P1-01 through P1-12 fixes', () => {
   beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     userStore.resetStore();
     keyStore.resetStore();
   });

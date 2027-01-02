@@ -708,3 +708,4 @@ Security
 657. [Add opt-in offline Chromium HTML-to-PDF rendering via the sandboxed capture driver](policy-decisions/600-799.md#657-add-opt-in-offline-chromium-html-to-pdf-rendering-via-the-sandboxed-capture-driver)
 658. [Add GitHub OAuth sign-in and zero-dependency WebAuthn passkeys](policy-decisions/600-799.md#658-add-github-oauth-sign-in-and-zero-dependency-webauthn-passkeys)
 659. [Enforce wmav2 channel and rate limits on WMV video targets and disable B-frames and automatic remux for FLV](policy-decisions/600-799.md#659-enforce-wmav2-channel-and-rate-limits-on-wmv-video-targets-and-disable-b-frames-and-automatic-remux-for-flv)
+660. [Suspend commercial pricing plans and unlock unlimited free conversions with retained DoS safety bounds](policy-decisions/600-799.md#660-suspend-commercial-pricing-plans-and-unlock-unlimited-free-conversions-with-retained-dos-safety-bounds)

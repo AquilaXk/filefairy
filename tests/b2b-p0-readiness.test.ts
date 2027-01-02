@@ -769,6 +769,7 @@ describe('P0-3: CORS (Hono pattern), RateLimit Headers, Upload presign & open-by
   });
 
   it('attaches consistent IETF RateLimit-* headers across /api/v1/{jobs,uploads,storage,ocr,webhooks,archives}', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const { secretKey, keyId } = await createPaidApiKey();
     const authHeaders = { Authorization: `Bearer ${secretKey}` };
 

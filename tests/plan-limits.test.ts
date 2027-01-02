@@ -30,8 +30,8 @@ const GIB = 1024 * 1024 * 1024;
 const PLANS: readonly Plan[] = ['anonymous', 'free', 'paid'];
 
 describe('plan file size limits', () => {
-  it('gives anonymous and free callers 1 GiB and an account with package credits or a subscription 10 GiB', () => {
-    expect(PLAN_MAX_FILE_BYTES).toEqual({ anonymous: GIB, free: GIB, paid: 10 * GIB });
+  it('gives anonymous callers 1 GiB and all signed-in accounts 10 GiB', () => {
+    expect(PLAN_MAX_FILE_BYTES).toEqual({ anonymous: GIB, free: 10 * GIB, paid: 10 * GIB });
     expect(LARGEST_PLAN_FILE_BYTES).toBe(10 * GIB);
   });
 
@@ -69,22 +69,21 @@ describe('planOfCaller', () => {
 describe('copy', () => {
   it('states the limit of the plan under the drop zone in KB, MB and GB', () => {
     expect(fileLimitLine('anonymous', 'en')).toBe('Up to 1 GB per file');
-    expect(fileLimitLine('free', 'en')).toBe('Up to 1 GB per file');
+    expect(fileLimitLine('free', 'en')).toBe('Up to 10 GB per file');
     expect(fileLimitLine('paid', 'en')).toBe('Up to 10 GB per file');
     expect(fileLimitLine('paid', 'ko')).toMatch(/^[^A-Za-z]*10 GB[^A-Za-z]*$/);
   });
 
   it('names the size and the limit, and offers no plan while none can be bought', () => {
     expect(fileTooLargeMessage('anonymous', GIB + 1, false)).toBe('File size 1,073,741,825 bytes exceeds the 1 GiB limit for anonymous use.');
-    expect(fileTooLargeMessage('free', 3 * GIB, false)).toBe('File size 3 GiB exceeds the 1 GiB limit for the free plan.');
+    expect(fileTooLargeMessage('free', 11 * GIB, false)).toBe('File size 11 GiB exceeds the 10 GiB limit for the free plan.');
   });
 
   it('names the paid plan and its limit when billing is on and the plan has less than it', () => {
     expect(fileTooLargeMessage('anonymous', GIB + 1, true)).toBe(
       'File size 1,073,741,825 bytes exceeds the 1 GiB limit for anonymous use. A paid plan allows files up to 10 GiB.'
     );
-    expect(fileTooLargeMessage('free', 3 * GIB, true)).toBe('File size 3 GiB exceeds the 1 GiB limit for the free plan. A paid plan allows files up to 10 GiB.');
-    expect(fileTooLargeMessage('free', 11 * GIB, true)).toBe('File size 11 GiB exceeds the 1 GiB limit for the free plan. A paid plan allows files up to 10 GiB.');
+    expect(fileTooLargeMessage('free', 11 * GIB, true)).toBe('File size 11 GiB exceeds the 10 GiB limit for the free plan.');
   });
 
   it('names no plan for a file over the largest limit: no plan takes more', () => {
@@ -96,7 +95,7 @@ describe('copy', () => {
 describe('fileSizeLimitProblem', () => {
   const callers = [
     { plan: 'anonymous', caller: { id: 'anon:198.51.100.0', tier: 'free' }, limit: GIB },
-    { plan: 'free', caller: { id: 'u-free', tier: 'free' }, limit: GIB },
+    { plan: 'free', caller: { id: 'u-free', tier: 'free' }, limit: 10 * GIB },
     { plan: 'paid', caller: { id: 'u-paid', tier: 'paid' }, limit: 10 * GIB },
   ] as const;
 
@@ -120,7 +119,7 @@ describe('fileSizeLimitProblem', () => {
   });
 
   it('carries the extra headers of the route on the refusal', () => {
-    const refusal = fileSizeLimitProblem({ id: 'u', tier: 'free' }, GIB + 1, '/api/v1/uploads', { 'Tus-Resumable': '1.0.0' });
+    const refusal = fileSizeLimitProblem({ id: 'u', tier: 'free' }, 10 * GIB + 1, '/api/v1/uploads', { 'Tus-Resumable': '1.0.0' });
     expect(refusal?.headers.get('tus-resumable')).toBe('1.0.0');
   });
 });

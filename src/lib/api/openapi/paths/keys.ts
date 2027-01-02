@@ -149,8 +149,8 @@ export const keyPaths = {
   },
   '/api/keys/usage': {
     get: {
-      summary: 'Get Credits',
-      description: 'Retrieves the credits counted in the current window (a day for anonymous callers and the free plan, the billing period of a subscription), the credits the window gives, the promotional credits, the package credits, and the account\'s newest charges (`charges`: one entry for each charged conversion with its formats, its credits, the credits from the promotional credits and the credits from the package).',
+      summary: 'Get Usage',
+      description: 'Retrieves the account usage snapshot. When commercial pricing is suspended (`PRICING_ENABLED=false`, default), returns `usage.unlimited: true` with empty `charges`. When pricing is enabled, returns the current credit window, promotional credits, package credits, and newest charges.',
       operationId: 'getQuotaUsage',
       security: requireScope(),
       responses: {

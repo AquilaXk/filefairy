@@ -208,8 +208,8 @@ describe('a visitor opens at most two uploads at once and declares at most 2 GiB
 
   it('meters an account by its open uploads, not by the day: tests/account-upload-budget.test.ts holds the limits of each plan', async () => {
     const own = await account();
-    for (let i = 0; i < 2; i++) expect((await initiate(own, GIB)).status).toBe(200);
-    expect((await initiate(own, GIB)).status).toBe(429);
+    for (let i = 0; i < 2; i++) expect((await initiate(own, 10 * GIB)).status).toBe(200);
+    expect((await initiate(own, 10 * GIB)).status).toBe(429);
   });
 
   it('turns uploads without an account off while no proxy attributes requests, and says which setting turns them on', async () => {
@@ -403,7 +403,8 @@ describe('the budgets of a process without Redis', () => {
 });
 
 describe('an upload opens only when a job could start for the caller', () => {
-  it('refuses the upload when the daily conversions are used up', async () => {
+  it('refuses the upload when PRICING_ENABLED is true and the daily conversions are used up', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.spyOn(redisKeyStore, 'getQuotaUsage').mockResolvedValue({ tier: 'free', period: 'day' as const, dailyLimit: 10, usedToday: 10, remaining: 0, resetAt: 0 , packageCredits: 0, promoCredits: 0});
 
     const res = await initiate(from('203.0.113.52'), MIB);

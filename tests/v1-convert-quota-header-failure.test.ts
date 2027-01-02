@@ -18,8 +18,8 @@ import { POST as v1ConvertRoute } from '../src/app/api/v1/convert/route';
 
 const BASE_URL = 'http://localhost:3000';
 const HTTP_TOO_MANY_REQUESTS = 429;
-// Free-tier burst capacity (src/lib/api-keys/guard.ts API_KEY_BURST_LIMITS), decided in #242.
-const FREE_BURST_CAPACITY = 20;
+// Unified API key burst capacity (src/lib/plan-limits.ts API_KEY_BURST_LIMITS, entry 660).
+const FREE_BURST_CAPACITY = 100;
 const BURST_RETRY_AFTER_SECONDS = '1';
 // Fixed clock so the bucket does not refill while the test drains it.
 const FIXED_NOW = new Date('2026-10-07T12:00:00.000Z');
@@ -29,6 +29,7 @@ describe('POST /api/v1/convert rejection while the quota lookup fails', () => {
   let secretKey: string;
 
   beforeEach(async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(FIXED_NOW);
     const email = `quota_header_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@quota-header.test`;
@@ -41,6 +42,7 @@ describe('POST /api/v1/convert rejection while the quota lookup fails', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -83,12 +85,14 @@ describe('POST /api/v1/convert 422 rate-limit headers and async hand-off storage
   let secretKey: string;
 
   beforeEach(async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const email = `conv_fix_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@convert-fix.test`;
     const user = userStore.sanitizeUser(await userStore.createUser({ email, name: 'Convert Fix', tier: 'paid' }));
     secretKey = (await redisKeyStore.generateApiKey(user.id, 'convert fix key', { scopes: ['convert:write'] })).secretKey;
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 

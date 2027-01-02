@@ -244,6 +244,7 @@ export const components = {
         promoCredits: { type: 'integer', example: 30, description: 'Promotional (event) credits the account can spend now. They are spent after the credits of the window and before the package credits, may end at a time (`promoExpiresAt`), and do not change the plan of the account or its limits.' },
         promoExpiresAt: { type: 'number', description: 'Unix timestamp in milliseconds of the earliest end among the promotional credits that can be spent now. Absent when none of them ends.' },
         resetAt: { type: 'number', description: 'Unix timestamp in milliseconds when the count of the window starts again: midnight UTC for a day, the next renewal of the subscription for a period. Package credits do not reset.' },
+        unlimited: { type: 'boolean', description: 'True when commercial pricing is suspended (`PRICING_ENABLED=false`) and conversions have no daily or monthly credit cap.' },
       },
     },
     WebhookSecretRotateRequest: {

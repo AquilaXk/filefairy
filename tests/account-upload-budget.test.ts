@@ -11,10 +11,10 @@ import { bytesBroughtInToday } from '../src/lib/api-keys/anonymous-upload-budget
 import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
 
-// Hand-written from the brief and the policy entries: the open sessions and the declared bytes in flight, by plan.
-const FREE_OPEN_UPLOADS = 5;
+// Hand-written from the brief and the policy entries: the open sessions and the declared bytes in flight, unified at 25 / 20 GiB for signed-in accounts (entry 660).
+const FREE_OPEN_UPLOADS = 25;
 const PAID_OPEN_UPLOADS = 25;
-const FREE_OPEN_BYTES = 2 * 1024 ** 3;
+const FREE_OPEN_BYTES = 20 * 1024 ** 3;
 const GIB = 1024 ** 3;
 const BASE_URL = 'http://localhost:3000';
 const BUDGET_PROBLEM_TYPE = 'https://convert.aquilaxk.site/api-docs/errors#upload-budget-exceeded';
@@ -168,11 +168,11 @@ describe.each(ROUTES)('the open uploads of an account on $name', (route) => {
     expect(accepted(await open(route, who))).toBe(true);
   });
 
-  it('stops a free account whose open sessions declare more than 2 GiB between them, and an abort gives the bytes back', async () => {
+  it('stops a free account whose open sessions declare more than 20 GiB between them, and an abort gives the bytes back', async () => {
     const who = await account('free');
-    const first = await route.open(who.headers, GIB);
+    const first = await route.open(who.headers, 10 * GIB);
     expect(accepted(first.response)).toBe(true);
-    expect(accepted(await open(route, who, GIB))).toBe(true);
+    expect(accepted(await open(route, who, 10 * GIB))).toBe(true);
 
     const refused = await route.open(who.headers, 1024);
     expect(refused.response.status).toBe(429);

@@ -135,6 +135,7 @@ describe.each([
   }
 
   beforeEach(async (ctx) => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     createdScopedKeys.length = 0;
     if (isRedis) {
       const redisUrl = process.env.REDIS_URL || DEFAULT_REDIS_URL;
@@ -178,6 +179,7 @@ describe.each([
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     setIdempotencyStore(null);
     setDiskProbe(undefined);

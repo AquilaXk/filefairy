@@ -615,6 +615,7 @@ describe('Deep Review 2 P1-b fixes (P1-13 ~ P1-23 + P1-04/05/08/09/10 residuals)
 
   describe('P1-04, P1-05, P1-08, P1-09, P1-10 residuals', () => {
     it('attaches RateLimit headers on POST/GET /api/queue/jobs and authorized POST /api/convert responses', async () => {
+      vi.stubEnv('PRICING_ENABLED', 'true');
       const user = await redisUserStore.createUser({
         email: `p104-q-${Date.now()}@example.test`,
         name: 'Queue RL',

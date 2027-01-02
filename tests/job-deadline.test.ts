@@ -20,8 +20,8 @@ import { ConfigurationError, parseConfig } from '../src/lib/config';
  */
 
 const MIB = 1024 * 1024;
-const FREE_BASE = 60_000;
-const FREE_MAX = 300_000;
+const FREE_BASE = 120_000;
+const FREE_MAX = 3_600_000;
 const PER_MIB = 2_000;
 const PER_MEDIA_SECOND = 3_000;
 
@@ -90,8 +90,8 @@ describe('jobDeadlineMs defaults', () => {
     }
   });
 
-  it('caps the free tier at 5 minutes (QA decision 2026-10-10)', () => {
-    expect(FREE_MAX).toBe(5 * 60_000);
+  it('caps the free tier at 60 minutes (unified free-mode limit, entry 660)', () => {
+    expect(FREE_MAX).toBe(60 * 60_000);
     expect(jobDeadlineSettings().maxMs.free).toBe(FREE_MAX);
     expect(jobDeadlineMs({ tier: 'free', family: 'document', inputBytes: 0 })).toBe(FREE_MAX);
   });
@@ -183,8 +183,8 @@ describe('jobDeadlineSettings', () => {
   it('returns the documented defaults from an empty environment', () => {
     const settings = jobDeadlineSettings({});
     expect(settings).toEqual({
-      baseMs: { free: 60_000, paid: 120_000 },
-      maxMs: { free: 300_000, paid: 3_600_000 },
+      baseMs: { free: 120_000, paid: 120_000 },
+      maxMs: { free: 3_600_000, paid: 3_600_000 },
       perMibMs: 2_000,
       perMediaSecondMs: 3_000,
       syncMaxMs: 90_000,
@@ -211,7 +211,7 @@ describe('jobDeadlineSettings', () => {
   });
 
   it('refuses a base above the maximum of its tier', () => {
-    expect(() => jobDeadlineSettings({ JOB_DEADLINE_BASE_MS_FREE: '700000' })).toThrow(/JOB_DEADLINE_BASE_MS_FREE/);
+    expect(() => jobDeadlineSettings({ JOB_DEADLINE_MAX_MS_FREE: '600000', JOB_DEADLINE_BASE_MS_FREE: '700000' })).toThrow(/JOB_DEADLINE_BASE_MS_FREE/);
   });
 
   it.each(['JOB_DEADLINE_MAX_MS_FREE', 'JOB_DEADLINE_MAX_MS_PAID'])(
@@ -270,7 +270,7 @@ describe('start-up configuration check of the deadline settings', () => {
   });
 
   it('accepts the defaults and a consistent override', () => {
-    expect(parseConfig({}).JOB_DEADLINE_MAX_MS_FREE).toBe(300_000);
+    expect(parseConfig({}).JOB_DEADLINE_MAX_MS_FREE).toBe(3_600_000);
     expect(parseConfig({ JOB_DEADLINE_BASE_MS_FREE: '1000', JOB_DEADLINE_MAX_MS_FREE: '2000' }).JOB_DEADLINE_MAX_MS_FREE).toBe(2000);
   });
 });

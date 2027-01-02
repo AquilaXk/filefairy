@@ -7,9 +7,9 @@ import { isAnonymousUserId } from './auth/anonymous-identity';
  * The limits of each plan. Every server entry point that accepts file bytes and every client check reads this table, so the
  * number shown to a visitor is the number the server enforces.
  *
- * Anonymous callers and the free plan share the limits of entry 16 of docs/policy-decisions.md (1 GiB, 5 conversions at once,
- * 5 minutes). One paid plan follows the credit model of entry 285: an account with package credits or a subscription has 10 GiB,
- * 25 conversions at once, 60 minutes and the high queue priority, whatever it bought.
+ * When pricing is suspended (`PRICING_ENABLED=false`, entry 660 of docs/policy-decisions.md), signed-in accounts receive unified
+ * limits (10 GiB per file, 25 conversions at once, 60 minutes, 100 burst / 20 req/s API key rate) with unlimited conversions.
+ * Anonymous callers keep the 1 GiB file cap for disk DoS protection while sharing the unified concurrency and processing limits.
  */
 export type Plan = 'anonymous' | UserTier;
 
@@ -25,7 +25,7 @@ export interface PlanCaller {
  */
 export const FREE_DAILY_CREDITS = 10;
 
-export const DEFAULT_FREE_CONCURRENCY = 5;
+export const DEFAULT_FREE_CONCURRENCY = 25;
 
 /** Conversions an account may have in flight at once (queued and running), by plan: the defaults of `CONVERSION_CONCURRENCY_<TIER>`. */
 export const PLAN_CONCURRENCY: Readonly<Record<UserTier, number>> = {
@@ -34,7 +34,7 @@ export const PLAN_CONCURRENCY: Readonly<Record<UserTier, number>> = {
 };
 
 /** Minutes of wall-clock time one conversion of the free plan may run: the default of `JOB_DEADLINE_MAX_MS_FREE`. */
-export const FREE_PROCESSING_MINUTES = 5;
+export const FREE_PROCESSING_MINUTES = 60;
 
 /** Minutes of wall-clock time one conversion may run, by plan: the defaults of `JOB_DEADLINE_MAX_MS_<TIER>`. */
 export const PLAN_PROCESSING_MINUTES: Readonly<Record<UserTier, number>> = {
@@ -46,7 +46,7 @@ export const PLAN_PROCESSING_MINUTES: Readonly<Record<UserTier, number>> = {
 export const DELIVERED_FILE_RETENTION_MINUTES = 10;
 
 export const API_KEY_BURST_LIMITS: Readonly<Record<UserTier, { capacity: number; refillRate: number }>> = {
-  free: { capacity: 20, refillRate: 2 },
+  free: { capacity: 100, refillRate: 20 },
   paid: { capacity: 100, refillRate: 20 },
 };
 
@@ -81,7 +81,7 @@ const GIB = 1024 * MIB;
 
 export const PLAN_MAX_FILE_BYTES: Readonly<Record<Plan, number>> = Object.freeze({
   anonymous: GIB,
-  free: GIB,
+  free: 10 * GIB,
   paid: 10 * GIB,
 });
 

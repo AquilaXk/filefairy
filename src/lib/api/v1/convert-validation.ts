@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { creditsUsedUp } from '@/lib/api-keys/guard';
+import { creditsUsedUp, getQuotaUsage } from '@/lib/api-keys/guard';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import { malformedOptionsRefusal } from '@/lib/api/used-up-options-check';
 import type { ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import { fileSentAsText, isMultipartBody, readMultipartForm, type MultipartRead } from '@/lib/api/multipart-body';
 import type { User } from '@/lib/auth/types';
 import type { QuotaUsage } from '@/lib/api-keys/types';
-import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
@@ -287,7 +286,7 @@ async function admitExistingIdempotentConvert(
     if (precheck.response) return { response: precheck.response };
     state.idempotencyCtx = precheck.context;
     const refusal =
-      !options.sandbox && quota.remaining <= 0
+      !options.sandbox && !quota.unlimited && quota.remaining <= 0
         ? quotaExhaustedResponse(user, quota, instanceUri)
         : unsupportedMediaTypeResponse(instanceUri, rateLimitHeaders);
     return { response: await replyUnderKey(precheck.context, refusal, instanceUri) };
@@ -300,7 +299,7 @@ async function admitExistingIdempotentConvert(
   if (precheck.response) return { response: precheck.response };
 
   state.idempotencyCtx = precheck.context;
-  if (!options.sandbox && quota.remaining <= 0) {
+  if (!options.sandbox && !quota.unlimited && quota.remaining <= 0) {
     return { response: await replyUnderKey(precheck.context, quotaExhaustedResponse(user, quota, instanceUri), instanceUri) };
   }
 
@@ -321,7 +320,7 @@ async function admitFreshConvert(
   const { req, user, instanceUri, state, rawIdempotencyKey, quota } = options;
   const { rateLimitHeaders } = state;
 
-  if (!options.sandbox && quota.remaining <= 0) {
+  if (!options.sandbox && !quota.unlimited && quota.remaining <= 0) {
     if (rawIdempotencyKey !== null && (await hasExistingIdempotencyRecord(user.id, instanceUri, rawIdempotencyKey))) {
       return admitExistingIdempotentConvert({ ...options, rawIdempotencyKey, quota });
     }
@@ -367,7 +366,7 @@ export async function admitConvertRequest(options: ConvertAdmissionOptions): Pro
     if (invalidKeyResponse) return { response: invalidKeyResponse };
   }
 
-  const quota = options.rateLimit ?? (await redisKeyStore.getQuotaUsage(user.id));
+  const quota = options.rateLimit ?? (await getQuotaUsage(user.id));
   state.rateLimitHeaders = buildRateLimitHeaders(quota);
 
   if (rawIdempotencyKey !== null && (await hasExistingIdempotencyRecord(user.id, instanceUri, rawIdempotencyKey))) {

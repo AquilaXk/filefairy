@@ -25,49 +25,46 @@ const BILLING_ENV = {
 };
 
 function configure(on: boolean): void {
+  vi.stubEnv('PRICING_ENABLED', on ? 'true' : '');
   for (const [name, value] of Object.entries(BILLING_ENV)) vi.stubEnv(name, on ? value : '');
 }
 
 afterEach(() => vi.unstubAllEnvs());
 
 describe('the 413 of a file over the limit', () => {
-  const detail = async () => ((await fileSizeLimitProblem({ id: 'user-1', tier: 'free' }, 3 * GIB, '/api/v1/jobs')?.json()) as { detail: string }).detail;
+  const anonDetail = async () =>
+    ((await fileSizeLimitProblem({ id: 'anon:198.51.100.1', tier: 'free' }, 3 * GIB, '/api/v1/jobs')?.json()) as { detail: string }).detail;
 
   it('names only the limit of the plan while billing is not configured', async () => {
     configure(false);
-    expect(await detail()).toBe('File size 3 GiB exceeds the 1 GiB limit for the free plan.');
+    expect(await anonDetail()).toBe('File size 3 GiB exceeds the 1 GiB limit for anonymous use.');
   });
 
-  it('names the paid plan and its limit once billing is configured', async () => {
+  it('names the paid plan and its limit once billing is configured and the caller has a smaller limit', async () => {
     configure(true);
-    expect(await detail()).toBe('File size 3 GiB exceeds the 1 GiB limit for the free plan. A paid plan allows files up to 10 GiB.');
+    expect(await anonDetail()).toBe('File size 3 GiB exceeds the 1 GiB limit for anonymous use. A paid plan allows files up to 10 GiB.');
   });
 
-  it('names no plan for a file over the paid limit: none takes more', async () => {
+  it('names no plan for a file over the unified signed-in 10 GiB limit: none takes more', async () => {
     configure(true);
-    const problem = await fileSizeLimitProblem({ id: 'user-1', tier: 'paid' }, 11 * GIB, '/api/v1/jobs');
-    expect(((await problem?.json()) as { detail: string }).detail).toBe('File size 11 GiB exceeds the 10 GiB limit for a paid plan.');
+    const freeProblem = await fileSizeLimitProblem({ id: 'user-1', tier: 'free' }, 11 * GIB, '/api/v1/jobs');
+    expect(((await freeProblem?.json()) as { detail: string }).detail).toBe('File size 11 GiB exceeds the 10 GiB limit for the free plan.');
+    const paidProblem = await fileSizeLimitProblem({ id: 'user-1', tier: 'paid' }, 11 * GIB, '/api/v1/jobs');
+    expect(((await paidProblem?.json()) as { detail: string }).detail).toBe('File size 11 GiB exceeds the 10 GiB limit for a paid plan.');
   });
 });
 
 describe('the API reference', () => {
   const limitTexts = () => (JSON.stringify(buildOpenApiDocument()).match(/\(([^()]*callers[^()]*)\)/g) ?? []).filter((text) => text.includes('GiB'));
 
-  it('documents the limit of the free plan alone while billing is not configured', () => {
+  it('documents the unified 1 GiB anonymous and 10 GiB signed-in limits', () => {
     configure(false);
-    const texts = limitTexts();
-    expect(texts.length).toBeGreaterThan(0);
-    expect(new Set(texts)).toEqual(new Set(['(1 GiB for anonymous callers and accounts)', '(up to 1 GiB for anonymous callers and accounts)']));
-  });
-
-  it('documents the limit of the paid plan once billing is configured', () => {
-    configure(true);
     const texts = limitTexts();
     expect(texts.length).toBeGreaterThan(0);
     expect(new Set(texts)).toEqual(
       new Set([
-        '(1 GiB for anonymous callers and the free plan, 10 GiB for an account with package credits or a subscription)',
-        '(up to 1 GiB for anonymous callers and the free plan, 10 GiB for an account with package credits or a subscription)',
+        '(1 GiB for anonymous callers and 10 GiB for signed-in accounts)',
+        '(up to 1 GiB for anonymous callers and 10 GiB for signed-in accounts)',
       ])
     );
   });
@@ -76,8 +73,24 @@ describe('the API reference', () => {
 describe('the session answer', () => {
   const answer = async () => (await readSession(new NextRequest('http://localhost:3000/api/auth/me'))).json();
 
-  it.each([false, true])('says paidPlansOnSale as billing is configured (%s)', async (configured) => {
+  it.each([false, true])('says paidPlansOnSale, pricingEnabled, and unlimitedQuota as pricing is configured (%s)', async (configured) => {
     configure(configured);
-    expect(await answer()).toMatchObject({ success: false, paidPlansOnSale: configured });
+    expect(await answer()).toMatchObject({
+      success: false,
+      paidPlansOnSale: configured,
+      pricingEnabled: configured,
+      unlimitedQuota: !configured,
+    });
+  });
+
+  it('keeps paidPlansOnSale false and unlimitedQuota true when Paddle vars exist without PRICING_ENABLED=true', async () => {
+    for (const [name, value] of Object.entries(BILLING_ENV)) vi.stubEnv(name, value);
+    vi.stubEnv('PRICING_ENABLED', '');
+    expect(await answer()).toMatchObject({
+      success: false,
+      paidPlansOnSale: false,
+      pricingEnabled: false,
+      unlimitedQuota: true,
+    });
   });
 });

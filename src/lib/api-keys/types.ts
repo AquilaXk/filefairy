@@ -169,6 +169,8 @@ export interface QuotaUsage {
   packageCredits: number;
   promoCredits: number;
   promoExpiresAt?: number;
+  /** True when pricing is suspended (`PRICING_ENABLED=false`) and conversion quotas are unlimited. */
+  unlimited?: boolean;
 }
 
 /** What a charge was for: the conversion's formats, its class cost and the credits added for processing time. */

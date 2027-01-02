@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isBillingConfigured, priceIdOf, productOfPriceId, readBillingConfig, readPublicBillingConfig } from '../src/lib/billing/config';
+import { isBillingConfigured, isPricingEnabled, priceIdOf, productOfPriceId, readBillingConfig, readPublicBillingConfig } from '../src/lib/billing/config';
 import { PACKAGE_SIZES, SUBSCRIPTION_SIZES, priceIdVariable } from '../src/lib/billing/credits';
 import { ConfigurationError, parseConfig } from '../src/lib/config';
 
@@ -21,11 +21,29 @@ const PACKAGE_1000 = priceIdVariable('package', 1000);
 const SUBSCRIPTION_1000 = priceIdVariable('subscription', 1000);
 const SUBSCRIPTION_10000 = priceIdVariable('subscription', 10000);
 
-function stub(values: Record<string, string | undefined>) {
+function stub(values: Record<string, string | undefined>, pricingEnabled = true) {
+  vi.stubEnv('PRICING_ENABLED', pricingEnabled ? 'true' : '');
   for (const name of NAMES) vi.stubEnv(name, values[name] ?? '');
 }
 
 afterEach(() => vi.unstubAllEnvs());
+
+describe('isPricingEnabled', () => {
+  it('defaults to false and suspends billing even when all thirteen Paddle variables are set', () => {
+    stub(FULL, false);
+    expect(isPricingEnabled()).toBe(false);
+    expect(readBillingConfig()).toBeNull();
+    expect(isBillingConfigured()).toBe(false);
+    expect(readPublicBillingConfig()).toBeNull();
+  });
+
+  it('is true only when PRICING_ENABLED is explicitly enabled', () => {
+    vi.stubEnv('PRICING_ENABLED', 'false');
+    expect(isPricingEnabled()).toBe(false);
+    vi.stubEnv('PRICING_ENABLED', 'true');
+    expect(isPricingEnabled()).toBe(true);
+  });
+});
 
 describe('isBillingConfigured', () => {
   it('is off when nothing is set', () => {

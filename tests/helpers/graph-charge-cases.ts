@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import sharp from 'sharp';
 import { NextRequest } from 'next/server';
 import { fetch as undiciFetch } from 'undici';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { POST as v1JobsRoute } from '../../src/app/api/v1/jobs/route';
 import { DELETE as cancelQueueJobRoute } from '../../src/app/api/queue/jobs/[id]/route';
 import { DELETE as cancelV1JobRoute } from '../../src/app/api/v1/jobs/[id]/route';
@@ -128,9 +128,14 @@ interface StoreControls {
 export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) => void = () => undefined, controls: StoreControls = {}): void {
   let workers: Worker<ConversionJobData, ConversionJobResult>[] = [];
 
+  beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
+  });
+
   afterEach(async () => {
     await Promise.all(workers.map((worker) => worker.close()));
     workers = [];
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 

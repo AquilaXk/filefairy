@@ -2,7 +2,7 @@ import { readBillingConfig, type BillingConfig } from './config';
 import { PaddleBillingProvider } from './paddle-provider';
 import type { BillingProvider } from './types';
 
-export { isBillingConfigured } from './config';
+export { isBillingConfigured, isPricingEnabled } from './config';
 
 let cached: { config: BillingConfig; provider: BillingProvider } | undefined;
 

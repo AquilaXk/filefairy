@@ -63,7 +63,7 @@ export const JOB_DEADLINE_ENV = {
  * own formula (3 x duration + 60 s).
  */
 export const JOB_DEADLINE_DEFAULTS: Record<keyof typeof JOB_DEADLINE_ENV, number> = {
-  BASE_FREE: 60_000,
+  BASE_FREE: 120_000,
   BASE_PAID: 120_000,
   MAX_FREE: PLAN_PROCESSING_MINUTES.free * MS_PER_MINUTE,
   MAX_PAID: PLAN_PROCESSING_MINUTES.paid * MS_PER_MINUTE,

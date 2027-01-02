@@ -587,12 +587,29 @@ describe('a refund or chargeback the webhook missed', () => {
 describe('the schedule of the worker', () => {
   afterEach(() => {
     stopBillingReconcile();
+    vi.unstubAllEnvs();
     vi.useRealTimers();
+  });
+
+  it('stays inert and schedules no timers when PRICING_ENABLED is false', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.stubEnv('PRICING_ENABLED', 'false');
+    const lists: FakeList[] = [];
+    getBillingProvider.mockImplementation(() => {
+      const list = new FakeList([[]]);
+      lists.push(list);
+      return { provider: provider(list) };
+    });
+    startBillingReconcile();
+    await vi.advanceTimersByTimeAsync(RECONCILE_FIRST_RUN_DELAY_MS + RECONCILE_INTERVAL_MS);
+    expect(lists).toHaveLength(0);
   });
 
   it('runs once after the first delay and then every interval, and starting twice starts one timer', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const lists: FakeList[] = [];
     getBillingProvider.mockImplementation(() => {
       const list = new FakeList([[]]);

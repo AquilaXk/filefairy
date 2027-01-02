@@ -21,7 +21,22 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('an account whose address was never confirmed counts as anonymous for conversions', () => {
+describe('free mode (PRICING_ENABLED=false): unconfirmed accounts are not blocked by daily credit caps', () => {
+  it('allows an unconfirmed password account to reserve conversions without 403', async () => {
+    const unconfirmed = await passwordAccount('free.unconfirmed');
+    const unit = await reserveConversionUnit(redisUserStore.sanitizeUser(unconfirmed));
+    expect(unit).toEqual({ reserved: true });
+    const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken(redisUserStore.sanitizeUser(unconfirmed))}`;
+    const auth = await validateApiAccess(new Request('http://localhost:3000/api/v1/convert', { headers: { cookie } }), { requiredUnits: 1 });
+    expect(auth.authorized).toBe(true);
+    expect(auth.user?.id).toBe(unconfirmed.id);
+  });
+});
+
+describe('an account whose address was never confirmed counts as anonymous for conversions (PRICING_ENABLED=true)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
+  });
   async function accessOf(record: Awaited<ReturnType<typeof passwordAccount>>, options: { allowAnonymous?: boolean; requiredUnits?: number }, ip = freshClientIp()) {
     const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken(redisUserStore.sanitizeUser(record))}`;
     return validateApiAccess(new Request('http://localhost:3000/api/convert', { headers: { cookie, 'x-forwarded-for': ip } }), options);

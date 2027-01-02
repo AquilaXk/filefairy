@@ -274,11 +274,20 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       expect(resolveQueueName('memory')).toBe('easyconvert-jobs:memory');
       expect(resolveQueueName('gpu')).toBe('easyconvert-jobs:gpu');
 
+      // Uniform priority 1 in default free mode (PRICING_ENABLED=false)
       expect(tierToPriority('paid')).toBe(1);
       expect(tierToPriority('Paid')).toBe(1);
+      expect(tierToPriority('free')).toBe(1);
+      expect(tierToPriority(undefined)).toBe(1);
+      expect(tierToPriority('unknown')).toBe(1);
+
+      // Differentiated priority when PRICING_ENABLED=true
+      vi.stubEnv('PRICING_ENABLED', 'true');
+      expect(tierToPriority('paid')).toBe(1);
       expect(tierToPriority('free')).toBe(3);
       expect(tierToPriority(undefined)).toBe(3);
       expect(tierToPriority('unknown')).toBe(3);
+      vi.unstubAllEnvs();
     });
   });
 
@@ -609,7 +618,7 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
 
       const jobFree = await resourceQueues.light.getJob(dataFree.jobId);
       expect(jobFree).toBeDefined();
-      expect(jobFree?.opts.priority).toBe(3);
+      expect(jobFree?.opts.priority).toBe(1);
       expect(jobFree?.data.resourceClass).toBe('light');
     });
 
@@ -1176,7 +1185,7 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       const freeJob = await resourceQueues.cpu.getJob(freeJobId);
       expect(freeJob).toBeDefined();
       expect(freeJob?.data.resourceClass).toBe('cpu');
-      expect(freeJob?.opts.priority).toBe(3);
+      expect(freeJob?.opts.priority).toBe(1);
       await resourceQueues.cpu.remove(freeJobId);
     });
 

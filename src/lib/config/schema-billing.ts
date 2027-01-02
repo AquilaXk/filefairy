@@ -4,6 +4,7 @@ import type { VariableSpec } from './schema';
 /** The variables that turn on packages and subscriptions; `src/lib/config/index.ts` refuses a configuration that sets only some of them. */
 
 const WEB = ['web'] as const;
+const BOTH = ['web', 'worker'] as const;
 const PADDLE_ENVIRONMENTS = ['sandbox', 'production'] as const;
 
 /** The Paddle price id of each package and each subscription size: nine variables, which must all differ. */
@@ -25,10 +26,21 @@ const PRICE_ID_ENTRIES = [
 
 export const BILLING_ENTRIES = [
   {
+    name: 'PRICING_ENABLED',
+    area: 'billing',
+    description:
+      'Turns on commercial pricing plans, paid checkouts, Paddle webhook processing, and daily credit caps. False by default so EasyConvert runs completely free with unlimited conversions and billing routes answer 503 billing_unavailable even when PADDLE_ variables are set.',
+    kind: { type: 'boolean' },
+    default: false,
+    requiredInProduction: false,
+    secret: false,
+    roles: BOTH,
+  },
+  {
     name: 'PADDLE_API_KEY',
     area: 'billing',
     description:
-      'Server-side API key of the Paddle account that sells the packages and subscriptions (opens customer portal sessions, and moves a subscription to another size). Packages and subscriptions are on sale only when this and the twelve other PADDLE_ variables (the webhook secret, the client token, the environment and nine price ids) are all set; set only some of them and start-up fails. Until then the pricing page marks them "coming soon" and every billing route answers 503 billing_unavailable.',
+      'Server-side API key of the Paddle account that sells the packages and subscriptions (opens customer portal sessions, and moves a subscription to another size). Packages and subscriptions are on sale only when PRICING_ENABLED is true and this and the twelve other PADDLE_ variables (the webhook secret, the client token, the environment and nine price ids) are all set; set only some of the PADDLE_ variables and start-up fails. Otherwise every billing route answers 503 billing_unavailable.',
     kind: { type: 'credential' },
     requiredInProduction: false,
     secret: true,

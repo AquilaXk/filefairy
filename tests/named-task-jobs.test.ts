@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import JSZip from 'jszip';
 import { GET as listJobs, POST as createJob } from '../src/app/api/v1/jobs/route';
@@ -42,9 +42,13 @@ const tusStore = new InMemoryTusSessionStore();
 
 beforeAll(() => setTusSessionStore(tusStore));
 afterAll(() => setTusSessionStore(null));
+beforeEach(() => {
+  vi.stubEnv('PRICING_ENABLED', 'true');
+});
 afterEach(async () => {
   await worker?.close();
   worker = undefined;
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
