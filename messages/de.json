@@ -497,7 +497,9 @@
       "acceptTerms": "Ich akzeptiere die <link>Nutzungsbedingungen</link>.",
       "signIn": "Anmelden",
       "createAccount": "Konto erstellen",
-      "forgotPassword": "Passwort vergessen?"
+      "forgotPassword": "Passwort vergessen?",
+      "github": "Mit GitHub fortfahren",
+      "passkey": "Mit Passkey anmelden"
     },
     "twoFactor": {
       "heading": "Zwei-Faktor-Authentifizierung",
@@ -518,7 +520,10 @@
       "account_linking_required": "Ein Konto mit dieser E-Mail existiert bereits. Melde dich zuerst mit deinem Passwort an, um Google zu verknüpfen.",
       "terms_required": "Öffne Registrieren und akzeptiere zuerst die Nutzungsbedingungen, um ein Konto mit Google zu erstellen.",
       "terms_outdated": "Die Nutzungsbedingungen wurden geändert, nachdem diese Seite geöffnet wurde. Lade die Seite neu und stimme erneut zu.",
-      "generic": "Anmeldung fehlgeschlagen. Versuche dich erneut anzumelden."
+      "generic": "Anmeldung fehlgeschlagen. Versuche dich erneut anzumelden.",
+      "oauth_unavailable": "Dieser Anmeldeanbieter ist auf diesem Server nicht verfügbar. Melde dich stattdessen mit deiner E-Mail-Adresse an.",
+      "account_suspended": "Dieses Konto ist derzeit gesperrt.",
+      "disposable_email": "Temporäre E-Mail-Adressen können nicht verwendet werden. Nutze ein Konto mit deiner eigenen E-Mail-Adresse."
     },
     "messages": {
       "googleFailed": "Die Anmeldung mit Google konnte nicht gestartet werden. Versuche es erneut.",
@@ -529,7 +534,11 @@
       "signedIn": "Angemeldet. Weiterleitung...",
       "connection": "Die Verbindung wurde unterbrochen. Versuche es erneut.",
       "twoFactorCodeRequired": "Gib den 6-stelligen Code aus deiner Authentifizierungs-App ein.",
-      "twoFactorFailed": "Der Code konnte nicht geprüft werden. Versuche es erneut."
+      "twoFactorFailed": "Der Code konnte nicht geprüft werden. Versuche es erneut.",
+      "githubFailed": "Die Anmeldung mit GitHub konnte nicht gestartet werden. Versuche es erneut.",
+      "githubNetwork": "Die Verbindung wurde unterbrochen und die Anmeldung mit GitHub konnte nicht gestartet werden. Versuche es erneut.",
+      "passkeyFailed": "Die Anmeldung mit Passkey ist fehlgeschlagen. Versuche es erneut oder melde dich mit deinem Passwort an.",
+      "passkeyCancelled": "Die Anmeldung mit Passkey wurde abgebrochen."
     },
     "forgot": {
       "heading": "Passwort zurücksetzen",
@@ -1216,7 +1225,8 @@
         "saved": "Dein Passwort wurde aktualisiert.",
         "missing": "Gib dein aktuelles und ein neues Passwort ein.",
         "tooShort": "Verwende mindestens 8 Zeichen für das neue Passwort.",
-        "mismatch": "Die neuen Passwörter stimmen nicht überein."
+        "mismatch": "Die neuen Passwörter stimmen nicht überein.",
+        "githubOauthNotice": "Dieses Konto meldet sich über GitHub an. Passworteinstellungen werden in deinem GitHub-Konto verwaltet."
       },
       "email": {
         "heading": "E-Mail-Adresse",
@@ -1263,6 +1273,34 @@
         "confirming": "Wird gelöscht…",
         "cancel": "Abbrechen",
         "draining": "Laufende Konvertierungen wurden gestoppt. Wähle in einigen Sekunden erneut Konto dauerhaft löschen."
+      },
+      "passkeys": {
+        "heading": "Passkeys",
+        "intro": "Melde dich ohne Passwort per Gerätesperre oder Hardware-Sicherheitsschlüssel an.",
+        "loading": "Passkeys werden geladen…",
+        "empty": "Noch keine Passkeys registriert.",
+        "createdOn": "Hinzugefügt am {date}",
+        "lastUsedOn": "Zuletzt verwendet am {date}",
+        "neverUsed": "Noch nie verwendet",
+        "labelField": "Passkey-Bezeichnung (optional)",
+        "labelPlaceholder": "Arbeitslaptop oder Sicherheitsschlüssel",
+        "addButton": "Passkey hinzufügen",
+        "adding": "Passkey wird registriert…",
+        "remove": "Entfernen",
+        "removing": "Wird entfernt…",
+        "removeAriaLabel": "Passkey {label} entfernen",
+        "addedSaved": "Passkey wurde deinem Konto hinzugefügt.",
+        "removedSaved": "Passkey wurde aus deinem Konto entfernt.",
+        "cannotRemoveSoleMethod": "Deine einzige Anmeldemethode kann nicht entfernt werden. Füge zuerst einen weiteren Passkey hinzu.",
+        "verifyEmailRequired": "Bestätige zuerst deine E-Mail-Adresse, bevor du einen Passkey hinzufügst.",
+        "limitReached": "Die maximale Anzahl an Passkeys für dieses Konto ist erreicht.",
+        "duplicate": "Dieser Passkey ist bereits registriert.",
+        "cancelled": "Die Passkey-Registrierung wurde abgebrochen.",
+        "notFound": "Dieser Passkey wurde bereits entfernt.",
+        "loadFailed": "Deine Passkeys konnten nicht geladen werden. Lade die Seite neu und versuche es erneut.",
+        "registerFailed": "Der Passkey konnte nicht registriert werden. Versuche es erneut.",
+        "removeFailed": "Der Passkey konnte nicht entfernt werden. Versuche es erneut.",
+        "unsupported": "Dieser Browser unterstützt das Registrieren von Passkeys nicht."
       }
     },
     "guide": {
@@ -1694,7 +1732,18 @@
       "fromCloudStorage": "Aus Cloud-Speicher",
       "autoDeleted": "Dateien werden automatisch gelöscht",
       "paidCredits": "Credits aus deinem Paket oder Abonnement",
-      "dailyCredits": "{count, plural, one {# Credit} other {# Credits}} pro Tag"
+      "dailyCredits": "{count, plural, one {# Credit} other {# Credits}} pro Tag",
+      "fromGoogleDrive": "Aus Google Drive",
+      "fromDropbox": "Aus Dropbox",
+      "fromOneDrive": "Aus OneDrive",
+      "importingFromCloud": "Wird importiert…",
+      "cloudPickerErrors": {
+        "fileTooLarge": "Die ausgewählte Datei überschreitet das Importlimit von {size}.",
+        "unsupportedType": "Exportiere dieses Cloud-Dokument zuerst als Standarddatei, bevor du es importierst.",
+        "sdkLoadFailed": "Die Cloud-Dateiauswahl konnte nicht geladen werden. Prüfe deine Verbindung oder Browsereinstellungen.",
+        "downloadFailed": "Die ausgewählte Cloud-Datei konnte nicht importiert werden. Versuche es erneut.",
+        "dismiss": "Meldung schließen"
+      }
     }
   },
   "home": {

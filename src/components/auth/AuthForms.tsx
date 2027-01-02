@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useTranslations } from '#intl';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { LEGAL_DOCUMENTS } from '@/lib/legal/documents';
 
@@ -15,10 +15,13 @@ export const CONTROL_HEIGHT = 'h-8 [@media(pointer:coarse)]:h-11';
 const OAUTH_ERROR_CODES = [
   'oauth_code_missing',
   'oauth_denied',
+  'oauth_unavailable',
   'invalid_oauth_callback',
   'invalid_oauth_state',
   'oauth_exchange_failed',
   'account_linking_required',
+  'account_suspended',
+  'disposable_email',
   'terms_required',
   'terms_outdated',
 ] as const;
@@ -79,6 +82,66 @@ export function GoogleOAuthButton({
         </svg>
       )}
       <span>{t('google')}</span>
+    </button>
+  );
+}
+
+export function GitHubOAuthButton({
+  isGitHubLoading,
+  disabled,
+  onClick,
+}: Readonly<{
+  isGitHubLoading: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}>) {
+  const t = useTranslations('auth.form');
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={`${CONTROL_HEIGHT} w-full flex items-center justify-center gap-2 px-2.5 rounded-xs border border-rule bg-surface hover:bg-sunken text-ink font-medium text-sm transition-colors disabled:opacity-60`}
+    >
+      {isGitHubLoading ? (
+        <Loader2 className="w-4 h-4 animate-spin text-accent-ink" />
+      ) : (
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path
+            fillRule="evenodd"
+            clipRule="evenodd"
+            d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.53.1.72-.23.72-.51 0-.25-.01-.91-.01-1.79-2.92.63-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.05.07 1.61 1.08 1.61 1.08.94 1.6 2.46 1.14 3.06.87.1-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.26-.47-1.33.1-2.78 0 0 .88-.28 2.89 1.08a10.04 10.04 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.78.67.74 1.08 1.67 1.08 2.82 0 4.03-2.45 4.92-4.79 5.18.38.32.71.97.71 1.95 0 1.41-.01 2.55-.01 2.89 0 .28.19.61.73.51A10.503 10.503 0 0 0 22.5 12c0-5.8-4.7-10.5-10.5-10.5Z"
+          />
+        </svg>
+      )}
+      <span>{t('github')}</span>
+    </button>
+  );
+}
+
+export function PasskeySignInButton({
+  isPasskeyLoading,
+  disabled,
+  onClick,
+}: Readonly<{
+  isPasskeyLoading: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}>) {
+  const t = useTranslations('auth.form');
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={`${CONTROL_HEIGHT} w-full flex items-center justify-center gap-2 px-2.5 rounded-xs border border-rule bg-surface hover:bg-sunken text-ink font-medium text-sm transition-colors disabled:opacity-60`}
+    >
+      {isPasskeyLoading ? (
+        <Loader2 className="w-4 h-4 animate-spin text-accent-ink" />
+      ) : (
+        <KeyRound aria-hidden="true" className="w-4 h-4 shrink-0 text-accent-ink" />
+      )}
+      <span>{t('passkey')}</span>
     </button>
   );
 }

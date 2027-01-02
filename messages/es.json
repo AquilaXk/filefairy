@@ -497,7 +497,9 @@
       "acceptTerms": "Acepto los <link>términos de servicio</link>.",
       "signIn": "Iniciar sesión",
       "createAccount": "Crear cuenta",
-      "forgotPassword": "¿Olvidaste tu contraseña?"
+      "forgotPassword": "¿Olvidaste tu contraseña?",
+      "github": "Continuar con GitHub",
+      "passkey": "Iniciar sesión con llave de acceso"
     },
     "twoFactor": {
       "heading": "Autenticación en dos pasos",
@@ -518,7 +520,10 @@
       "account_linking_required": "Ya existe una cuenta con este correo. Inicia sesión primero con tu contraseña para vincular Google.",
       "terms_required": "Para crear una cuenta con Google, abre Crear cuenta y acepta antes los términos de servicio.",
       "terms_outdated": "Los términos de servicio cambiaron después de abrir esta página. Recárgala y vuelve a aceptarlos.",
-      "generic": "Error de autenticación. Intenta iniciar sesión de nuevo."
+      "generic": "Error de autenticación. Intenta iniciar sesión de nuevo.",
+      "oauth_unavailable": "Este proveedor de inicio de sesión no está disponible en este servidor. Inicia sesión con tu correo electrónico.",
+      "account_suspended": "Esta cuenta está suspendida actualmente.",
+      "disposable_email": "No se pueden usar correos temporales. Utiliza una cuenta con tu propio correo electrónico."
     },
     "messages": {
       "googleFailed": "No se pudo iniciar el acceso con Google. Inténtalo de nuevo.",
@@ -529,7 +534,11 @@
       "signedIn": "Sesión iniciada. Redirigiendo...",
       "connection": "Se perdió la conexión. Inténtalo de nuevo.",
       "twoFactorCodeRequired": "Introduce el código de 6 dígitos de tu aplicación autenticadora.",
-      "twoFactorFailed": "No se pudo verificar el código. Inténtalo de nuevo."
+      "twoFactorFailed": "No se pudo verificar el código. Inténtalo de nuevo.",
+      "githubFailed": "No se pudo iniciar el acceso con GitHub. Inténtalo de nuevo.",
+      "githubNetwork": "Se perdió la conexión y no se pudo iniciar el acceso con GitHub. Inténtalo de nuevo.",
+      "passkeyFailed": "No se pudo iniciar sesión con la llave de acceso. Inténtalo de nuevo o usa tu contraseña.",
+      "passkeyCancelled": "Se canceló el inicio de sesión con llave de acceso."
     },
     "forgot": {
       "heading": "Restablecer contraseña",
@@ -1216,7 +1225,8 @@
         "saved": "Tu contraseña se ha actualizado.",
         "missing": "Introduce tu contraseña actual y una contraseña nueva.",
         "tooShort": "Usa al menos 8 caracteres para la nueva contraseña.",
-        "mismatch": "Las contraseñas nuevas no coinciden."
+        "mismatch": "Las contraseñas nuevas no coinciden.",
+        "githubOauthNotice": "Esta cuenta inicia sesión mediante GitHub. La configuración de contraseña se gestiona en tu cuenta de GitHub."
       },
       "email": {
         "heading": "Correo electrónico",
@@ -1263,6 +1273,34 @@
         "confirming": "Eliminando…",
         "cancel": "Cancelar",
         "draining": "Se detuvieron las conversiones activas. Selecciona Eliminar cuenta permanentemente de nuevo en unos segundos."
+      },
+      "passkeys": {
+        "heading": "Llaves de acceso",
+        "intro": "Inicia sesión con el bloqueo de tu dispositivo o una llave de seguridad física sin escribir tu contraseña.",
+        "loading": "Cargando llaves de acceso…",
+        "empty": "Todavía no hay llaves de acceso registradas.",
+        "createdOn": "Añadida el {date}",
+        "lastUsedOn": "Último uso el {date}",
+        "neverUsed": "Nunca usada",
+        "labelField": "Nombre de la llave (opcional)",
+        "labelPlaceholder": "Portátil del trabajo o llave de seguridad",
+        "addButton": "Añadir llave de acceso",
+        "adding": "Registrando llave de acceso…",
+        "remove": "Eliminar",
+        "removing": "Eliminando…",
+        "removeAriaLabel": "Eliminar llave de acceso {label}",
+        "addedSaved": "Llave de acceso añadida a tu cuenta.",
+        "removedSaved": "Llave de acceso eliminada de tu cuenta.",
+        "cannotRemoveSoleMethod": "No puedes eliminar tu único método de inicio de sesión. Añade otra llave primero.",
+        "verifyEmailRequired": "Confirma tu dirección de correo electrónico antes de añadir una llave de acceso.",
+        "limitReached": "Has alcanzado el número máximo de llaves de acceso para esta cuenta.",
+        "duplicate": "Esta llave de acceso ya está registrada.",
+        "cancelled": "Se canceló el registro de la llave de acceso.",
+        "notFound": "Esta llave de acceso ya había sido eliminada.",
+        "loadFailed": "No se pudieron cargar tus llaves de acceso. Recarga la página e inténtalo de nuevo.",
+        "registerFailed": "No se pudo registrar la llave de acceso. Inténtalo de nuevo.",
+        "removeFailed": "No se pudo eliminar la llave de acceso. Inténtalo de nuevo.",
+        "unsupported": "Este navegador no admite el registro de llaves de acceso."
       }
     },
     "guide": {
@@ -1694,7 +1732,18 @@
       "fromCloudStorage": "Desde almacenamiento en la nube",
       "autoDeleted": "Archivos eliminados automáticamente",
       "paidCredits": "Créditos de tu paquete o suscripción",
-      "dailyCredits": "{count, plural, one {# crédito} other {# créditos}} al día"
+      "dailyCredits": "{count, plural, one {# crédito} other {# créditos}} al día",
+      "fromGoogleDrive": "Desde Google Drive",
+      "fromDropbox": "Desde Dropbox",
+      "fromOneDrive": "Desde OneDrive",
+      "importingFromCloud": "Importando…",
+      "cloudPickerErrors": {
+        "fileTooLarge": "El archivo seleccionado supera el límite de importación de {size}.",
+        "unsupportedType": "Exporta este documento en la nube a un archivo estándar antes de importarlo.",
+        "sdkLoadFailed": "No se pudo cargar el selector de archivos en la nube. Revisa tu conexión o la configuración del navegador.",
+        "downloadFailed": "No se pudo importar el archivo en la nube seleccionado. Inténtalo de nuevo.",
+        "dismiss": "Cerrar mensaje"
+      }
     }
   },
   "home": {

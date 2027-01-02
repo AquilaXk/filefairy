@@ -237,7 +237,7 @@ export default function DashboardPageView({ initial }: Readonly<{ initial?: Dash
               />
             )}
 
-            {activeTab === 'security' && <AccountSecurityPanel user={user} />}
+            {activeTab === 'security' && <AccountSecurityPanel user={user} initialPasskeys={initial?.passkeys} />}
           </>
         )}
       </main>

@@ -1,6 +1,6 @@
 import type { ChargeEntry, QuotaUsage, UserConversionFile } from '@/lib/api-keys/types';
 import type { PublicApiKey, PublicWebhookDlqEntry } from '@/lib/api-keys/public-views';
-import type { User } from '@/lib/auth/types';
+import type { PublicPasskeySummary, User } from '@/lib/auth/types';
 
 /** A converted file of the account with the seconds it stays, as the files route and the dashboard list it. */
 export interface AccountFile extends UserConversionFile {
@@ -18,5 +18,6 @@ export interface DashboardSnapshot {
   charges?: ChargeEntry[];
   files?: AccountFile[];
   dlqEntries?: PublicWebhookDlqEntry[];
+  passkeys?: PublicPasskeySummary[];
   emailVerification?: { enabled: boolean; verified: boolean };
 }

@@ -4,12 +4,13 @@ import React, { useState } from 'react';
 import { useLocale, useTranslations } from '#intl';
 import { Lock, ShieldCheck, Trash2 } from 'lucide-react';
 import { useRouter } from '@/i18n/navigation';
-import type { User } from '@/lib/auth/types';
+import type { PublicPasskeySummary, User } from '@/lib/auth/types';
 import { BILLING_REFUSAL_CODES, isCodeOf } from '@/lib/refusal-codes';
 import { assertNever } from '@/lib/type-guards';
 import { applySessionChange } from '@/lib/viewer-plan';
 import { useAuthErrorWording, useBillingErrorWording } from '../i18n/error-wording';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PasskeysSection } from './PasskeysSection';
 
 const FIELD_CLASS =
   'mt-1.5 w-full min-h-[44px] px-3.5 py-2 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink';
@@ -185,7 +186,7 @@ function EmailForm({ user }: Readonly<{ user: User }>) {
   const locale = useLocale();
   const authWording = useAuthErrorWording();
   const router = useRouter();
-  const requiresPassword = user.provider !== 'google';
+  const requiresPassword = user.provider === 'email';
   const [email, setEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [status, setStatus] = useState<EmailFormStatus>({ phase: 'idle' });
@@ -303,7 +304,7 @@ function projectTwoFactorStatus(status: TwoFactorActionStatus): { busy: boolean;
 function TwoFactorSection({ user }: Readonly<{ user: User }>) {
   const t = useTranslations('dashboard.security.twoFactor');
   const authWording = useAuthErrorWording();
-  const requiresPassword = user.provider !== 'google';
+  const requiresPassword = user.provider === 'email';
   const [enabled, setEnabled] = useState(Boolean(user.twoFactorEnabled));
   const [setupSecret, setSetupSecret] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -573,13 +574,13 @@ function DeleteAccountDialog({
   const authWording = useAuthErrorWording();
   const billingWording = useBillingErrorWording();
   const router = useRouter();
-  const isGoogle = user.provider === 'google';
+  const isOAuthAccount = user.provider === 'google' || user.provider === 'github';
   const [credential, setCredential] = useState('');
   const [status, setStatus] = useState<DeleteDialogStatus>({ phase: 'idle' });
 
   async function submit() {
     setStatus({ phase: 'submitting' });
-    const body = isGoogle
+    const body = isOAuthAccount
       ? { confirm: CONFIRM_DELETE_TOKEN, confirmEmail: credential.trim() }
       : { confirm: CONFIRM_DELETE_TOKEN, password: credential };
     try {
@@ -629,12 +630,12 @@ function DeleteAccountDialog({
     >
       <div>
         <label htmlFor="account-delete-credential" className={LABEL_CLASS}>
-          {isGoogle ? t('confirmEmailLabel', { email: user.email }) : t('passwordLabel')}
+          {isOAuthAccount ? t('confirmEmailLabel', { email: user.email }) : t('passwordLabel')}
         </label>
         <input
           id="account-delete-credential"
-          type={isGoogle ? 'email' : 'password'}
-          autoComplete={isGoogle ? 'email' : 'current-password'}
+          type={isOAuthAccount ? 'email' : 'password'}
+          autoComplete={isOAuthAccount ? 'email' : 'current-password'}
           value={credential}
           disabled={busy}
           onChange={(e) => setCredential(e.target.value)}
@@ -649,9 +650,19 @@ function DeleteAccountDialog({
  * Security tab panel with a two-card security settings layout, an SSO notice, and a modal account-deletion confirmation
  * matching `DlqPayloadDialog`.
  */
-export function AccountSecurityPanel({ user }: Readonly<{ user: User }>) {
+export function AccountSecurityPanel({
+  user,
+  initialPasskeys,
+}: Readonly<{
+  user: User;
+  initialPasskeys?: readonly PublicPasskeySummary[];
+}>) {
   const t = useTranslations('dashboard.security');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const isOAuthAccount = user.provider === 'google' || user.provider === 'github';
+  let passwordIntro = t('password.intro');
+  if (user.provider === 'google') passwordIntro = t('password.oauthNotice');
+  else if (user.provider === 'github') passwordIntro = t('password.githubOauthNotice');
 
   return (
     <div
@@ -673,10 +684,10 @@ export function AccountSecurityPanel({ user }: Readonly<{ user: User }>) {
               <span>{t('password.heading')}</span>
             </h3>
             <p className="mt-1 text-xs sm:text-sm text-ink-2">
-              {user.provider === 'google' ? t('password.oauthNotice') : t('password.intro')}
+              {passwordIntro}
             </p>
           </div>
-          {user.provider !== 'google' && <PasswordForm />}
+          {!isOAuthAccount && <PasswordForm />}
         </section>
 
         <section aria-labelledby="account-email-heading" className="p-5 rounded-md border border-rule space-y-4">
@@ -690,6 +701,8 @@ export function AccountSecurityPanel({ user }: Readonly<{ user: User }>) {
         </section>
 
         <TwoFactorSection user={user} />
+
+        <PasskeysSection initialPasskeys={initialPasskeys} />
 
         <section aria-labelledby="account-delete-heading" className="p-5 rounded-md border border-danger-edge bg-surface space-y-4">
           <div>

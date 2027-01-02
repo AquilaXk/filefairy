@@ -1117,6 +1117,34 @@ const SCHEMA_ENTRIES = [
     true,
     WEB
   ),
+  stringVar(
+    'NEXT_PUBLIC_GOOGLE_PICKER_CLIENT_ID',
+    'storage',
+    'Optional public Google OAuth client ID for the browser Google Drive Picker in the workbench file source menu. Must be set together with NEXT_PUBLIC_GOOGLE_PICKER_API_KEY; when unset, the Google Drive menu item is hidden.',
+    256,
+    WEB
+  ),
+  stringVar(
+    'NEXT_PUBLIC_GOOGLE_PICKER_API_KEY',
+    'storage',
+    'Optional public Google Picker API key paired with NEXT_PUBLIC_GOOGLE_PICKER_CLIENT_ID for the browser Google Drive Picker. When unset, the Google Drive menu item is hidden.',
+    256,
+    WEB
+  ),
+  stringVar(
+    'NEXT_PUBLIC_DROPBOX_APP_KEY',
+    'storage',
+    'Optional public Dropbox Chooser app key for importing files from Dropbox in the workbench file source menu. When unset, the Dropbox menu item is hidden.',
+    256,
+    WEB
+  ),
+  stringVar(
+    'NEXT_PUBLIC_ONEDRIVE_CLIENT_ID',
+    'storage',
+    'Optional public Microsoft application (client) ID for the OneDrive File Picker in the workbench file source menu. When unset, the OneDrive menu item is hidden.',
+    256,
+    WEB
+  ),
 
   // ---- queue ------------------------------------------------------------------------------------------
   {

@@ -497,7 +497,9 @@
       "acceptTerms": "I accept the <link>terms of service</link>.",
       "signIn": "Sign In",
       "createAccount": "Create Account",
-      "forgotPassword": "Forgot password?"
+      "forgotPassword": "Forgot password?",
+      "github": "Continue with GitHub",
+      "passkey": "Sign in with a passkey"
     },
     "twoFactor": {
       "heading": "Two-factor authentication",
@@ -518,7 +520,10 @@
       "account_linking_required": "An account with this email already exists. Sign in with your password first to link Google.",
       "terms_required": "To create an account with Google, open Sign up and accept the terms of service first.",
       "terms_outdated": "The terms of service changed after this page was opened. Reload the page, then accept them again.",
-      "generic": "Authentication failed. Please try signing in again."
+      "generic": "Authentication failed. Please try signing in again.",
+      "oauth_unavailable": "This sign-in provider is not available on this server. Sign in with your email instead.",
+      "account_suspended": "This account is currently suspended.",
+      "disposable_email": "Temporary email addresses cannot be used. Use an account with your own email address."
     },
     "messages": {
       "googleFailed": "Could not start Google sign-in. Try again.",
@@ -529,7 +534,11 @@
       "signedIn": "Signed in. Redirecting...",
       "connection": "The connection dropped. Try again.",
       "twoFactorCodeRequired": "Enter the 6-digit code from your authenticator app.",
-      "twoFactorFailed": "Could not verify the code. Try again."
+      "twoFactorFailed": "Could not verify the code. Try again.",
+      "githubFailed": "Could not start GitHub sign-in. Try again.",
+      "githubNetwork": "The connection dropped and GitHub sign-in did not start. Try again.",
+      "passkeyFailed": "Passkey sign-in failed. Try again or sign in with your password.",
+      "passkeyCancelled": "Passkey sign-in was cancelled."
     },
     "forgot": {
       "heading": "Reset your password",
@@ -1216,7 +1225,8 @@
         "saved": "Your password was updated.",
         "missing": "Enter your current password and a new password.",
         "tooShort": "Use at least 8 characters for the new password.",
-        "mismatch": "The new passwords do not match."
+        "mismatch": "The new passwords do not match.",
+        "githubOauthNotice": "This account signs in through GitHub. Password settings are managed in your GitHub account."
       },
       "email": {
         "heading": "Email address",
@@ -1263,6 +1273,34 @@
         "confirming": "Deleting…",
         "cancel": "Cancel",
         "draining": "Active conversions were stopped. Select Permanently delete account again in a few seconds."
+      },
+      "passkeys": {
+        "heading": "Passkeys",
+        "intro": "Sign in with your device screen lock or a hardware security key without typing a password.",
+        "loading": "Loading passkeys…",
+        "empty": "No passkeys registered yet.",
+        "createdOn": "Added {date}",
+        "lastUsedOn": "Last used {date}",
+        "neverUsed": "Never used",
+        "labelField": "Passkey label (optional)",
+        "labelPlaceholder": "Work laptop or hardware key",
+        "addButton": "Add passkey",
+        "adding": "Registering passkey…",
+        "remove": "Remove",
+        "removing": "Removing…",
+        "removeAriaLabel": "Remove passkey {label}",
+        "addedSaved": "Passkey added to your account.",
+        "removedSaved": "Passkey removed from your account.",
+        "cannotRemoveSoleMethod": "You cannot remove your only sign-in method. Add another passkey first.",
+        "verifyEmailRequired": "Confirm your email address before adding a passkey.",
+        "limitReached": "You have reached the maximum number of passkeys for this account.",
+        "duplicate": "This passkey is already registered.",
+        "cancelled": "Passkey registration was cancelled.",
+        "notFound": "This passkey was already removed.",
+        "loadFailed": "Could not load your passkeys. Reload the page and try again.",
+        "registerFailed": "Could not register the passkey. Try again.",
+        "removeFailed": "Could not remove the passkey. Try again.",
+        "unsupported": "This browser does not support registering passkeys."
       }
     },
     "guide": {
@@ -1694,7 +1732,18 @@
       "fromCloudStorage": "From Cloud Storage",
       "autoDeleted": "Files deleted automatically",
       "paidCredits": "Credits from your package or subscription",
-      "dailyCredits": "{count, plural, one {# credit} other {# credits}} a day"
+      "dailyCredits": "{count, plural, one {# credit} other {# credits}} a day",
+      "fromGoogleDrive": "From Google Drive",
+      "fromDropbox": "From Dropbox",
+      "fromOneDrive": "From OneDrive",
+      "importingFromCloud": "Importing…",
+      "cloudPickerErrors": {
+        "fileTooLarge": "Selected file is larger than the {size} import limit.",
+        "unsupportedType": "Export this cloud document to a standard file before importing.",
+        "sdkLoadFailed": "Could not load the cloud file picker. Check your connection or browser settings.",
+        "downloadFailed": "Could not import the selected cloud file. Try again.",
+        "dismiss": "Dismiss message"
+      }
     }
   },
   "home": {
