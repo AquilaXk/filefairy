@@ -30,7 +30,7 @@ import { loadPdfLibDocument } from '../conversions/pdf-lib-load';
 import { PDF_LIB_OBJECTS_PER_TICK } from '../conversions/pdf-access';
 import { rgb, StandardFonts } from 'pdf-lib';
 import { captureUrlProblem } from '../jobs/capture-url';
-import { websiteCaptureEnabled } from './capture-enabled';
+import { websiteCaptureEnabled } from './capture-flag';
 import { createLogger } from '../logger';
 
 const log = createLogger('capture/website-capture');
@@ -575,6 +575,12 @@ export async function renderHtmlToPdfWithChromium(request: OfflineHtmlPdfRequest
         throw new PayloadLimitError('The HTML document exceeded Chromium output or memory limits.');
       }
       if (error instanceof SandboxedProcessError) {
+        if (
+          error.signal === 'SIGXFSZ' ||
+          /File too large|File size limit exceeded|EFBIG|Errno 27/i.test(error.stderr ?? '')
+        ) {
+          throw new PayloadLimitError('The HTML document exceeded Chromium output size limits.');
+        }
         throw new ConversionFailedError('Chromium stopped before it finished rendering the HTML to PDF.');
       }
       throw error;

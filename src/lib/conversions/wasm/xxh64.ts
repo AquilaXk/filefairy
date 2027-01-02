@@ -164,11 +164,7 @@ interface Xxh64Instance {
 let instance: Xxh64Instance | null | undefined;
 
 function isXxh64Exports(exports: WebAssembly.Exports): exports is WebAssembly.Exports & Xxh64Exports {
-  return (
-    typeof exports.init === 'function' &&
-    typeof exports.update === 'function' &&
-    typeof exports.finish === 'function'
-  );
+  return typeof exports.stripes === 'function' && typeof exports.finish === 'function';
 }
 
 /** The shared kernel instance, or null when this runtime has no WebAssembly (decided once). */
