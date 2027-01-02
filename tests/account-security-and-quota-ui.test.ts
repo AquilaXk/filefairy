@@ -282,7 +282,7 @@ describe('QuotaExhaustedActions on QueueItemRow', () => {
     await setBillingSaleState(false, null);
   });
 
-  it('offers sign-in and hides pricing links when billing is disabled, and surfaces credit plan links once paid plans are on sale', async () => {
+  it('offers sign-in for anonymous callers and never renders /pricing links even if paidPlansOnSale is set', async () => {
     await setBillingSaleState(false, null);
     setViewerPlan('anonymous');
     mount(
@@ -315,12 +315,12 @@ describe('QuotaExhaustedActions on QueueItemRow', () => {
     );
 
     const hrefs = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
-    expect(hrefs).toEqual(['/auth', '/pricing']);
+    expect(hrefs).toEqual(['/auth']);
     expect(container.textContent).toContain('로그인');
-    expect(container.textContent).toContain('크레딧 충전하기');
+    expect(container.textContent).not.toContain('크레딧 충전하기');
   });
 
-  it('offers only plans link to signed-in free accounts when billing is enabled, and hides links when billing is off or non-quota errors occur', async () => {
+  it('hides action links for signed-in accounts and non-quota errors', async () => {
     await setBillingSaleState(false, { id: 'usr-free', tier: 'free' });
     setViewerPlan('free');
     mount(
@@ -349,7 +349,7 @@ describe('QuotaExhaustedActions on QueueItemRow', () => {
       }),
       'en'
     );
-    expect(Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['/pricing']);
+    expect(container.querySelectorAll('a')).toHaveLength(0);
 
     act(() => {
       root?.unmount();
@@ -398,6 +398,7 @@ describe('Typography weight hierarchy and Korean contact register', () => {
       expect(tab.className).not.toContain('font-semibold');
     }
     expect(container.innerHTML).not.toContain('font-extrabold');
+    expect(container.textContent).not.toContain('무료 요금제');
   });
 
   it('renders /ko/contact copy in declarative 합니다체 without ~요 endings or 팀 mentions', () => {

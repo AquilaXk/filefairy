@@ -54,7 +54,7 @@
       "sandbox": {
         "nav": "Sandbox",
         "title": "Sandbox",
-        "lead": "Verwalte Test-Dateihashes für kostenlose Sandbox-Konvertierungen."
+        "lead": "Verwalte Test-Dateihashes für Sandbox-Konvertierungen."
       },
       "webhooks": {
         "nav": "Webhooks",
@@ -89,7 +89,7 @@
       "usage": {
         "nav": "Nutzung",
         "title": "Nutzung",
-        "lead": "Prüfe, wie viele Konvertierungen heute noch verfügbar sind."
+        "lead": "Prüfe den Kontonutzungsstatus und die aktiven Limits."
       },
       "errors": {
         "nav": "Fehler",
@@ -105,7 +105,7 @@
         "scopes": "Berechtigungen",
         "errors": "Fehler",
         "limits": "Limits",
-        "daily-allowance": "Credits",
+        "daily-allowance": "Kostenlose Nutzung",
         "request-rate": "Anfragerate",
         "concurrent-conversions": "Gleichzeitige Konvertierungen",
         "file-size": "Dateigröße"
@@ -148,7 +148,7 @@
         "success": "Kompatibilitätsfeld (immer false).",
         "error": "Kompatibilitäts-Fehlermeldung mit dem Inhalt von detail."
       },
-      "errors2": "Das Feld <code>type</code> benennt die Ursache; einige Ursachen ergänzen eigene Felder wie <code>dailyLimit</code> und <code>remaining</code> bei aufgebrauchtem Kontingent. Einzelne Routen wie <downloads>Downloads</downloads> und <usage>Nutzung</usage> antworten stattdessen mit JSON, <code>success</code> gleich false und einem Feld <code>error</code>. Bedeutung der Statuscodes:",
+      "errors2": "Das Feld <code>type</code> benennt die Ursache; einige Ursachen ergänzen eigene Felder wie <code>limit</code> bei Raten- oder Parallelitätslimits. Einzelne Routen wie <downloads>Downloads</downloads> und <usage>Nutzung</usage> antworten stattdessen mit JSON, <code>success</code> gleich false und einem Feld <code>error</code>. Bedeutung der Statuscodes:",
       "statuses": {
         "400": "Die Anfrage ist fehlerhaft: ein fehlendes Feld, ein unbekanntes Format oder eine nicht angebotene Konvertierung.",
         "401": "Kein API-Schlüssel oder ein unbekannter, abgelaufener oder gelöschter Schlüssel.",
@@ -158,16 +158,16 @@
         "413": "Die Datei oder Anfrage überschreitet ein Limit; detail nennt das Limit.",
         "415": "Der Inhaltstyp des Bodys wird von diesem Endpunkt nicht angenommen.",
         "422": "Die Anfrage ist syntaktisch gültig, aber nicht ausführbar: ein geschütztes Dokument, eine Datei mit abweichendem Inhalt oder ein erneut genutzter <code>Idempotency-Key</code>.",
-        "429": "Das Tageskontingent ist aufgebraucht, der Schlüssel überschritt seine Anfragerate oder zu viele Konvertierungen laufen gleichzeitig. Siehe <code>Retry-After</code>.",
-        "500": "Die Konvertierung ist auf dem Server fehlgeschlagen. Es werden keine Credits berechnet.",
+        "429": "Der Schlüssel überschritt seine Anfragerate oder zu viele Konvertierungen laufen gleichzeitig. Siehe <code>Retry-After</code>.",
+        "500": "Die Konvertierung ist auf dem Server fehlgeschlagen.",
         "503": "Die Konvertierung benötigt eine Engine, die auf diesem Server nicht verfügbar ist.",
         "504": "Die Konvertierung überschritt das Zeitlimit. Sende sie stattdessen als Auftrag."
       },
-      "limits": "Credits und gleichzeitige Konvertierungen gelten pro Konto über alle Schlüssel hinweg; die Anfragerate gilt pro Schlüssel.",
-      "dailyAllowance1": "Konvertierungen verbrauchen Credits. Die meisten kosten {general, plural, one {# Credit} other {# Credits}}, Office- und iWork-Dokumente zu PDF kosten {office, plural, one {# Credit} other {# Credits}} und PDF zu Office-Dokumenten kostet {pdfToOffice, plural, one {# Credit} other {# Credits}}; jede angefangene Verarbeitungsminute nach der ersten kostet 1 zusätzlichen Credit. Ein Konto im kostenlosen Tarif erhält täglich {daily} Server-Credits; der Zähler startet um Mitternacht UTC neu. Ein Paket fügt zeitlich unbegrenzte Credits hinzu und ein Abonnement füllt jeden Abrechnungszeitraum Credits auf; Abonnement-Credits werden zuerst verbraucht. Berechnet werden nur abgeschlossene Konvertierungen: abgelehnte, fehlgeschlagene oder stornierte bleiben kostenlos.",
-      "dailyAllowance2": "Jede Konvertierungsantwort enthält <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code> und <code>RateLimit-Reset</code> (Sekunden bis zum Zurücksetzen der Perioden-Credits; Paket-Credits verfallen nicht). <code>RateLimit-Limit</code> und <code>RateLimit-Remaining</code> zählen Perioden- und Paket-Credits zusammen. Sind keine Credits übrig, antwortet der Server mit 429 und <code>Retry-After</code>. Der Endpunkt <usage>Nutzung</usage> liefert dieselben Werte.",
-      "requestRate": "Ein Schlüssel im kostenlosen Tarif sendet bis zu {burst} Anfragen als Spitze und danach {perSecond} pro Sekunde. Darüber hinaus antwortet die API mit 429 und <code>Retry-After</code>.",
-      "concurrentConversions": "Ein Konto im kostenlosen Tarif darf bis zu {concurrent} Konvertierungen gleichzeitig in der Warteschlange oder aktiv haben. Weitere Anfragen erhalten 429 mit <code>Retry-After</code> ohne Credit-Abzug.",
+      "limits": "Konvertierungen sind kostenlos und ohne Tageslimit. Die folgenden Sicherheitslimits halten den Dienst stabil: gleichzeitige Konvertierungen gelten pro Konto und Anfrageraten pro Schlüssel.",
+      "dailyAllowance1": "Alle Web- und API-Konvertierungen sind vollständig kostenlos und ohne tägliches oder monatliches Credit-Limit. Du kannst beliebig viele Dateien innerhalb der Sicherheitslimits für Rate, Parallelität und Dateigröße konvertieren.",
+      "dailyAllowance2": "Der Endpunkt <usage>Nutzung</usage> liefert den Kontonutzungsstatus einschließlich des unbegrenzten Freimodus-Flags. Nur Sicherheitslimits wie Schlüssel-Anfragerate und Parallelität antworten mit 429 und <code>Retry-After</code>.",
+      "requestRate": "Ein API-Schlüssel sendet bis zu {burst} Anfragen als Spitze und danach {perSecond} pro Sekunde. Darüber hinaus antwortet die API mit 429 und <code>Retry-After</code>.",
+      "concurrentConversions": "Ein Konto darf bis zu {concurrent} Konvertierungen gleichzeitig in der Warteschlange oder aktiv haben. Weitere Anfragen erhalten 429 mit <code>Retry-After</code>.",
       "fileSize1": "Eine einzelne Anfrage trägt höchstens {requestMax} an Datei und Formularfeldern. Dateien bis {fileMax} werden über <uploads>Uploads</uploads> in Teilen hochgeladen und per <jobs>Auftrag</jobs> konvertiert.",
       "fileSize2": "<code>POST /api/v1/convert</code> konvertiert Dateien bis {syncMax} direkt während der Anfrage; größere Dateien werden als Auftrag mit Antwort 202 eingereiht."
     },
@@ -460,7 +460,7 @@
       },
       "list-operations": {
         "title": "Operationen auflisten",
-        "lead": "Listet alle unterstützten DAG-Operationen mit öffentlichem Aufgabennamen, Kategorie, aktueller Verfügbarkeit und Credit-Regeln auf."
+        "lead": "Listet alle unterstützten DAG-Operationen mit öffentlichem Aufgabennamen, Kategorie und aktueller Verfügbarkeit auf."
       },
       "list-ocr-languages": {
         "title": "OCR-Sprachen auflisten",
@@ -471,8 +471,8 @@
         "lead": "Listet alle Einträge eines Archivs samt Größe und Verschlüsselungsstatus auf, ohne es zu entpacken."
       },
       "show-the-daily-allowance": {
-        "title": "Credits anzeigen",
-        "lead": "Liefert die im aktuellen Zeitraum verbrauchten Credits, Paket-Credits, verbleibende Credits und den nächsten Rücksetzzeitpunkt."
+        "title": "Kontonutzung anzeigen",
+        "lead": "Liefert den aktuellen Nutzungsstatus des Kontos und den unbegrenzten kostenlosen Status."
       }
     }
   },
@@ -569,7 +569,7 @@
       "intro": "Bestätige, dass diese Adresse dir gehört.",
       "submit": "E-Mail-Adresse bestätigen",
       "confirmedHeading": "E-Mail-Adresse bestätigt",
-      "confirmedText": "Du kannst jetzt deine kostenlosen Credits nutzen.",
+      "confirmedText": "Deine E-Mail-Adresse ist bestätigt.",
       "noToken": "Dieser Link ist unvollständig. Öffne den Link aus deiner E-Mail erneut.",
       "toSignIn": "Zur Anmeldung",
       "toDashboard": "Zum Dashboard"
@@ -722,7 +722,7 @@
       },
       "expiryNote": "Der Webhook <code>key.expiring_soon</code> wird 7 Tage vor Ablauf ausgelöst.",
       "sandboxLabel": "Sandbox-Testschlüssel",
-      "sandboxHint": "Führt Konvertierungen bis 5 MiB ohne Credit-Abzug aus, beschränkt auf registrierte Sandbox-Datei-Hashes.",
+      "sandboxHint": "Führt Testkonvertierungen bis 5 MiB aus, beschränkt auf registrierte Sandbox-Datei-Hashes.",
       "acceptTerms": "Ich akzeptiere die <link>Nutzungsbedingungen</link>.",
       "create": "API-Schlüssel erstellen",
       "cancel": "Abbrechen",
@@ -1139,7 +1139,15 @@
     },
     "usage": {
       "heading": "Nutzung und Limits",
-      "intro": "Dein Tarif, deine Credits und die Aufbewahrungsregeln.",
+      "intro": "Kontoübersicht, API-Schlüssel und Aufbewahrungsregeln.",
+      "conversions": "Konvertierungen",
+      "unlimited": "Unbegrenzt",
+      "unlimitedNote": "Kostenlose Konvertierungen bis {size} pro Datei ohne Tageslimit",
+      "emailStatus": "E-Mail-Status",
+      "emailVerified": "Bestätigt",
+      "emailVerifiedNote": "Deine Anmelde-E-Mail-Adresse ist bestätigt",
+      "emailPending": "Ausstehend",
+      "emailPendingNote": "Bestätige deine E-Mail-Adresse für Passkeys und Wiederherstellung",
       "tier": "Tarif: {tier}",
       "quota": "Credits heute",
       "quotaMonth": "Abonnement-Credits in diesem Zeitraum",
@@ -1153,7 +1161,7 @@
       "resetMonthly": "Abonnement-Credits werden bei Verlängerung zurückgesetzt",
       "workbench": {
         "heading": "Web-Konverter",
-        "free": "Kostenlose Konvertierungen im Browser",
+        "free": "Unbegrenzte kostenlose Konvertierungen im Browser und auf dem Server",
         "local": "Einige Formate werden im Browser konvertiert"
       },
       "api": {
@@ -1263,7 +1271,7 @@
       },
       "delete": {
         "heading": "Konto löschen",
-        "intro": "Die Löschung des Kontos ist dauerhaft und kann nicht rückgängig gemacht werden. Alle API-Schlüssel, Webhooks, gespeicherten Dateien und Nutzungsdaten werden sofort gelöscht und aktive Abonnements beendet.",
+        "intro": "Die Löschung des Kontos ist dauerhaft und kann nicht rückgängig gemacht werden. Alle API-Schlüssel, Webhooks, gespeicherten Dateien und Nutzungsdaten werden sofort gelöscht.",
         "open": "Konto löschen",
         "close": "Dialog zur Kontolöschung schließen",
         "passwordLabel": "Aktuelles Passwort",
@@ -1353,7 +1361,7 @@
       "signOutNetwork": "Die Verbindung wurde unterbrochen und du wurdest nicht abgemeldet. Versuche es erneut."
     },
     "emailNotice": {
-      "text": "Bestätige deine E-Mail-Adresse, um deine kostenlosen Credits zu nutzen.",
+      "text": "Bestätige deine E-Mail-Adresse, um die Kontoverifizierung abzuschließen.",
       "resend": "Link erneut senden",
       "sent": "Der Link ist unterwegs. Er gilt 24 Stunden.",
       "connection": "Die Verbindung wurde unterbrochen. Versuche es erneut."
@@ -1731,6 +1739,7 @@
       "fromUrl": "Über URL",
       "fromCloudStorage": "Aus Cloud-Speicher",
       "autoDeleted": "Dateien werden automatisch gelöscht",
+      "freeUnlimited": "Kostenlose unbegrenzte Konvertierungen",
       "paidCredits": "Credits aus deinem Paket oder Abonnement",
       "dailyCredits": "{count, plural, one {# Credit} other {# Credits}} pro Tag",
       "fromGoogleDrive": "Aus Google Drive",
@@ -2217,7 +2226,7 @@
   "plans": {
     "fileLimit": "Bis zu {size} pro Datei",
     "exactBytes": "{count, number} Bytes",
-    "tooLarge": "Die Dateigröße {size} überschreitet das Limit von {limit} für {plan, select, anonymous {anonyme Nutzung} free {den kostenlosen Tarif} other {einen kostenpflichtigen Tarif}}.",
+    "tooLarge": "Die Dateigröße {size} überschreitet das Limit von {limit} für {plan, select, anonymous {anonyme Nutzung} free {angemeldete Konten} other {angemeldete Konten}}.",
     "nextPlanAllows": "Ein kostenpflichtiger Tarif erlaubt Dateien bis {limit}.",
     "tier": {
       "free": "Kostenlos",

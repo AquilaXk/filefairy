@@ -434,8 +434,10 @@ describe('3. Legacy enterprise account tier normalizes safely across user store,
       'en'
     );
     const texts = Array.from(host.querySelectorAll('span, p')).map((el) => el.textContent?.trim());
-    expect(texts).toContain('Plan: Free');
-    expect(texts.find((text) => text?.includes('left today'))).toBe('1 credit left today');
+    expect(texts).toContain('Unlimited');
+    expect(texts).not.toContain('Plan: Free');
+    expect(texts.some((text) => text?.includes('enterprise'))).toBe(false);
+    expect(texts.some((text) => text?.includes('left today'))).toBe(false);
   });
 });
 
@@ -473,8 +475,8 @@ describe('4. UI/UX defects: RecentCharges translations, English plurals, ?tab=us
     expect(koHost.textContent).not.toContain('CAPTURE.WEBSITE');
   });
 
-  it('pluralizes English subscription & daily remaining credits correctly for 1 vs >1', () => {
-    const user: User = { id: 'u-p', email: 'p@example.com', name: 'P', tier: 'paid', provider: 'email', createdAt: 0, updatedAt: 0 };
+  it('renders free-mode unlimited conversions in AccountQuotaPanel without subscription or daily credit meters', () => {
+    const user: User = { id: 'u-p', email: 'p@example.com', name: 'P', tier: 'paid', provider: 'email', createdAt: 0, updatedAt: 0, emailVerified: true };
     const monthOneLeft: QuotaUsage = {
       tier: 'paid',
       period: 'month',
@@ -486,23 +488,11 @@ describe('4. UI/UX defects: RecentCharges translations, English plurals, ?tab=us
       promoCredits: 0,
     };
     const host = mountDom(createElement(AccountQuotaPanel, { user, quota: monthOneLeft, apiKeys: [], charges: [] }), 'en');
-    const remainingText = Array.from(host.querySelectorAll('p'))
-      .map((el) => el.textContent?.trim())
-      .find((text) => text?.includes('left this period'));
-    expect(remainingText).toBe('1 subscription credit left this period');
-
-    act(() => {
-      root?.unmount();
-      root = null;
-    });
-    const twoLeftHost = mountDom(
-      createElement(AccountQuotaPanel, { user, quota: { ...monthOneLeft, usedToday: 998, remaining: 2 }, apiKeys: [], charges: [] }),
-      'en'
-    );
-    const twoRemainingText = Array.from(twoLeftHost.querySelectorAll('p'))
-      .map((el) => el.textContent?.trim())
-      .find((text) => text?.includes('left this period'));
-    expect(twoRemainingText).toBe('2 subscription credits left this period');
+    const values = Array.from(host.querySelectorAll('.text-2xl.font-semibold')).map((el) => el.textContent?.trim());
+    expect(values).toEqual(['Unlimited', '0', 'Verified']);
+    expect(Array.from(host.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['/api-docs']);
+    expect(host.textContent).not.toContain('left this period');
+    expect(host.textContent).not.toContain('Credits today');
   });
 
   it('initializes useDashboardController activeTab from ?tab=usage and falls back to api for invalid tab values', async () => {

@@ -1,81 +1,13 @@
 import React, { useSyncExternalStore } from 'react';
-import { useFormatter, useTranslations } from '#intl';
-import { Clock, Plus } from 'lucide-react';
+import { useTranslations } from '#intl';
+import { Plus } from 'lucide-react';
 import type { ApiKey, ApiKeyScope, ChargeEntry, QuotaUsage } from '@/lib/api-keys/types';
 import { CreateApiKeyForm, GeneratedSecretBanner } from './ApiKeyCreateCard';
 import { EditApiKeyDialog, RotateApiKeyDialog, type ApiKeyEditPayload } from './ApiKeyDialogs';
 import { ApiKeysTable } from './ApiKeysTable';
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog';
 import { IntegrationGuide } from './IntegrationGuide';
-import { displayedUsage, type KeyExpiryOption } from './dashboard-types';
-
-function QuotaSummaryStrip({ quota }: Readonly<{ quota: QuotaUsage }>) {
-  const t = useTranslations('dashboard.quota');
-  const format = useFormatter();
-  const usedToday = displayedUsage(quota.usedToday, quota.dailyLimit);
-  const monthly = quota.period === 'month';
-  const pct = quota.dailyLimit > 0 ? (usedToday / quota.dailyLimit) * 100 : 0;
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-      <div className="border-t border-rule pt-5">
-        <div className="text-xs font-medium text-ink-3">
-          {t(monthly ? 'usedMonth' : 'used')}
-        </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl sm:text-3xl font-semibold tabular-nums text-accent-ink">
-            {format.number(usedToday)}
-          </span>
-          <span className="text-ink-3 text-sm">
-            {t('allowed', { limit: quota.dailyLimit })}
-          </span>
-        </div>
-        <div className="mt-3 w-full bg-rule rounded-full h-2 overflow-hidden">
-          <div
-            className="bg-accent h-2 rounded-full transition-all duration-300"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      </div>
-
-      <div className="border-t border-rule pt-5">
-        <div className="text-xs font-medium text-ink-3">
-          {t('remaining')}
-        </div>
-        <div className="mt-2 text-2xl sm:text-3xl font-semibold tabular-nums text-ink">
-          {format.number(quota.remaining)}{' '}
-          <span className="text-sm font-normal text-ink-3">{t('callsLeft')}</span>
-        </div>
-        <p className="mt-2 text-xs text-ink-3">
-          {t('remainingNote')}
-        </p>
-      </div>
-
-      <div className="border-t border-rule pt-5">
-        <div className="text-xs font-medium text-ink-3">
-          {t(monthly ? 'resetMonth' : 'reset')}
-        </div>
-        <div className="mt-2 flex items-center gap-2 text-xl font-semibold tabular-nums text-ink">
-          <Clock className="w-5 h-5 text-accent-ink" aria-hidden="true" />
-          <span>{monthly ? format.dateTime(new Date(quota.resetAt), { year: 'numeric', month: 'short', day: 'numeric' }) : '00:00 UTC'}</span>
-        </div>
-        <p className="mt-2 text-xs text-ink-3">
-          {t(monthly ? 'resetNoteMonth' : 'resetNote')}
-        </p>
-      </div>
-    </div>
-  );
-}
-
-/** The place of the usage block of an account whose address is not confirmed: it has no allowance of its own to show yet. */
-function QuotaUnavailableStrip() {
-  const t = useTranslations('dashboard.quota');
-  return (
-    <div className="border-t border-rule pt-5">
-      <div className="text-xs font-medium text-ink-3">{t('used')}</div>
-      <p className="mt-2 text-sm text-ink-2">{t('unavailable')}</p>
-    </div>
-  );
-}
+import type { KeyExpiryOption } from './dashboard-types';
 
 export interface ApiKeysPanelState {
   apiKeys: ApiKey[];
@@ -137,10 +69,9 @@ function useSiteOrigin(): string {
   return useSyncExternalStore(subscribeToNothing, () => window.location.origin, () => '');
 }
 
-export function ApiKeysPanel({ state, actions, quotaUnavailable = false }: Readonly<ApiKeysPanelProps>) {
+export function ApiKeysPanel({ state, actions }: Readonly<ApiKeysPanelProps>) {
   const {
     apiKeys,
-    quota,
     newKeyName,
     generatedSecret,
     generatedGraceExpiresAt,
@@ -172,8 +103,6 @@ export function ApiKeysPanel({ state, actions, quotaUnavailable = false }: Reado
       aria-labelledby="dashboard-tab-api"
       className="space-y-6"
     >
-      {quotaUnavailable ? <QuotaUnavailableStrip /> : quota && <QuotaSummaryStrip quota={quota} />}
-
       {generatedSecret && (
         <GeneratedSecretBanner
           secret={generatedSecret}

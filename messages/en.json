@@ -54,7 +54,7 @@
       "sandbox": {
         "nav": "Sandbox",
         "title": "Sandbox",
-        "lead": "Register test file hashes that sandbox API keys may convert without spending credits."
+        "lead": "Register test file hashes for isolated sandbox API key conversions."
       },
       "webhooks": {
         "nav": "Webhooks",
@@ -89,7 +89,7 @@
       "usage": {
         "nav": "Usage",
         "title": "Usage",
-        "lead": "Read how many conversions are left today."
+        "lead": "Check account usage status and active limits."
       },
       "errors": {
         "nav": "Errors",
@@ -105,7 +105,7 @@
         "scopes": "Scopes",
         "errors": "Errors",
         "limits": "Limits",
-        "daily-allowance": "Credits",
+        "daily-allowance": "Free usage",
         "request-rate": "Request rate",
         "concurrent-conversions": "Conversions at once",
         "file-size": "File size"
@@ -148,7 +148,7 @@
         "success": "Legacy compatibility flag (always false).",
         "error": "Legacy compatibility error message mirroring detail."
       },
-      "errors2": "The <code>type</code> names the cause, and some causes add fields of their own, such as <code>dailyLimit</code> and <code>remaining</code> for a used-up allowance. A few routes, <downloads>Downloads</downloads> and <usage>Usage</usage>, answer JSON with <code>success</code> set to false and an <code>error</code> sentence instead. The statuses mean:",
+      "errors2": "The <code>type</code> names the cause, and some causes add fields of their own, such as <code>limit</code> for rate or concurrency refusals. A few routes, <downloads>Downloads</downloads> and <usage>Usage</usage>, answer JSON with <code>success</code> set to false and an <code>error</code> sentence instead. The statuses mean:",
       "statuses": {
         "400": "The request is malformed: a missing field, an unknown format or a conversion between two formats that is not offered.",
         "401": "No API key, or a key that is unknown, expired or deleted.",
@@ -158,16 +158,16 @@
         "413": "The file or the request is over a limit; the detail names the limit.",
         "415": "The body is not of the type the endpoint takes.",
         "422": "The request is well formed but cannot be done: a protected document, a file whose content does not match its format, or an <code>Idempotency-Key</code> reused with another request.",
-        "429": "The daily allowance is used up, the key exceeded its request rate, or too many conversions are running. See <code>Retry-After</code>.",
-        "500": "The conversion failed on the server. Nothing is charged.",
+        "429": "The key exceeded its request rate, or too many conversions are running. See <code>Retry-After</code>.",
+        "500": "The conversion failed on the server.",
         "503": "The conversion needs an engine this server does not have.",
         "504": "The conversion ran past its time limit. Send it as a job instead."
       },
-      "limits": "The credits and the conversions at once count for the account, whichever key it uses; the request rate counts for each key.",
-      "dailyAllowance1": "Conversions cost credits. Most use {general, plural, one {# credit} other {# credits}}, Office and iWork documents to PDF use {office, plural, one {# credit} other {# credits}} and PDF to Office documents use {pdfToOffice, plural, one {# credit} other {# credits}}; every started minute of processing after the first adds 1 credit. An account on the free plan has {daily} credits a day on the server; the count starts again at midnight UTC. A package adds credits that never expire, and a subscription adds credits every billing period; subscription credits are used first. Only a conversion that finishes is charged: a refused, failed or cancelled conversion is not.",
-      "dailyAllowance2": "Each conversion answer carries <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code> and <code>RateLimit-Reset</code> (the seconds until the window credits start again; package credits do not reset). <code>RateLimit-Limit</code> and <code>RateLimit-Remaining</code> count the credits of the period and the package credits together. When none is left, a conversion is answered 429 with <code>Retry-After</code>. The <usage>Usage</usage> endpoint reads the same numbers.",
-      "requestRate": "A key on the free plan sends up to {burst} requests at once and {perSecond} a second after that. A request over that rate is answered 429 with <code>Retry-After</code>.",
-      "concurrentConversions": "An account on the free plan has up to {concurrent} conversions queued or running at once. Another one is answered 429 with <code>Retry-After</code> and takes nothing from the allowance.",
+      "limits": "Conversions are free with no daily cap. Safety limits below keep the service stable: concurrent conversions count per account across all keys, and request rates count per key.",
+      "dailyAllowance1": "All web and API conversions are completely free with no daily or monthly credit limit. You can convert as many files as you need within the active rate, concurrency, and file size safety bounds.",
+      "dailyAllowance2": "The <usage>Usage</usage> endpoint reports account usage status, including the unlimited free-mode flag. Only safety limits such as per-key burst rate and concurrent conversion caps return 429 with <code>Retry-After</code>.",
+      "requestRate": "An API key sends up to {burst} requests in a burst and {perSecond} a second after that. A request over that rate is answered 429 with <code>Retry-After</code>.",
+      "concurrentConversions": "An account can have up to {concurrent} conversions queued or running at once. Another request over that cap is answered 429 with <code>Retry-After</code>.",
       "fileSize1": "One request carries at most {requestMax} of file and form fields. A file up to {fileMax} is uploaded in parts through <uploads>Uploads</uploads> and converted by a <jobs>job</jobs>.",
       "fileSize2": "<code>POST /api/v1/convert</code> converts a file of up to {syncMax} while the request waits; a larger file is queued as a job and answered 202."
     },
@@ -460,7 +460,7 @@
       },
       "list-operations": {
         "title": "List operations",
-        "lead": "Lists every supported DAG operation with its public task name, category, runtime availability, and credit rules."
+        "lead": "Lists every supported DAG operation with its public task name, category, and runtime availability."
       },
       "list-ocr-languages": {
         "title": "List OCR languages",
@@ -471,8 +471,8 @@
         "lead": "Lists the entries of an archive with their sizes and whether they are encrypted, without unpacking it."
       },
       "show-the-daily-allowance": {
-        "title": "Show the credits",
-        "lead": "Answers with the credits the account has used in its current period, the package credits, how many credits are left and when the period starts again."
+        "title": "Show account usage",
+        "lead": "Returns the account's current usage status and unlimited free-mode state."
       }
     }
   },
@@ -569,7 +569,7 @@
       "intro": "Confirm that this address is yours.",
       "submit": "Confirm email address",
       "confirmedHeading": "Email address confirmed",
-      "confirmedText": "You can now use your free credits.",
+      "confirmedText": "Your email address is verified.",
       "noToken": "This link is incomplete. Open the link in your mail again.",
       "toSignIn": "Go to sign in",
       "toDashboard": "Go to the dashboard"
@@ -722,7 +722,7 @@
       },
       "expiryNote": "A <code>key.expiring_soon</code> webhook fires 7 days before expiration.",
       "sandboxLabel": "Sandbox test key",
-      "sandboxHint": "Runs conversions up to 5 MiB without deducting credits, restricted to registered sandbox file hashes.",
+      "sandboxHint": "Runs test conversions up to 5 MiB, restricted to registered sandbox file hashes.",
       "acceptTerms": "I accept the <link>terms of service</link>.",
       "create": "Create API Key",
       "cancel": "Cancel",
@@ -1139,7 +1139,15 @@
     },
     "usage": {
       "heading": "Usage and limits",
-      "intro": "Your plan, your credits, and the retention rules.",
+      "intro": "Your account summary, API keys, and file retention rules.",
+      "conversions": "Conversions",
+      "unlimited": "Unlimited",
+      "unlimitedNote": "Free conversions up to {size} per file with no daily cap",
+      "emailStatus": "Email status",
+      "emailVerified": "Verified",
+      "emailVerifiedNote": "Your sign-in email address is confirmed",
+      "emailPending": "Pending",
+      "emailPendingNote": "Confirm your email address to enable passkeys and recovery",
       "tier": "Plan: {tier}",
       "quota": "Credits today",
       "quotaMonth": "Subscription credits this period",
@@ -1153,7 +1161,7 @@
       "resetMonthly": "Subscription credits reset when your subscription renews",
       "workbench": {
         "heading": "Web converter",
-        "free": "Free conversions in your browser",
+        "free": "Unlimited free conversions in the browser and on the server",
         "local": "Some formats are converted in your browser"
       },
       "api": {
@@ -1263,7 +1271,7 @@
       },
       "delete": {
         "heading": "Delete account",
-        "intro": "Account deletion is permanent and cannot be undone. All API keys, webhooks, retained files and usage records are erased immediately, and any active subscription is canceled.",
+        "intro": "Account deletion is permanent and cannot be undone. All API keys, webhooks, retained files and usage records are erased immediately.",
         "open": "Delete account",
         "close": "Close delete account dialog",
         "passwordLabel": "Current password",
@@ -1353,7 +1361,7 @@
       "signOutNetwork": "The connection dropped and you were not signed out. Try again."
     },
     "emailNotice": {
-      "text": "Confirm your email address to use your free credits.",
+      "text": "Confirm your email address to complete account verification.",
       "resend": "Send the link again",
       "sent": "The link is on its way. It works for 24 hours.",
       "connection": "The connection dropped. Try again."
@@ -1731,6 +1739,7 @@
       "fromUrl": "From URL",
       "fromCloudStorage": "From Cloud Storage",
       "autoDeleted": "Files deleted automatically",
+      "freeUnlimited": "Free unlimited conversions",
       "paidCredits": "Credits from your package or subscription",
       "dailyCredits": "{count, plural, one {# credit} other {# credits}} a day",
       "fromGoogleDrive": "From Google Drive",
@@ -2217,7 +2226,7 @@
   "plans": {
     "fileLimit": "Up to {size} per file",
     "exactBytes": "{count, number} bytes",
-    "tooLarge": "File size {size} exceeds the {limit} limit for {plan, select, anonymous {anonymous use} free {the free plan} other {a paid plan}}.",
+    "tooLarge": "File size {size} exceeds the {limit} limit for {plan, select, anonymous {anonymous use} free {signed-in accounts} other {signed-in accounts}}.",
     "nextPlanAllows": "A paid plan allows files up to {limit}.",
     "tier": {
       "free": "Free",

@@ -15,12 +15,13 @@ import { attrOf, renderDom, select, visibleText } from './helpers/rendered-dom';
 
 const shownPlan = vi.hoisted(() => ({ current: 'anonymous' as Plan }));
 const shownAccount = vi.hoisted(() => ({ current: null as { name: string; tier: string } | null }));
+const shownPaidOnSale = vi.hoisted(() => ({ current: false }));
 
 vi.mock('../src/hooks/useViewerPlan', () => ({
   useViewerPlan: () => shownPlan.current,
   useViewerAccount: () => shownAccount.current,
   useRefreshViewerPlan: () => undefined,
-  usePaidPlansOnSale: () => false,
+  usePaidPlansOnSale: () => shownPaidOnSale.current,
 }));
 
 import HeroDropzoneCard from '../src/components/workbench/HeroDropzoneCard';
@@ -43,6 +44,7 @@ function sessionAnswer(status: number, body: unknown): Response {
 beforeEach(() => {
   shownPlan.current = 'anonymous';
   shownAccount.current = null;
+  shownPaidOnSale.current = false;
   setViewerPlan('anonymous');
 });
 
@@ -131,16 +133,22 @@ describe('the signed-in person of the viewer', () => {
     unsubscribe();
   });
 
-  it('is named by the header from the store, without a request of its own', () => {
+  it('is named by the header from the store without a tier badge when pricing is suspended, and shows the badge only when paid plans are on sale', () => {
     const fetchMock = vi.fn(async () => sessionAnswer(401, { success: false }));
     vi.stubGlobal('fetch', fetchMock);
     shownAccount.current = { name: 'Ada Lovelace', tier: 'paid' };
 
     const signedIn = visibleText(renderDom(createElement(UserNav, {})));
     expect(signedIn).toContain('Ada');
-    expect(signedIn).toContain('Paid');
+    expect(signedIn).not.toContain('Paid');
     expect(signedIn).not.toContain('Log in');
 
+    shownPaidOnSale.current = true;
+    const withPricing = visibleText(renderDom(createElement(UserNav, {})));
+    expect(withPricing).toContain('Ada');
+    expect(withPricing).toContain('Paid');
+
+    shownPaidOnSale.current = false;
     shownAccount.current = null;
     const visitor = visibleText(renderDom(createElement(UserNav, { mobile: true })));
     expect(visitor).toContain('Log in');
@@ -149,9 +157,8 @@ describe('the signed-in person of the viewer', () => {
   });
 });
 
-describe('the drop zone states the limit of the plan', () => {
+describe('the drop zone states free unlimited conversions and the file limit', () => {
   const noop = () => undefined;
-  /** The card as a page renders it, with the anonymous allowance the server read (an operator set it to 7). */
   const dropzoneText = () =>
     visibleText(
       renderDom(
@@ -167,15 +174,13 @@ describe('the drop zone states the limit of the plan', () => {
       )
     );
 
-  // The copy is written out by hand, as the viewer reads it: an oracle independent of src/lib/plan-limits.ts.
-  it.each([
-    ['anonymous', 'Up to 1 GB per file · 7 credits a day · Files deleted automatically'],
-    ['free', 'Up to 1 GB per file · 10 credits a day · Files deleted automatically'],
-    ['paid', 'Up to 10 GB per file · Credits from your package or subscription · Files deleted automatically'],
-  ] as const)('shows "%s" viewers "%s", the allowance of their own plan', (plan, copy) => {
+  it.each(['anonymous', 'free', 'paid'] as const)('shows "%s" viewers free unlimited copy with their file size cap and no daily credit cap', (plan) => {
     shownPlan.current = plan;
+    const limitGb = PLAN_MAX_FILE_BYTES[plan] / GIB;
     const text = dropzoneText();
-    expect(text).toContain(copy);
+    expect(text).toContain(`Up to ${limitGb} GB per file · Free unlimited conversions · Files deleted automatically`);
+    expect(text).not.toContain('credits a day');
+    expect(text).not.toContain('package or subscription');
     expect(text).not.toMatch(/(?<!Up to )2 GB|100 MB|OPFS/);
   });
 });
@@ -212,8 +217,8 @@ describe('a file over the limit', () => {
 
   it.each([
     ['anonymous', GIB + 1, 'File size 1,073,741,825 bytes exceeds the 1 GB limit for anonymous use.'],
-    ['free', 3 * GIB, 'File size 3 GB exceeds the 1 GB limit for the free plan.'],
-    ['paid', 11 * GIB, 'File size 11 GB exceeds the 10 GB limit for a paid plan.'],
+    ['free', PLAN_MAX_FILE_BYTES.free + 2 * GIB, `File size ${PLAN_MAX_FILE_BYTES.free / GIB + 2} GB exceeds the ${PLAN_MAX_FILE_BYTES.free / GIB} GB limit for signed-in accounts.`],
+    ['paid', PLAN_MAX_FILE_BYTES.paid + GIB, `File size ${PLAN_MAX_FILE_BYTES.paid / GIB + 1} GB exceeds the ${PLAN_MAX_FILE_BYTES.paid / GIB} GB limit for signed-in accounts.`],
   ] as const)('shows the %s viewer the size and the limit on the row and offers no plan', (plan, size, message) => {
     shownPlan.current = plan;
     const dom = rowFor(size);
@@ -249,7 +254,7 @@ describe('a file over the limit', () => {
   it('is ready at the limit itself and refused one byte past it', () => {
     shownPlan.current = 'paid';
     expect(alertOf(rowFor(PLAN_MAX_FILE_BYTES.paid))).toBeNull();
-    expect(alertOf(rowFor(PLAN_MAX_FILE_BYTES.paid + 1))).toBe('File size 10,737,418,241 bytes exceeds the 10 GB limit for a paid plan.');
+    expect(alertOf(rowFor(PLAN_MAX_FILE_BYTES.paid + 1))).toBe('File size 10,737,418,241 bytes exceeds the 10 GB limit for signed-in accounts.');
   });
 
   it('lets the viewer cancel a file on its way to the server and names the step', () => {

@@ -53,8 +53,11 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
     expect(urls.has('https://convert.aquilaxk.site/es/pdf-to-jpg')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/de/pdf-to-jpg')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/fr/pdf-to-jpg')).toBe(true);
-    expect(urls.has('https://convert.aquilaxk.site/pricing')).toBe(true);
-    expect(urls.has('https://convert.aquilaxk.site/ko/pricing')).toBe(true);
+    expect(urls.has('https://convert.aquilaxk.site/pricing')).toBe(false);
+    expect(urls.has('https://convert.aquilaxk.site/ko/pricing')).toBe(false);
+    expect(urls.has('https://convert.aquilaxk.site/es/pricing')).toBe(false);
+    expect(urls.has('https://convert.aquilaxk.site/de/pricing')).toBe(false);
+    expect(urls.has('https://convert.aquilaxk.site/fr/pricing')).toBe(false);
     expect(urls.has('https://convert.aquilaxk.site/api-docs')).toBe(true);
     expect(urls.has('https://convert.aquilaxk.site/terms')).toBe(true);
     for (const captureSlug of ['save-website-as-pdf', 'website-png-screenshot', 'website-jpg-screenshot']) {

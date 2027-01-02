@@ -3,7 +3,7 @@
 import React from 'react';
 import { useTranslations } from '#intl';
 import { Link } from '@/i18n/navigation';
-import { useViewerAccount } from '@/hooks/useViewerPlan';
+import { usePaidPlansOnSale, useViewerAccount } from '@/hooks/useViewerPlan';
 import type { SessionUser } from '@/lib/viewer-plan';
 import { useTierLabel } from './i18n/format';
 
@@ -17,6 +17,7 @@ export default function UserNav({ mobile = false, onItemClick, initialUser }: Re
   const t = useTranslations('userNav');
   const tierLabel = useTierLabel();
   const user = useViewerAccount(initialUser);
+  const paidPlansOnSale = usePaidPlansOnSale();
 
   if (mobile) {
     if (user) {
@@ -27,9 +28,11 @@ export default function UserNav({ mobile = false, onItemClick, initialUser }: Re
               {user.name.charAt(0).toUpperCase()}
             </div>
             <span className="text-sm font-medium text-ink truncate">{user.name}</span>
-            <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-xs bg-accent-soft text-accent-ink shrink-0">
-              {tierLabel(user.tier)}
-            </span>
+            {paidPlansOnSale && (
+              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-xs bg-accent-soft text-accent-ink shrink-0">
+                {tierLabel(user.tier)}
+              </span>
+            )}
           </div>
           <Link
             href="/dashboard"
@@ -72,9 +75,11 @@ export default function UserNav({ mobile = false, onItemClick, initialUser }: Re
           {user.name.charAt(0).toUpperCase()}
         </div>
         <span>{user.name.split(' ')[0]}</span>
-        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-xs bg-sunken text-ink-2">
-          {tierLabel(user.tier)}
-        </span>
+        {paidPlansOnSale && (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-xs bg-sunken text-ink-2">
+            {tierLabel(user.tier)}
+          </span>
+        )}
       </Link>
     );
   }

@@ -104,29 +104,33 @@ describe('the dashboard reads again when the data may have changed', () => {
   });
 });
 
-describe('the reset time of the usage tab', () => {
-  const RESET_AT = Date.UTC(2026, 10, 9);
-  const panel = (timeZone: string) =>
-    renderToString(
+describe('the free-mode account summary of the usage tab', () => {
+  const panelDoc = (emailVerified: boolean) => {
+    const html = renderToString(
       inProvider(
-        timeZone,
+        'UTC',
         createElement(AccountQuotaPanel, {
-          user: { id: 'u1', email: 'a@b.test', name: 'A', tier: 'free', provider: 'email', createdAt: 0 } as never,
-          quota: { tier: 'free', period: 'day' as const, dailyLimit: 10, usedToday: 0, remaining: 10, resetAt: RESET_AT , packageCredits: 0, promoCredits: 0},
+          user: { id: 'u1', email: 'a@b.test', name: 'A', tier: 'free', provider: 'email', createdAt: 0, emailVerified } as never,
           apiKeys: [],
-          charges: [],
         })
       )
     );
+    return new DOMParser().parseFromString(html, 'text/html');
+  };
 
-  it('shows 00:00 UTC as 9:00 AM in Seoul, with the zone named', () => {
-    const html = panel('Asia/Seoul');
-    expect(html).toMatch(/\b9:00\b[^<]*GMT\+9/);
-    expect(html).not.toContain('12:00 AM');
+  it('shows unlimited free conversions and verified email status without credit reset timers', () => {
+    const doc = panelDoc(true);
+    const values = [...doc.querySelectorAll('.text-2xl.font-semibold')].map((el) => el.textContent?.trim());
+    expect(values).toEqual(['Unlimited', '0', 'Verified']);
+    expect([...doc.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['/api-docs']);
+    expect(doc.body.textContent).not.toContain('00:00 UTC');
+    expect(doc.body.textContent).not.toContain('Credits today');
   });
 
-  it('shows the same moment as midnight in UTC', () => {
-    expect(panel('UTC')).toMatch(/\b12:00 AM UTC\b/);
+  it('shows pending email status when emailVerified is false', () => {
+    const doc = panelDoc(false);
+    const values = [...doc.querySelectorAll('.text-2xl.font-semibold')].map((el) => el.textContent?.trim());
+    expect(values).toEqual(['Unlimited', '0', 'Pending']);
   });
 });
 

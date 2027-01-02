@@ -1,36 +1,27 @@
 import React from 'react';
-import { useFormatter, useTranslations } from '#intl';
-import { Check, Clock, Code2, Coins, Gift, Key, Shield } from 'lucide-react';
+import { useTranslations } from '#intl';
+import { Check, Code2, Infinity as InfinityIcon, Key, MailCheck } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
-import { useTierLabel } from '../i18n/format';
+import { useFormatBytes } from '../i18n/format';
 import type { User } from '@/lib/auth/types';
 import type { ApiKey, ChargeEntry, QuotaUsage } from '@/lib/api-keys/types';
-import { FREE_DAILY_CREDITS } from '@/lib/plan-limits';
-import { SubscriptionPanel } from '../billing/SubscriptionPanel';
-import { displayedUsage } from './dashboard-types';
-import { RecentCharges } from './RecentCharges';
+import { maxFileBytes, planOfCaller } from '@/lib/plan-limits';
 
 interface AccountQuotaPanelProps {
   user: User;
-  quota: QuotaUsage | null;
   apiKeys: ApiKey[];
-  charges: ChargeEntry[];
-  /** True for an account whose address is not confirmed: its credits are shown once the address is. */
+  /** Kept optional for caller compatibility while credit billing is suspended. */
+  quota?: QuotaUsage | null;
+  charges?: ChargeEntry[];
   quotaUnavailable?: boolean;
 }
 
-export function AccountQuotaPanel({ user, quota, apiKeys, charges, quotaUnavailable = false }: Readonly<AccountQuotaPanelProps>) {
+export function AccountQuotaPanel({ user, apiKeys }: Readonly<AccountQuotaPanelProps>) {
   const t = useTranslations('dashboard.usage');
-  const tQuota = useTranslations('dashboard.quota');
-  const format = useFormatter();
-  const tierLabel = useTierLabel();
+  const formatBytes = useFormatBytes();
   const activeKeyCount = apiKeys.filter((key) => key.status === 'active').length;
-  const dailyLimit = quota?.dailyLimit ?? FREE_DAILY_CREDITS;
-  const usedToday = displayedUsage(quota?.usedToday ?? 0, dailyLimit);
-  const remaining = Math.max(0, dailyLimit - usedToday);
-  const packageCredits = quota?.packageCredits ?? 0;
-  const promoCredits = quota?.promoCredits ?? 0;
-  const monthly = quota?.period === 'month';
+  const maxFileSize = formatBytes(maxFileBytes(planOfCaller(user)));
+  const emailVerified = user.emailVerified !== false;
 
   return (
     <div
@@ -49,58 +40,20 @@ export function AccountQuotaPanel({ user, quota, apiKeys, charges, quotaUnavaila
               {t('intro')}
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm text-xs font-medium bg-accent-soft text-accent-ink border border-accent-edge self-start sm:self-auto">
-            <Shield className="w-3.5 h-3.5" />
-            {t('tier', { tier: tierLabel(user.tier) })}
-          </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="p-4 rounded-md border border-rule">
             <div className="text-xs font-medium text-ink-3">
-              {t(monthly ? 'quotaMonth' : 'quota')}
+              {t('conversions')}
             </div>
-            {quotaUnavailable ? (
-              <p className="mt-1.5 text-sm text-ink-2">{tQuota('unavailable')}</p>
-            ) : (
-              <>
-                <div className="mt-1.5 text-2xl font-semibold tabular-nums text-ink">
-                  {format.number(usedToday)} / {format.number(dailyLimit)}
-                </div>
-                <p className="mt-1 text-xs text-ink-2">
-                  {t(monthly ? 'remainingMonth' : 'remaining', { count: remaining })}
-                </p>
-              </>
-            )}
-          </div>
-
-          <div className="p-4 rounded-md border border-rule">
-            <div className="text-xs font-medium text-ink-3">
-              {t('package')}
-            </div>
-            <div className="mt-1.5 flex items-center gap-2 text-2xl font-semibold tabular-nums text-ink">
-              <Coins className="w-5 h-5 text-accent-ink" />
-              <span>{format.number(packageCredits)}</span>
+            <div className="mt-1.5 flex items-center gap-2 text-2xl font-semibold text-ink">
+              <InfinityIcon className="w-5 h-5 text-accent-ink shrink-0" aria-hidden="true" />
+              <span>{t('unlimited')}</span>
             </div>
             <p className="mt-1 text-xs text-ink-2">
-              {t('packageNote', { count: packageCredits })}
+              {t('unlimitedNote', { size: maxFileSize })}
             </p>
-            {promoCredits > 0 && (
-              <div className="mt-3 pt-3 border-t border-rule">
-                <div className="text-xs font-medium text-ink-3">
-                  {t('promo')}
-                </div>
-                <div className="mt-1 flex items-center gap-2 text-base font-semibold tabular-nums text-ink">
-                  <Gift className="w-4 h-4 text-accent-ink" />
-                  <span>{format.number(promoCredits)}</span>
-                </div>
-                <p className="mt-1 text-xs text-ink-2">
-                  {quota?.promoExpiresAt
-                    ? t('promoNote', { date: format.dateTime(new Date(quota.promoExpiresAt), { year: 'numeric', month: 'short', day: 'numeric' }) })
-                    : t('promoNoteOpen')}
-                </p>
-              </div>
-            )}
           </div>
 
           <div className="p-4 rounded-md border border-rule">
@@ -108,7 +61,7 @@ export function AccountQuotaPanel({ user, quota, apiKeys, charges, quotaUnavaila
               {t('activeKeys')}
             </div>
             <div className="mt-1.5 flex items-center gap-2 text-2xl font-semibold tabular-nums text-ink">
-              <Key className="w-5 h-5 text-accent-ink" />
+              <Key className="w-5 h-5 text-accent-ink shrink-0" aria-hidden="true" />
               <span>{activeKeyCount}</span>
             </div>
             <p className="mt-1 text-xs text-ink-2">
@@ -118,25 +71,17 @@ export function AccountQuotaPanel({ user, quota, apiKeys, charges, quotaUnavaila
 
           <div className="p-4 rounded-md border border-rule">
             <div className="text-xs font-medium text-ink-3">
-              {t('reset')}
+              {t('emailStatus')}
             </div>
-            <div className="mt-1.5 flex items-center gap-2 text-2xl font-semibold tabular-nums text-ink">
-              <Clock className="w-5 h-5 text-accent-ink" />
-              <span>{monthly && quota?.resetAt ? format.dateTime(new Date(quota.resetAt), { year: 'numeric', month: 'short', day: 'numeric' }) : '00:00 UTC'}</span>
+            <div className="mt-1.5 flex items-center gap-2 text-2xl font-semibold text-ink">
+              <MailCheck className="w-5 h-5 text-accent-ink shrink-0" aria-hidden="true" />
+              <span>{t(emailVerified ? 'emailVerified' : 'emailPending')}</span>
             </div>
             <p className="mt-1 text-xs text-ink-2">
-              {quota?.resetAt
-                ? t('nextReset', {
-                    date: format.dateTime(new Date(quota.resetAt), { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }),
-                  })
-                : t(monthly ? 'resetMonthly' : 'resetDaily')}
+              {t(emailVerified ? 'emailVerifiedNote' : 'emailPendingNote')}
             </p>
           </div>
         </div>
-
-        <SubscriptionPanel />
-
-        <RecentCharges charges={charges} />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
           <div className="p-5 rounded-md border border-rule space-y-2.5">
@@ -145,11 +90,11 @@ export function AccountQuotaPanel({ user, quota, apiKeys, charges, quotaUnavaila
             </h3>
             <ul className="space-y-2 text-xs sm:text-sm text-ink-2">
               <li className="flex items-start gap-2">
-                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{t('workbench.free')}</span>
               </li>
               <li className="flex items-start gap-2">
-                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{t('workbench.local')}</span>
               </li>
             </ul>
@@ -161,11 +106,11 @@ export function AccountQuotaPanel({ user, quota, apiKeys, charges, quotaUnavaila
             </h3>
             <ul className="space-y-2 text-xs sm:text-sm text-ink-2">
               <li className="flex items-start gap-2">
-                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{t.rich('api.scopes', { code: (chunks) => <code>{chunks}</code> })}</span>
               </li>
               <li className="flex items-start gap-2">
-                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{t('api.isolation')}</span>
               </li>
             </ul>
@@ -177,7 +122,7 @@ export function AccountQuotaPanel({ user, quota, apiKeys, charges, quotaUnavaila
             href="/api-docs"
             className="btn-primary min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-sm text-sm font-medium"
           >
-            <Code2 className="w-4 h-4" />
+            <Code2 className="w-4 h-4" aria-hidden="true" />
             <span>{t('reference')}</span>
           </Link>
         </div>

@@ -4,12 +4,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from '#intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useFileTooLargeMessage } from '../src/components/i18n/format';
+import { PLAN_MAX_FILE_BYTES } from '../src/lib/plan-limits';
 import { applySessionChange, getPaidPlansOnSale, refreshViewerPlan } from '../src/lib/viewer-plan';
 import { testMessages, type TestLocale } from './helpers/intl-messages';
 
-/** A message about a file over the limit learns that paid plans can be bought from the session answer; until then it names none. */
+/** File-too-large messages never append paid-plan upsell hints while pricing is suspended. */
 
 const GIB = 1024 ** 3;
+const FREE_LIMIT_GB = PLAN_MAX_FILE_BYTES.free / GIB;
 
 let root: Root | undefined;
 
@@ -20,7 +22,7 @@ function stubSession(paidPlansOnSale: boolean | undefined): void {
   );
 }
 
-function TooLarge({ sizeBytes = 3 * GIB }: Readonly<{ sizeBytes?: number }>) {
+function TooLarge({ sizeBytes = PLAN_MAX_FILE_BYTES.free + 2 * GIB }: Readonly<{ sizeBytes?: number }>) {
   const message = useFileTooLargeMessage();
   return createElement('p', null, message('free', sizeBytes));
 }
@@ -51,22 +53,16 @@ afterEach(async () => {
 });
 
 describe('a file over the limit, worded in the browser', () => {
-  it('names no other plan until the session says paid plans can be bought, then names the paid plan', async () => {
+  it('omits paid-plan upsell copy even if the session payload includes paidPlansOnSale', async () => {
     stubSession(undefined);
     const host = await mount(createElement(TooLarge));
-    expect(host.textContent).toBe('File size 3 GB exceeds the 1 GB limit for the free plan.');
+    expect(host.textContent).toBe(`File size ${FREE_LIMIT_GB + 2} GB exceeds the ${FREE_LIMIT_GB} GB limit for signed-in accounts.`);
 
     stubSession(true);
     await act(async () => refreshViewerPlan());
     expect(getPaidPlansOnSale()).toBe(true);
-    expect(host.textContent).toBe('File size 3 GB exceeds the 1 GB limit for the free plan. A paid plan allows files up to 10 GB.');
-  });
-
-  it('names the paid plan and its limit for any file over the free limit', async () => {
-    stubSession(true);
-    await act(async () => refreshViewerPlan());
-    const host = await mount(createElement(TooLarge, { sizeBytes: 1.5 * GIB }));
-    expect(host.textContent).toBe('File size 1.5 GB exceeds the 1 GB limit for the free plan. A paid plan allows files up to 10 GB.');
+    expect(host.textContent).toBe(`File size ${FREE_LIMIT_GB + 2} GB exceeds the ${FREE_LIMIT_GB} GB limit for signed-in accounts.`);
+    expect(host.textContent).not.toContain('paid plan');
   });
 
   it('keeps what it knew when the session cannot be read', async () => {

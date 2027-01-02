@@ -117,7 +117,6 @@ export const PRIMARY_LINKS = [
   { key: 'formats', href: { pathname: '/', hash: 'format-catalog' } },
   { key: 'apiDocs', href: '/api-docs' },
   { key: 'jobBuilder', href: '/job-builder' },
-  { key: 'pricing', href: '/pricing' },
   { key: 'dashboard', href: '/dashboard' },
 ] as const satisfies readonly SiteLink[];
 
@@ -153,7 +152,6 @@ export const FOOTER_COLUMNS = [
       { key: 'formats', href: { pathname: '/', hash: 'format-catalog' } },
       { key: 'apiDocs', href: '/api-docs' },
       { key: 'jobBuilder', href: '/job-builder' },
-      { key: 'pricing', href: '/pricing' },
       { key: 'status', href: '/status' },
     ],
   },
@@ -162,7 +160,6 @@ export const FOOTER_COLUMNS = [
     links: [
       { key: 'privacy', href: '/privacy' },
       { key: 'terms', href: '/terms' },
-      { key: 'refunds', href: '/terms' },
       { key: 'acceptableUse', href: '/acceptable-use' },
       { key: 'dpa', href: '/dpa' },
       { key: 'accessibility', href: '/accessibility' },

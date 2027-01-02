@@ -5,13 +5,12 @@ import { useTranslations } from '#intl';
 import { Download, Globe, Loader2, Sliders } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import { useViewerPlan, useViewerSessionSync } from '@/hooks/useViewerPlan';
+import { useViewerSessionSync } from '@/hooks/useViewerPlan';
 import { useWebsiteCaptureRun, type CompletedCapture } from '@/hooks/useWebsiteCaptureRun';
 import { useConversionFailureWording } from '@/components/i18n/error-wording';
 import { useFormatBytes } from '@/components/i18n/format';
 import { QuotaExhaustedActions } from '@/components/workbench/QuotaExhaustedActions';
 import type { ConversionFailure } from '@/lib/conversion-failure';
-import { FREE_DAILY_CREDITS } from '@/lib/plan-limits';
 import type { WebsiteCaptureOptions } from '@/lib/capture-options';
 import CaptureOptionsModal from './CaptureOptionsModal';
 
@@ -24,7 +23,7 @@ export interface WebsiteCapturePageViewProps {
   targetFormat: 'pdf' | 'png' | 'jpg';
   title: string;
   description: string;
-  dailyLimit: number;
+  dailyLimit?: number;
 }
 
 function validateCaptureInputUrl(raw: string): ValidationKey | null {
@@ -129,12 +128,10 @@ export default function WebsiteCapturePageView({
   targetFormat,
   title,
   description,
-  dailyLimit,
 }: Readonly<WebsiteCapturePageViewProps>) {
   const t = useTranslations('websiteCapture');
   const tDropzone = useTranslations('hero.dropzone');
   useViewerSessionSync();
-  const plan = useViewerPlan();
   const run = useWebsiteCaptureRun(targetFormat);
 
   const [url, setUrl] = useState('');
@@ -142,11 +139,7 @@ export default function WebsiteCapturePageView({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [validationError, setValidationError] = useState<ValidationKey | null>(null);
 
-  const creditsCopy =
-    plan === 'paid'
-      ? tDropzone('paidCredits')
-      : tDropzone('dailyCredits', { count: plan === 'anonymous' ? dailyLimit : FREE_DAILY_CREDITS });
-  const limits = [creditsCopy, tDropzone('autoDeleted')];
+  const limits = [tDropzone('freeUnlimited'), tDropzone('autoDeleted')];
 
   const handleReset = () => {
     run.reset();

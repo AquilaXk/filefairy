@@ -65,7 +65,8 @@ describe('the mobile menu', () => {
   it('shows Log in and Sign up with the groups collapsed, not nine tools in a row', async () => {
     const { sheet } = await openMenu();
     const names = [...sheet.querySelectorAll('a')].map((link) => link.textContent);
-    expect(names).toEqual(expect.arrayContaining(['Log in', 'Sign up', 'Pricing']));
+    expect(names).toEqual(expect.arrayContaining(['Log in', 'Sign up']));
+    expect(names).not.toContain('Pricing');
     for (const group of sheet.querySelectorAll('button[aria-expanded]')) expect(group.getAttribute('aria-expanded')).toBe('false');
     expect(sheet.querySelector('#mobile-menu-tools')?.hasAttribute('hidden')).toBe(true);
     expect(sheet.querySelectorAll('a[hreflang]')).toHaveLength(0);

@@ -27,7 +27,7 @@ const APP_ROUTES_ROOT = path.resolve(__dirname, '..', 'src', 'app', '[locale]');
 const ROUTES = new Set([
   '/',
   ...fs.readdirSync(APP_ROUTES_ROOT, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('['))
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('[') && entry.name !== 'pricing')
     .filter((entry) => fs.existsSync(path.join(APP_ROUTES_ROOT, entry.name, 'page.tsx')))
     .map((entry) => `/${entry.name}`),
 ]);
@@ -69,6 +69,7 @@ describe('the links the site renders lead to pages that exist', () => {
     expect(table.map(hrefOf)).toEqual(
       expect.arrayContaining(['/save-website-as-pdf', '/website-png-screenshot', '/website-jpg-screenshot'])
     );
+    expect(table.map(hrefOf)).not.toContain('/pricing');
     expect(deadLinks(table.map(hrefOf))).toEqual([]);
   });
 

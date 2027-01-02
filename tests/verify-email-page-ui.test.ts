@@ -44,7 +44,7 @@ describe('the page the verification link opens', () => {
     expect(host.querySelector('h1')?.textContent).toBe('이메일 주소 확인');
     host.querySelector('button')!.click();
     await vi.waitFor(() => expect(host.querySelector('h1')?.textContent).toBe('이메일 주소를 확인했습니다'));
-    expect(host.textContent).toContain('이제 무료 크레딧을 쓸 수 있습니다.');
+    expect(host.textContent).toContain('이메일 주소 확인이 완료되었습니다.');
     expect(host.querySelector('button')).toBeNull();
     expect(host.querySelector(ALERT_BOXES)).toBeNull();
     expect(host.querySelector('a')?.getAttribute('href')).toBe('/dashboard');
@@ -57,7 +57,7 @@ describe('the page the verification link opens', () => {
     await vi.waitFor(() => expect(host.querySelector('button')).not.toBeNull());
     host.querySelector('button')!.click();
     await vi.waitFor(() => expect(host.querySelector('h1')?.textContent).toBe('Email address confirmed'));
-    expect(host.textContent).toContain('You can now use your free credits.');
+    expect(host.textContent).toContain('Your email address is verified.');
   });
 
   it('says a refusal and a missing token as a plain line of text, not in a box', async () => {

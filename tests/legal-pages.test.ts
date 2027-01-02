@@ -191,13 +191,13 @@ describe('the web image', () => {
 });
 
 describe('the refund policy', () => {
-  it.each(LOCALES)('is the section of the terms the footer links to in %s, by an anchor that heading has', (locale) => {
+  it.each(LOCALES)('stays anchored inside the terms in %s while the footer hides the refund link while pricing is suspended', (locale) => {
     const anchor = REFUND_POLICY_SECTION_ID[locale];
     const sectionIds = select(renderPage('terms', locale), 'h3').map((heading) => attrOf(heading, 'id'));
     expect(sectionIds).toContain(anchor);
     const prefix = locale === 'en' ? '' : `/${locale}`;
     const refundLinks = select(renderDom(createElement(Footer), locale), 'a').filter((a) => decodeURIComponent(attrOf(a, 'href') ?? '') === `${prefix}/terms#${anchor}`);
-    expect(refundLinks.map((a) => visibleText(a))).toEqual([locale === 'en' ? 'Refund policy' : '환불 정책']);
+    expect(refundLinks).toEqual([]);
   });
 
   it.each(LOCALES)('states that payments are non-refundable except where the law requires, and that refunds go through Paddle, in %s', (locale) => {
@@ -248,7 +248,7 @@ describe('legal pages in additional UI locales fall back cleanly to the governin
     expect(sectionIds).toContain(anchor);
     const footer = renderDom(createElement(Footer), locale);
     const refundLinks = select(footer, 'a').filter((a) => decodeURIComponent(attrOf(a, 'href') ?? '') === `/${locale}/terms#${anchor}`);
-    expect(refundLinks).toHaveLength(1);
+    expect(refundLinks).toHaveLength(0);
   });
 });
 

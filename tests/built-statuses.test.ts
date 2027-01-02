@@ -18,7 +18,7 @@ const SCRIPT = path.resolve(__dirname, '..', 'scripts', 'check-built-statuses.mj
 const run = promisify(execFile);
 const servers: Server[] = [];
 
-const PAGES = new Set(['/robots.txt', '/sitemap.xml', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/pricing', '/auth', '/status', '/ko/status']);
+const PAGES = new Set(['/robots.txt', '/sitemap.xml', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/auth', '/status', '/ko/status']);
 // The account page redirects before it renders. The dashboard pages sit behind their loading boundary, so they answer 200 with
 // Next.js's meta refresh to the login page once it has streamed, or 307 with Location if the redirect lands before the stream.
 const REDIRECTS: Record<string, string> = { '/account': '/dashboard' };
@@ -117,6 +117,8 @@ describe('the built server answers a path the site does not offer with 404 and a
 
   it.each([
     ['a junk slug answered 200', { answers: { '/nonexistent-page-xyz': 200 } }, '/nonexistent-page-xyz'],
+    ['the suspended pricing route answered 200', { answers: { '/pricing': 200 } }, '/pricing'],
+    ['the suspended Korean pricing route answered 200', { answers: { '/ko/pricing': 200 } }, '/ko/pricing'],
     ['a path of several segments answered 200', { answers: { '/foo/bar': 200 } }, '/foo/bar'],
     ['a path under /ko answered 200', { answers: { '/ko/nonexistent-page-xyz': 200 } }, '/ko/nonexistent-page-xyz'],
     ['a page with a space after it answered 200', { answers: { '/pdf-to-jpg ': 200 } }, '/pdf-to-jpg%20'],

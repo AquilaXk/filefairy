@@ -27,6 +27,8 @@ const { default: ConversionQueue } = await import('../src/components/ConversionQ
 const { default: JobBuilderPageView } = await import('../src/components/pages/JobBuilderPageView');
 const { LegalDocument } = await import('../src/components/legal/LegalDocument');
 const { default: StatusPageView } = await import('../src/components/pages/StatusPageView');
+const { AccountQuotaPanel } = await import('../src/components/dashboard/AccountQuotaPanel');
+const { DashboardHeader } = await import('../src/components/dashboard/DashboardHeader');
 
 const PUBLIC_STATUS = {
   state: 'operational' as const,
@@ -80,6 +82,60 @@ const PAGES: PageCase[] = [
   },
   { name: 'status', locale: 'en', page: () => createElement(StatusPageView, { status: PUBLIC_STATUS }) },
   { name: 'status in Korean', locale: 'ko', page: () => createElement(StatusPageView, { status: PUBLIC_STATUS }) },
+  {
+    name: 'dashboard usage free mode',
+    locale: 'en',
+    page: () =>
+      createElement(
+        'div',
+        null,
+        createElement(Header),
+        createElement(
+          'main',
+          { id: 'main-content' },
+          createElement(DashboardHeader, {
+            user: { id: 'u1', email: 'member@example.com', name: 'Member', tier: 'free', provider: 'email', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, emailVerified: true },
+            activeTab: 'usage',
+            filesCount: 0,
+            dlqCount: 0,
+            onSelectTab: noop,
+            onLogout: noop,
+          }),
+          createElement(AccountQuotaPanel, {
+            user: { id: 'u1', email: 'member@example.com', name: 'Member', tier: 'free', provider: 'email', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, emailVerified: true },
+            apiKeys: [],
+          })
+        ),
+        createElement(Footer)
+      ),
+  },
+  {
+    name: 'dashboard usage free mode in Korean',
+    locale: 'ko',
+    page: () =>
+      createElement(
+        'div',
+        null,
+        createElement(Header),
+        createElement(
+          'main',
+          { id: 'main-content' },
+          createElement(DashboardHeader, {
+            user: { id: 'u1', email: 'member@example.com', name: 'Member', tier: 'free', provider: 'email', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, emailVerified: false },
+            activeTab: 'usage',
+            filesCount: 0,
+            dlqCount: 0,
+            onSelectTab: noop,
+            onLogout: noop,
+          }),
+          createElement(AccountQuotaPanel, {
+            user: { id: 'u1', email: 'member@example.com', name: 'Member', tier: 'free', provider: 'email', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, emailVerified: false },
+            apiKeys: [],
+          })
+        ),
+        createElement(Footer)
+      ),
+  },
 ];
 
 const noop = () => undefined;

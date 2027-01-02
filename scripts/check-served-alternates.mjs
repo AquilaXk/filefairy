@@ -10,9 +10,9 @@ const [baseUrl] = process.argv.slice(2);
 const originText = process.env.APP_ORIGIN;
 const REQUEST_TIMEOUT_MS = 15_000;
 
-// The pages of the home, a converter, the API docs, the legal text and pricing, in both languages: every kind of page that
+// The pages of the home, a converter, the API docs and the legal text, in both languages: every kind of page that
 // names a canonical URL.
-const PAGES = ['/', '/ko', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/ko/api-docs', '/terms', '/ko/terms', '/pricing', '/ko/pricing'];
+const PAGES = ['/', '/ko', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/ko/api-docs', '/terms', '/ko/terms'];
 
 function fail(lines) {
   for (const line of lines) console.error(line);

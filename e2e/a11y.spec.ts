@@ -5,7 +5,6 @@ import { trackRuntimeErrors } from './helpers';
 const AUDIT_ROUTES = [
   '/',
   '/png-to-webp',
-  '/pricing',
   '/api-docs',
   '/auth',
   '/ko',

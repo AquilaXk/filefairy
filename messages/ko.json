@@ -54,7 +54,7 @@
       "sandbox": {
         "nav": "Sandbox",
         "title": "Sandbox",
-        "lead": "Sandbox API 키로 크레딧 차감 없이 테스트할 파일 해시를 관리합니다."
+        "lead": "Sandbox API 키로 테스트할 파일 해시를 관리합니다."
       },
       "webhooks": {
         "nav": "웹훅",
@@ -89,7 +89,7 @@
       "usage": {
         "nav": "사용량",
         "title": "사용량",
-        "lead": "이번 기간에 쓴 크레딧과 남은 크레딧을 확인합니다."
+        "lead": "계정 사용 상태와 적용 중인 한도를 확인합니다."
       },
       "errors": {
         "nav": "오류",
@@ -105,7 +105,7 @@
         "scopes": "권한 범위",
         "errors": "오류",
         "limits": "한도",
-        "daily-allowance": "크레딧",
+        "daily-allowance": "무료 사용",
         "request-rate": "요청 속도",
         "concurrent-conversions": "동시에 진행하는 변환",
         "file-size": "파일 크기"
@@ -148,7 +148,7 @@
         "success": "예전 응답과 맞추기 위한 값입니다. 항상 false입니다.",
         "error": "예전 응답과 맞추기 위한 오류 문장입니다. detail과 같은 내용입니다."
       },
-      "errors2": "<code>type</code>이 원인을 알려 주고, 원인에 따라 필드가 더 붙습니다. 크레딧을 다 사용했을 때의 <code>dailyLimit</code>와 <code>remaining</code>이 그 예입니다. <downloads>다운로드</downloads>와 <usage>사용량</usage>은 대신 <code>success</code>가 false이고 <code>error</code> 문장이 담긴 JSON으로 응답합니다. 상태 코드의 의미는 다음과 같습니다.",
+      "errors2": "<code>type</code>이 원인을 알려 주고, 원인에 따라 필드가 더 붙습니다. 요청 속도나 동시 변환 한도를 넘었을 때의 <code>limit</code>가 그 예입니다. <downloads>다운로드</downloads>와 <usage>사용량</usage>은 대신 <code>success</code>가 false이고 <code>error</code> 문장이 담긴 JSON으로 응답합니다. 상태 코드의 의미는 다음과 같습니다.",
       "statuses": {
         "400": "요청 형식이 잘못됐습니다. 필드가 누락됐거나, 모르는 형식이거나, 제공하지 않는 변환입니다.",
         "401": "API 키가 없거나, 모르는 키이거나, 만료되거나 삭제된 키입니다.",
@@ -158,16 +158,16 @@
         "413": "파일이나 요청이 한도를 넘었습니다. 상세 내용에 한도가 적혀 있습니다.",
         "415": "엔드포인트가 받는 형식의 본문이 아닙니다.",
         "422": "형식은 맞지만 처리할 수 없습니다. 보호된 문서, 내용이 형식과 맞지 않는 파일, 다른 요청에 다시 쓴 <code>Idempotency-Key</code>가 그 예입니다.",
-        "429": "크레딧을 다 사용했거나, 키의 요청 속도가 한도를 넘었거나, 진행 중인 변환이 너무 많습니다. <code>Retry-After</code>를 확인하세요.",
-        "500": "서버에서 변환이 실패했습니다. 횟수는 차감되지 않습니다.",
+        "429": "키의 요청 속도가 한도를 넘었거나 진행 중인 변환이 너무 많습니다. <code>Retry-After</code>를 확인하세요.",
+        "500": "서버에서 변환이 실패했습니다.",
         "503": "이 서버에 없는 엔진이 필요한 변환입니다.",
         "504": "변환이 제한 시간을 넘겼습니다. 작업으로 보내세요."
       },
-      "limits": "크레딧과 동시에 진행하는 변환은 어떤 키를 쓰든 계정 단위로 집계하고, 요청 속도는 키마다 집계합니다.",
-      "dailyAllowance1": "변환에는 크레딧이 듭니다. 대부분 {general}크레딧이고, Office와 iWork 문서에서 PDF로는 {office}크레딧, PDF에서 Office 문서로는 {pdfToOffice}크레딧이며, 처리가 1분을 넘기면 이후 시작하는 1분마다 1크레딧이 더해집니다. 무료 요금제 계정은 서버에서 하루 {daily}크레딧을 쓸 수 있고, 크레딧은 UTC 자정에 다시 시작합니다. 충전 크레딧은 만료되지 않고, 정기 구독은 결제 기간마다 크레딧을 더해 주며, 구독 크레딧을 먼저 씁니다. 끝까지 완료된 변환만 차감됩니다. 거절되거나 실패하거나 취소된 변환은 차감되지 않습니다.",
-      "dailyAllowance2": "변환 응답마다 <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code>, <code>RateLimit-Reset</code>(기간 크레딧이 다시 시작하기까지 남은 초, 충전 크레딧은 초기화되지 않음)이 옵니다. <code>RateLimit-Limit</code>와 <code>RateLimit-Remaining</code>은 기간 크레딧과 충전 크레딧을 합쳐 셉니다. 남은 크레딧이 없으면 변환은 <code>Retry-After</code>와 함께 429로 거절됩니다. 같은 숫자는 <usage>사용량</usage> 엔드포인트로도 읽을 수 있습니다.",
-      "requestRate": "무료 요금제의 키는 요청을 한 번에 {burst}개까지, 그 뒤로는 초당 {perSecond}개까지 보낼 수 있습니다. 그보다 빠른 요청은 <code>Retry-After</code>와 함께 429로 거절됩니다.",
-      "concurrentConversions": "무료 요금제 계정은 대기 중이거나 진행 중인 변환을 동시에 {concurrent}개까지 둘 수 있습니다. 그 이상은 <code>Retry-After</code>와 함께 429로 거절되고, 변환 횟수는 차감되지 않습니다.",
+      "limits": "변환은 일일 제한 없이 무료로 이용할 수 있습니다. 서비스 안정성을 위해 아래 안전 한도가 적용됩니다. 동시 변환 수는 계정 단위로, 요청 속도는 키마다 집계합니다.",
+      "dailyAllowance1": "웹과 API의 모든 변환은 일일 또는 월간 크레딧 제한 없이 무료로 이용할 수 있습니다. 아래의 요청 속도, 동시 변환, 파일 크기 안전 한도 안에서 필요한 만큼 변환할 수 있습니다.",
+      "dailyAllowance2": "<usage>사용량</usage> 엔드포인트에서 무제한 무료 상태 등 계정 사용 정보를 확인할 수 있습니다. 키별 요청 속도와 동시 변환 수 같은 안전 한도를 넘을 때만 <code>Retry-After</code>와 함께 429로 응답합니다.",
+      "requestRate": "API 키는 요청을 한 번에 {burst}개까지, 그 뒤로는 초당 {perSecond}개까지 보낼 수 있습니다. 그보다 빠른 요청은 <code>Retry-After</code>와 함께 429로 거절됩니다.",
+      "concurrentConversions": "계정은 대기 중이거나 진행 중인 변환을 동시에 {concurrent}개까지 둘 수 있습니다. 그 이상은 <code>Retry-After</code>와 함께 429로 거절됩니다.",
       "fileSize1": "요청 하나에는 파일과 폼 필드를 합쳐 {requestMax}까지 담을 수 있습니다. {fileMax}까지의 파일은 <uploads>업로드</uploads>로 나눠 올린 뒤 <jobs>작업</jobs>으로 변환합니다.",
       "fileSize2": "<code>POST /api/v1/convert</code>는 {syncMax}까지의 파일을 요청을 보낸 채로 변환합니다. 더 큰 파일은 작업으로 대기열에 들어가고 202로 응답합니다."
     },
@@ -460,7 +460,7 @@
       },
       "list-operations": {
         "title": "작업 동작 목록 보기",
-        "lead": "지원하는 모든 그래프 작업 동작의 이름, 분류, 현재 사용 가능 여부, 크레딧 기준을 보여 줍니다."
+        "lead": "지원하는 모든 그래프 작업 동작의 이름, 분류, 현재 사용 가능 여부를 보여 줍니다."
       },
       "list-ocr-languages": {
         "title": "OCR 언어 목록 보기",
@@ -471,8 +471,8 @@
         "lead": "압축을 풀지 않고 압축 파일에 든 항목의 크기와 암호화 여부를 보여 줍니다."
       },
       "show-the-daily-allowance": {
-        "title": "크레딧 확인하기",
-        "lead": "이번 기간에 계정이 쓴 크레딧, 충전 크레딧, 남은 크레딧, 기간이 다시 시작하는 때를 알려 줍니다."
+        "title": "계정 사용량 확인하기",
+        "lead": "계정의 현재 사용 상태와 무제한 무료 이용 여부를 알려 줍니다."
       }
     }
   },
@@ -569,7 +569,7 @@
       "intro": "이 주소가 내 것이 맞는지 확인하세요.",
       "submit": "이메일 주소 확인",
       "confirmedHeading": "이메일 주소를 확인했습니다",
-      "confirmedText": "이제 무료 크레딧을 쓸 수 있습니다.",
+      "confirmedText": "이메일 주소 확인이 완료되었습니다.",
       "noToken": "링크가 완전하지 않습니다. 메일의 링크를 다시 여세요.",
       "toSignIn": "로그인하러 가기",
       "toDashboard": "대시보드로 가기"
@@ -722,7 +722,7 @@
       },
       "expiryNote": "만료 7일 전에 <code>key.expiring_soon</code> 웹훅을 보냅니다.",
       "sandboxLabel": "Sandbox 테스트 키",
-      "sandboxHint": "등록된 Sandbox 파일 해시에 한해 최대 5 MiB까지 크레딧 차감 없이 테스트 변환을 실행합니다.",
+      "sandboxHint": "등록된 Sandbox 파일 해시에 한해 최대 5 MiB까지 테스트 변환을 실행합니다.",
       "acceptTerms": "<link>이용약관</link>에 동의합니다.",
       "create": "API 키 만들기",
       "cancel": "닫기",
@@ -1139,7 +1139,15 @@
     },
     "usage": {
       "heading": "사용량과 한도",
-      "intro": "요금제, 크레딧, 파일 보관 규칙을 확인합니다.",
+      "intro": "계정 요약, API 키, 파일 보관 규칙을 확인합니다.",
+      "conversions": "변환",
+      "unlimited": "무제한",
+      "unlimitedNote": "일일 제한 없이 파일당 최대 {size}까지 무료로 변환합니다",
+      "emailStatus": "이메일 상태",
+      "emailVerified": "확인 완료",
+      "emailVerifiedNote": "로그인 이메일 주소가 확인되었습니다",
+      "emailPending": "확인 대기",
+      "emailPendingNote": "패스키와 계정 복구를 위해 이메일 주소를 확인하세요",
       "tier": "현재 요금제: {tier}",
       "quota": "오늘 사용한 크레딧",
       "quotaMonth": "이번 기간 구독 크레딧",
@@ -1153,7 +1161,7 @@
       "resetMonthly": "구독 크레딧은 구독 갱신일에 초기화됩니다",
       "workbench": {
         "heading": "웹 변환기",
-        "free": "브라우저에서 무료로 변환합니다",
+        "free": "브라우저와 서버에서 무제한 무료 변환을 지원합니다",
         "local": "일부 형식은 브라우저에서 변환합니다"
       },
       "api": {
@@ -1263,7 +1271,7 @@
       },
       "delete": {
         "heading": "계정 삭제",
-        "intro": "계정 삭제는 되돌릴 수 없습니다. API 키, 웹훅, 보관 중인 변환 파일, 사용량 기록을 즉시 영구 삭제하며 활성 구독이 있으면 함께 해지합니다.",
+        "intro": "계정 삭제는 되돌릴 수 없습니다. API 키, 웹훅, 보관 중인 변환 파일, 사용량 기록을 즉시 영구 삭제합니다.",
         "open": "계정 삭제",
         "close": "계정 삭제 대화상자 닫기",
         "passwordLabel": "현재 비밀번호",
@@ -1353,7 +1361,7 @@
       "signOutNetwork": "연결이 끊겨 로그아웃하지 못했습니다. 다시 시도하세요."
     },
     "emailNotice": {
-      "text": "이메일 주소를 확인하면 무료 크레딧을 쓸 수 있습니다.",
+      "text": "계정 확인을 완료하려면 이메일 주소를 확인하세요.",
       "resend": "링크 다시 받기",
       "sent": "링크를 보냈습니다. 24시간 동안 유효합니다.",
       "connection": "연결이 끊겼습니다. 다시 시도하세요."
@@ -1731,6 +1739,7 @@
       "fromUrl": "URL에서",
       "fromCloudStorage": "클라우드 저장소에서",
       "autoDeleted": "파일 자동 삭제",
+      "freeUnlimited": "무료 무제한 변환",
       "paidCredits": "충전이나 정기 구독의 크레딧",
       "dailyCredits": "하루 {count, number}크레딧",
       "fromGoogleDrive": "Google Drive에서",
@@ -2217,7 +2226,7 @@
   "plans": {
     "fileLimit": "파일당 최대 {size}",
     "exactBytes": "{count, number}바이트",
-    "tooLarge": "파일 크기({size})가 {plan, select, anonymous {비로그인 이용} free {무료 요금제} other {유료 요금제}}의 한도({limit})를 넘었습니다.",
+    "tooLarge": "파일 크기({size})가 {plan, select, anonymous {비로그인 이용} free {로그인 계정} other {로그인 계정}}의 한도({limit})를 넘었습니다.",
     "nextPlanAllows": "유료 요금제에서는 최대 {limit}까지 변환할 수 있습니다.",
     "tier": {
       "free": "무료",

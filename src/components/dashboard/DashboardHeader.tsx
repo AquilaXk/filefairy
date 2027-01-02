@@ -3,6 +3,7 @@ import Image from 'next/image';
 import { useFormatter, useTranslations } from '#intl';
 import { FileText, HardDrive, Key, Layers, Lock, LogOut, Send, Shield, Sliders } from 'lucide-react';
 import type { User } from '@/lib/auth/types';
+import { usePaidPlansOnSale } from '@/hooks/useViewerPlan';
 import type { DashboardTab } from './dashboard-types';
 import { useTierLabel } from '../i18n/format';
 
@@ -26,6 +27,7 @@ export function DashboardHeader({
   const t = useTranslations('dashboard.header');
   const format = useFormatter();
   const tierLabel = useTierLabel();
+  const paidPlansOnSale = usePaidPlansOnSale();
   const tabRefs = useRef<Record<DashboardTab, HTMLButtonElement | null>>({
     api: null,
     files: null,
@@ -101,10 +103,12 @@ export function DashboardHeader({
               <h1 className="text-2xl sm:text-3xl text-ink">
                 {t('heading')}
               </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-sm text-xs font-medium bg-accent-soft text-accent-ink border border-accent-edge">
-                <Shield className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t('tier', { tier: tierLabel(user.tier) })}</span>
-              </span>
+              {paidPlansOnSale && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-sm text-xs font-medium bg-accent-soft text-accent-ink border border-accent-edge">
+                  <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t('tier', { tier: tierLabel(user.tier) })}</span>
+                </span>
+              )}
             </div>
             <p className="text-sm text-ink-2 mt-1 break-all">
               {user.name} ({user.email})

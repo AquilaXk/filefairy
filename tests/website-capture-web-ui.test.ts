@@ -97,6 +97,8 @@ describe('Dedicated URL-input workbench UI for website capture pages', () => {
       const formatCardSectionLabel = locale === 'en' ? 'Formats' : '형식';
       expect(host.querySelector(`main section[aria-label="${formatCardSectionLabel}"]`)).toBeNull();
       expect(host.textContent).not.toContain('HTML HyperText Markup Language');
+      expect(host.textContent).toContain(locale === 'en' ? 'Free unlimited conversions' : '무료 무제한 변환');
+      expect(host.textContent).not.toContain('credits a day');
     }
   );
 
@@ -470,7 +472,7 @@ describe('Dedicated URL-input workbench UI for website capture pages', () => {
           detail: 'INTERNAL_SECRET_DETAIL_DO_NOT_SHOW',
         },
         expectedText: 'This job needs more credits than are left. Try again after your credits reset.',
-        expectedLinks: ['/auth', '/pricing'],
+        expectedLinks: ['/auth'],
       },
     ];
 

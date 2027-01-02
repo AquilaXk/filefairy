@@ -17,7 +17,7 @@ const ORIGIN = 'https://convert.example.test';
 const run = promisify(execFile);
 const servers: Server[] = [];
 
-const PAGES = ['/', '/ko', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/ko/api-docs', '/terms', '/ko/terms', '/pricing', '/ko/pricing'];
+const PAGES = ['/', '/ko', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/ko/api-docs', '/terms', '/ko/terms'];
 
 function page(canonical: string, alternates: Record<string, string>): string {
   const links = Object.entries(alternates).map(([lang, href]) => `<link rel="alternate" hrefLang="${lang}" href="${href}"/>`);
@@ -74,7 +74,7 @@ describe('the served pages name absolute alternates', () => {
     expect(result.stdout).toBe(`${PAGES.length} pages name absolute canonical and hreflang URLs on ${ORIGIN}\n`);
   });
 
-  it('asks for the home page, a converter, the API docs, the legal text and pricing in both languages', async () => {
+  it('asks for the home page, a converter, the API docs and the legal text in both languages, excluding suspended /pricing', async () => {
     const asked: string[] = [];
     const base = await serve((pathname) => {
       asked.push(pathname);
@@ -113,10 +113,10 @@ describe('the served pages name absolute alternates', () => {
   });
 
   it('fails a page that names no canonical URL at all, and a page that does not answer 200', async () => {
-    const bare = await serve((pathname) => ({ status: 200, html: pathname === '/pricing' ? '<!DOCTYPE html><html><head></head></html>' : absolutePage(pathname) }));
+    const bare = await serve((pathname) => ({ status: 200, html: pathname === '/terms' ? '<!DOCTYPE html><html><head></head></html>' : absolutePage(pathname) }));
     const noCanonical = await check(bare);
     expect(noCanonical.status).toBe(1);
-    expect(noCanonical.stderr).toContain('/pricing: names no canonical URL');
+    expect(noCanonical.stderr).toContain('/terms: names no canonical URL');
 
     const broken = await serve((pathname) => (pathname === '/api-docs' ? { status: 500, html: 'error' } : { status: 200, html: absolutePage(pathname) }));
     const failed = await check(broken);

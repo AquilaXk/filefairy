@@ -1,6 +1,7 @@
 import { createElement } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PricingPageView from '../src/components/pages/PricingPageView';
+import PricingPage, { generateMetadata as generatePricingMetadata } from '../src/app/[locale]/pricing/page';
 import type { PublicBillingConfig } from '../src/lib/billing/types';
 import {
   ANONYMOUS_DAILY_CREDITS,
@@ -122,6 +123,22 @@ describe('the pricing page', () => {
     const hrefs = links(page('en')).map((link) => link.href);
     expect(hrefs).toContain('/');
     expect(hrefs.some((href) => href.startsWith('/auth'))).toBe(true);
+  });
+});
+
+describe('the pricing route when billing is suspended', () => {
+  it('returns notFound from both page render and metadata generation when pricing is not active', async () => {
+    vi.stubEnv('PADDLE_API_KEY', '');
+    try {
+      await expect(
+        PricingPage({ params: Promise.resolve({ locale: 'en' }) })
+      ).rejects.toThrow(/NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/);
+      expect(() =>
+        generatePricingMetadata({ params: Promise.resolve({ locale: 'ko' }) })
+      ).toThrow(/NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

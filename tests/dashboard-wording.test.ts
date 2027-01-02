@@ -9,7 +9,7 @@ import { useApiKeysController } from '../src/components/dashboard/useDashboardCo
 import type { FileWithRemaining } from '../src/components/dashboard/dashboard-types';
 import { AccountQuotaPanel } from '../src/components/dashboard/AccountQuotaPanel';
 import { ApiKeysPanel } from '../src/components/dashboard/ApiKeysPanel';
-import type { ChargeEntry, QuotaUsage } from '../src/lib/api-keys/types';
+import type { ApiKey, QuotaUsage } from '../src/lib/api-keys/types';
 import type { User } from '../src/lib/auth/types';
 import { FREE_DAILY_CREDITS } from '../src/lib/plan-limits';
 import { attrOf, renderDom, select, visibleText } from './helpers/rendered-dom';
@@ -365,98 +365,45 @@ describe('a refused dashboard request', () => {
   });
 });
 
-describe('the credits on the dashboard', () => {
-  const freeUser = { id: 'u-free', email: 'free@example.com', name: 'Free', tier: 'free' } as User;
-  const paidUser = { ...freeUser, id: 'u-paid', tier: 'paid' } as User;
-  const overLimit = { tier: 'free' as const, period: 'day' as const, dailyLimit: FREE_DAILY_CREDITS, usedToday: FREE_DAILY_CREDITS + 5, remaining: 0, resetAt: 0, packageCredits: 0, promoCredits: 0};
-  const panelOf = (user: User, quota: QuotaUsage | null, charges: ChargeEntry[] = []) => visibleText(renderDom(createElement(AccountQuotaPanel, { user, quota, apiKeys: [], charges })));
+describe('the free-mode account summary on the dashboard', () => {
+  const freeUser = { id: 'u-free', email: 'free@example.com', name: 'Free', tier: 'free', emailVerified: true } as User;
+  const unverifiedUser = { ...freeUser, id: 'u-unverified', emailVerified: false } as User;
+  const activeKey = { id: 'k-1', userId: 'u-free', name: 'ci', prefix: 'ec_live_1', keyHash: 'h', createdAt: 0, status: 'active' } as ApiKey;
+  const revokedKey = { ...activeKey, id: 'k-2', status: 'revoked' } as ApiKey;
+  const cardValues = (dom: ReturnType<typeof renderDom>) =>
+    select(dom, 'div')
+      .filter((el) => (attrOf(el, 'class') ?? '').includes('text-2xl'))
+      .map(visibleText);
 
-  const usageCount = (user: User, quota: QuotaUsage | null) =>
-    visibleText(select(renderDom(createElement(AccountQuotaPanel, { user, quota, apiKeys: [], charges: [] })), 'div').find((div) => /^[\d,]+ \/ [\d,]+$/.test(visibleText(div)))!);
-
-  it('states the free credits of the day while the usage has not loaded', () => {
-    expect(usageCount(freeUser, null)).toBe(`0 / ${FREE_DAILY_CREDITS}`);
-    expect(usageCount(paidUser, null)).toBe(`0 / ${FREE_DAILY_CREDITS}`);
-  });
-
-  it('counts the subscription period: its own label, the date of the next reset, the package balance and the monthly note on the usage strip', () => {
-    const period = { tier: 'paid' as const, period: 'month' as const, dailyLimit: 1000, usedToday: 120, remaining: 880 + 250, resetAt: Date.UTC(2026, 11, 2, 8), packageCredits: 250, promoCredits: 0};
-    expect(usageCount(paidUser, period)).toBe('120 / 1,000');
-    const panel = panelOf(paidUser, period);
-    expect(panel).toContain('Subscription credits this period');
-    expect(panel).toContain('880 subscription credits left this period');
-    expect(panel).toContain('Package credits');
-    expect(panel).toContain('250 credits that do not expire');
-    expect(panel).toContain('Dec 2, 2026');
+  it('shows unlimited free conversions, active key count, and verified email status without credit or subscription UI', () => {
+    const dom = renderDom(createElement(AccountQuotaPanel, { user: freeUser, apiKeys: [activeKey, revokedKey] }));
+    expect(cardValues(dom)).toEqual(['Unlimited', '1', 'Verified']);
+    expect(select(dom, 'a').map((a) => attrOf(a, 'href'))).toEqual(['/api-docs']);
+    const panel = visibleText(dom);
+    expect(panel).not.toContain('Credits today');
+    expect(panel).not.toContain('Package credits');
+    expect(panel).not.toContain('Event credits');
+    expect(panel).not.toContain('Recent charges');
+    expect(panel).not.toContain('Subscription');
     expect(panel).not.toContain('00:00 UTC');
-    const strip = visibleText(renderDom(createElement(ApiKeysPanel, { state: { ...keysPanelState, quota: period }, actions: keysPanelActions })));
-    expect(strip).toContain('Credits used this period');
-    expect(strip).toContain('Subscription credits reset when your subscription renews.');
-    expect(strip).not.toContain('midnight UTC');
+    expect(panel).not.toContain('Plan: Free');
   });
 
-  it('states a free account with no package as having none', () => {
-    const day = { tier: 'free' as const, period: 'day' as const, dailyLimit: FREE_DAILY_CREDITS, usedToday: 3, remaining: FREE_DAILY_CREDITS - 3, resetAt: Date.UTC(2026, 11, 2), packageCredits: 0, promoCredits: 0};
-    const panel = panelOf(freeUser, day);
-    expect(panel).toContain('Credits today');
-    expect(panel).toContain(`${FREE_DAILY_CREDITS - 3} credits left today`);
-    expect(panel).toContain('No package credits');
-    expect(panel).toContain('No conversions have been charged yet.');
+  it('shows pending email verification status in English and Korean when emailVerified is false', () => {
+    const enDom = renderDom(createElement(AccountQuotaPanel, { user: unverifiedUser, apiKeys: [] }), 'en');
+    expect(cardValues(enDom)).toEqual(['Unlimited', '0', 'Pending']);
+    const koDom = renderDom(createElement(AccountQuotaPanel, { user: unverifiedUser, apiKeys: [] }), 'ko');
+    expect(cardValues(koDom)).toEqual(['무제한', '0', '확인 대기']);
+    expect(visibleText(koDom)).not.toContain('크레딧');
   });
 
-  it('shows event credits as a separate line with the earliest expiry, and nothing when the account has none', () => {
-    const base = { tier: 'free' as const, period: 'day' as const, dailyLimit: FREE_DAILY_CREDITS, usedToday: 0, remaining: FREE_DAILY_CREDITS + 30, resetAt: Date.UTC(2026, 11, 2), packageCredits: 0, promoCredits: 0 };
-    const none = panelOf(freeUser, base);
-    expect(none.split('Event credits')).toHaveLength(1);
-
-    const ending = panelOf(freeUser, { ...base, promoCredits: 30, promoExpiresAt: Date.UTC(2026, 11, 31, 12) });
-    expect(ending.split('Event credits')).toHaveLength(2);
-    expect(ending.split('Event credits')[1]?.trimStart().startsWith('30')).toBe(true);
-    expect(ending).toContain('Spent before package credits. Earliest expiry: Dec 31, 2026.');
-    expect(ending).toContain('No package credits');
-    expect(panelOf(freeUser, { ...base, promoCredits: 30 })).toContain('Spent before package credits. No expiry.');
-
-    const korean = visibleText(renderDom(createElement(AccountQuotaPanel, { user: freeUser, quota: { ...base, promoCredits: 30, promoExpiresAt: Date.UTC(2026, 11, 31, 12) }, apiKeys: [], charges: [] }), 'ko'));
-    expect(korean).toContain('이벤트 크레딧');
-    expect(korean).toContain('충전 크레딧보다 먼저 사용합니다. 가장 빠른 만료일은');
-  });
-
-  it('lists the recent charges: the pair of formats, the credits, the minutes beyond the first and what came from the package', () => {
-    const charges: ChargeEntry[] = [
-      { at: Date.UTC(2026, 10, 13, 9, 5), from: 'docx', to: 'pdf', base: 2, surcharge: 2, credits: 4, fromPackage: 3 },
-      { at: Date.UTC(2026, 10, 13, 9, 1), from: 'png', to: 'jpg', base: 1, credits: 1, fromPackage: 0 },
-      { at: Date.UTC(2026, 10, 13, 8, 59), kind: 'batch', base: 6, credits: 6, fromPackage: 0 },
-    ];
-    const panel = panelOf(paidUser, { ...overLimit, tier: 'paid' }, charges);
-    expect(panel).toContain('Recent charges');
-    expect(panel).toContain('DOCX to PDF');
-    expect(panel).toContain('2 credits and 2 for processing time');
-    expect(panel).toContain('3 from your package');
-    expect(panel).toContain('PNG to JPG');
-    expect(panel).toContain('A batch of files');
-    expect(panel).not.toContain('No conversions have been charged yet.');
-    // The newest charge is first, and each row ends with the credits it cost.
-    expect(panel.indexOf('DOCX to PDF')).toBeLessThan(panel.indexOf('PNG to JPG'));
-    expect(charges.map((entry) => entry.credits)).toEqual([4, 1, 6]);
-  });
-
-  it('does not show the credits of an account whose address is not confirmed, and says when they are shown', () => {
-    const day = { tier: 'free' as const, period: 'day' as const, dailyLimit: FREE_DAILY_CREDITS, usedToday: 0, remaining: FREE_DAILY_CREDITS, resetAt: Date.UTC(2026, 11, 2), packageCredits: 0, promoCredits: 0};
-    const panel = visibleText(renderDom(createElement(AccountQuotaPanel, { user: freeUser, quota: day, apiKeys: [], charges: [], quotaUnavailable: true })));
-    expect(panel).toContain('Shown once your email address is confirmed.');
-    expect(panel).not.toContain('credits left today');
-    expect(panel).not.toContain(`0 / ${FREE_DAILY_CREDITS}`);
-    const strip = visibleText(renderDom(createElement(ApiKeysPanel, { state: { ...keysPanelState, quota: day }, actions: keysPanelActions, quotaUnavailable: true })));
-    expect(strip).toContain('Shown once your email address is confirmed.');
+  it('hides the daily credit quota strip on the API keys tab', () => {
+    const day: QuotaUsage = { tier: 'free', period: 'day', dailyLimit: FREE_DAILY_CREDITS, usedToday: 3, remaining: FREE_DAILY_CREDITS - 3, resetAt: Date.UTC(2026, 11, 2), packageCredits: 0, promoCredits: 0 };
+    const dom = renderDom(createElement(ApiKeysPanel, { state: { ...keysPanelState, quota: day }, actions: keysPanelActions }));
+    expect(select(dom, 'h2').map(visibleText)).toEqual(['API keys', 'Integration guide']);
+    const strip = visibleText(dom);
+    expect(strip).not.toContain('Credits used today');
     expect(strip).not.toContain('Credits left');
-    const korean = visibleText(renderDom(createElement(ApiKeysPanel, { state: { ...keysPanelState, quota: day }, actions: keysPanelActions, quotaUnavailable: true }), 'ko'));
-    expect(korean).toContain('이메일 주소를 확인하면 표시됩니다.');
-  });
-
-  it('never shows more credits used than the day allows, for a count made under a larger allowance before a deploy', () => {
-    expect(usageCount(freeUser, overLimit)).toBe(`${FREE_DAILY_CREDITS} / ${FREE_DAILY_CREDITS}`);
-    const strip = renderDom(createElement(ApiKeysPanel, { state: { ...keysPanelState, quota: overLimit }, actions: keysPanelActions }));
-    const used = select(strip, 'span').find((span) => /text-accent-ink/.test(attrOf(span, 'class') ?? ''));
-    expect(visibleText(used!)).toBe(String(FREE_DAILY_CREDITS));
+    expect(strip).not.toContain('midnight UTC');
   });
 });

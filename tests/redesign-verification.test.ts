@@ -94,7 +94,6 @@ describe('Redesign & Free Static Architecture Verification', () => {
       { text: 'Formats', href: '/#format-catalog' },
       { text: 'API Docs', href: '/api-docs' },
       { text: 'Job Builder', href: '/job-builder' },
-      { text: 'Pricing', href: '/pricing' },
       { text: 'Log in', href: '/auth' },
       { text: 'Sign up', href: '/auth?tab=register' },
     ]);
@@ -125,8 +124,8 @@ describe('Redesign & Free Static Architecture Verification', () => {
 
     expect(missingFrom(hrefs, ['/#format-catalog'])).toEqual([]);
     expect(presentIn(hrefs, ['#format-catalog'])).toEqual([]);
-    // The pricing page lists the free plan's limits; the retired api links should not exist
-    expect(missingFrom(hrefs, ['/pricing'])).toEqual([]);
+    // Pricing is suspended and retired api links must not exist
+    expect(presentIn(hrefs, ['/pricing'])).toEqual([]);
     expect(hrefs.filter((href) => href.includes('/api/v2'))).toEqual([]);
 
     // Four columns of links, and no directory of conversions
@@ -271,8 +270,9 @@ describe('Redesign & Free Static Architecture Verification', () => {
     ]);
     const text = visibleText(main);
     expect(phrasesPresent(text, ['How Conversion Works', 'Frequently Asked', 'Add source files', 'Select an extension'])).toEqual([]);
-    // The limits line under the upload card is the one place the home page states the allowance.
-    expect(text).toContain('10 credits a day');
+    // The limits line under the upload card states completely free usage.
+    expect(text).toContain('Free unlimited conversions');
+    expect(text).not.toContain('credits a day');
     expect(allElements(home).filter((element) => attrOf(element, 'id') === 'how-it-works')).toEqual([]);
     expect(presentIn(hrefsOf(home), ['/#how-it-works'])).toEqual([]);
   });
@@ -425,8 +425,8 @@ describe('Redesign & Free Static Architecture Verification', () => {
     expect([...classTokens(page)].filter((token) => token.startsWith('rating-star-'))).toEqual([]);
 
     // The real limits are stated once, under the upload card, and no separate coloured strip repeats them
-    expect(phrasesMissing(text, ['Up to 1 GB per file', '10 credits a day', 'Files deleted automatically'])).toEqual([]);
-    expect(phrasesPresent(text, ['Free, 10 server conversions a day', 'Encrypted Ephemeral Processing', 'Browser Edge & Isolated Worker Pipeline'])).toEqual([]);
+    expect(phrasesMissing(text, ['Up to 1 GB per file', 'Free unlimited conversions', 'Files deleted automatically'])).toEqual([]);
+    expect(phrasesPresent(text, ['10 credits a day', 'Free, 10 server conversions a day', 'Encrypted Ephemeral Processing', 'Browser Edge & Isolated Worker Pipeline'])).toEqual([]);
   });
 
   it('verifies informational pages eliminate forgot-password and fake alert forms', () => {

@@ -5,7 +5,6 @@ import { useTranslations } from '#intl';
 import { Upload } from 'lucide-react';
 import { useFileLimitCopy } from '../i18n/format';
 import { useViewerPlan } from '@/hooks/useViewerPlan';
-import { FREE_DAILY_CREDITS } from '@/lib/plan-limits';
 import type { HeroOperation } from '../hero/useHeroUpload';
 import FileSourceButton from './FileSourceButton';
 
@@ -18,11 +17,11 @@ interface HeroDropzoneCardProps {
   onDrop: (e: React.DragEvent) => void;
   onOpenFileDialog: () => void;
   onImportFile: (file: File) => void;
-  /** The conversions a day the server allows an anonymous caller, read on the server. */
-  dailyLimit: number;
+  /** Kept optional for caller compatibility; unused while daily credit limits are suspended. */
+  dailyLimit?: number;
 }
 
-/** The upload card: one bordered drop area with the select-file split button, and the limits of the viewer's plan under it. */
+/** The upload card: one bordered drop area with the select-file split button, and the limits under it. */
 export default function HeroDropzoneCard({
   operation,
   isDragOver,
@@ -31,16 +30,14 @@ export default function HeroDropzoneCard({
   onDrop,
   onOpenFileDialog,
   onImportFile,
-  dailyLimit,
 }: Readonly<HeroDropzoneCardProps>) {
   const t = useTranslations('hero.dropzone');
   const tOperation = useTranslations('hero.operations');
   const fileLimitCopy = useFileLimitCopy();
   const plan = useViewerPlan();
-  const creditsCopy = plan === 'paid' ? t('paidCredits') : t('dailyCredits', { count: plan === 'anonymous' ? dailyLimit : FREE_DAILY_CREDITS });
   const limits = [
     fileLimitCopy(plan),
-    creditsCopy,
+    t('freeUnlimited'),
     t('autoDeleted'),
   ];
 

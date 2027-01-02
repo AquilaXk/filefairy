@@ -22,7 +22,7 @@ export const PAGE_NAMESPACES = {
     ...CHROME, ...WORKBENCH, 'converterPage', 'slugPages', 'tools', 'websiteCapture', 'formatDetail', 'formatSpecs', 'formatDescriptions', 'infoPages',
   ],
   auth: [...CHROME, 'auth', 'errors'],
-  dashboard: [...CHROME, 'dashboard', 'billing', 'queue', 'errors'],
+  dashboard: [...CHROME, 'dashboard', 'queue', 'errors'],
   apiDocs: [...CHROME],
   jobBuilder: [...CHROME, 'jobBuilder', 'errors'],
   pricing: [...CHROME, 'billing', 'errors'],
