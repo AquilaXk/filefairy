@@ -136,7 +136,7 @@ export async function GET(req: NextRequest) {
     if (error instanceof AuthStoreUnavailableError) return redirectTo(origin, routing.defaultLocale, '/auth', '?error=oauth_exchange_failed');
     throw error;
   }
-  if (!oauthSession) {
+  if (!oauthSession || (oauthSession.provider && oauthSession.provider !== 'google')) {
     return redirectTo(origin, routing.defaultLocale, '/auth', '?error=invalid_oauth_state');
   }
   const { locale } = oauthSession;

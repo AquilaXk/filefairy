@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { deleteAuthTokensOfUser } from './auth-email-token-store';
+import { deleteAllPasskeysForUser, listPasskeysForUser } from './passkey-store';
 import { redisUserStore } from './redis-user-store';
 import { failClosed } from './store-unavailable';
 import { resetLoginAttempts } from './login-rate-limiter';
@@ -38,6 +39,7 @@ export interface AccountErasurePlan {
   userId: string;
   email: string;
   apiKeyIds: string[];
+  passkeyIds?: string[];
   credentialIds: string[];
   presetIds: string[];
   watchedSourceIds: string[];
@@ -81,8 +83,9 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
   const account = await findAccount(idOrEmail);
   if (!account) return undefined;
   const userId = account.id;
-  const [keys, credentialIds, presetIds, watchedSourceIds, signedUrlIds, graphIds, jobs, letters, subscription, packageCredits, tusSessionIds, uploadSessionIds] = await Promise.all([
+  const [keys, passkeys, credentialIds, presetIds, watchedSourceIds, signedUrlIds, graphIds, jobs, letters, subscription, packageCredits, tusSessionIds, uploadSessionIds] = await Promise.all([
     redisKeyStore.listApiKeys(userId),
+    listPasskeysForUser(userId),
     credentialsVault.listByUser(userId),
     presetStore.listIdsByUser(userId),
     watchedSourceStore.listIdsByUser(userId),
@@ -96,6 +99,7 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
     storageProvider.uploadSessionsOfOwner?.(userId) ?? Promise.resolve([]),
   ]);
   const apiKeyIds = keys.map((key) => key.id);
+  const passkeyIds = passkeys.map((passkey) => passkey.id);
   const [taggedKeys, storedKeys] = await Promise.all([
     accountTaggedKeys(userId, {
       apiKeyIds,
@@ -112,6 +116,7 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
     userId,
     email: account.email,
     apiKeyIds,
+    passkeyIds,
     credentialIds,
     presetIds,
     watchedSourceIds,
@@ -198,6 +203,7 @@ async function revokeStandingKeysAndSessions(plan: AccountErasurePlan): Promise<
     await getWebhookSecretStore().deleteSecretRecord(userId, keyId);
   }
   await redisUserStore.incrementSessionVersion(userId);
+  await deleteAllPasskeysForUser(userId);
   abortLocalToolJobsOfUser(userId);
   await tusEngine.terminateSessionsOfOwner(userId);
   for (const credentialId of new Set([...plan.credentialIds, ...(await credentialsVault.listByUser(userId))])) {
@@ -337,6 +343,7 @@ export async function eraseAccount(plan: AccountErasurePlan, options: AccountEra
       );
     }
     await deleteAuthTokensOfUser(userId);
+    await deleteAllPasskeysForUser(userId);
     await subscriptionStore.forgetUser(userId);
     await forgetFailedLogins(plan.email);
     await redisUserStore.deleteUser(userId);

@@ -7,7 +7,7 @@ import type { UserRecord } from './types';
  */
 export function isEmailVerified(record: Pick<UserRecord, 'provider' | 'emailVerified'>): boolean {
   if (record.emailVerified === false) return false;
-  return record.provider === 'google' || record.emailVerified === true;
+  return record.provider === 'google' || record.provider === 'github' || record.emailVerified === true;
 }
 
 /**

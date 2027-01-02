@@ -635,3 +635,48 @@ export async function consumeEmailChangeRateLimit(
   }
   return consumeLimits(limits);
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// WebAuthn passkey authentication (bounds challenge generation and assertion attempts)
+// ---------------------------------------------------------------------------------------------------------
+
+export const PASSKEY_AUTH_WINDOW_SECONDS = 300;
+export const PASSKEY_OPTIONS_MAX_PER_IP = 20;
+export const PASSKEY_VERIFY_MAX_PER_IP = 15;
+export const PASSKEY_AUTH_MAX_PER_EMAIL = 10;
+export const PASSKEY_AUTH_GLOBAL_MAX = 300;
+
+/** Counts one passkey sign-in options or verify request per client IP (and optional email hash). */
+export async function consumePasskeyAuthRateLimit(
+  action: 'options' | 'verify',
+  ip: string | null,
+  email?: string
+): Promise<LoginRateLimitCheckResult> {
+  const normIp = normalizeLoginIp(ip);
+  const limits: MailLimit[] = [];
+  if (email && email.trim().length > 0) {
+    limits.push({
+      key: `passkey_${action}:email:${sha256(email.toLowerCase().trim())}`,
+      max: PASSKEY_AUTH_MAX_PER_EMAIL,
+      windowSeconds: PASSKEY_AUTH_WINDOW_SECONDS,
+      reason: 'email',
+    });
+  }
+  if (normIp) {
+    limits.push({
+      key: `passkey_${action}:ip:${normIp}`,
+      max: action === 'options' ? PASSKEY_OPTIONS_MAX_PER_IP : PASSKEY_VERIFY_MAX_PER_IP,
+      windowSeconds: PASSKEY_AUTH_WINDOW_SECONDS,
+      reason: 'ip',
+    });
+  }
+  if (usesGlobalCounter(ip)) {
+    limits.push({
+      key: `passkey_${action}:global`,
+      max: PASSKEY_AUTH_GLOBAL_MAX,
+      windowSeconds: PASSKEY_AUTH_WINDOW_SECONDS,
+      reason: 'global',
+    });
+  }
+  return consumeLimits(limits);
+}
