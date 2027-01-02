@@ -163,6 +163,20 @@ describe('the pull request workflow', () => {
     expect(Number(nodeSteps[0]?.with?.['node-version']), 'the Node.js setup before the step').toBeGreaterThanOrEqual(22);
   });
 
+  it('verifies all five multi-language SDK runtimes before running sharded tests in strict mode', () => {
+    expect(listShardedTests()).toContain('tests/sdk-multilang.test.ts');
+    const steps = ci.jobs.tests.steps;
+    const verifyAt = steps.findIndex((step) => step.name === 'Verify multi-language SDK runtimes');
+    const vitestAt = steps.findIndex((step) => step.name === 'Run unit and integration tests');
+    expect(verifyAt).toBeGreaterThan(-1);
+    expect(verifyAt).toBeLessThan(vitestAt);
+    const run = steps[verifyAt].run ?? '';
+    for (const cmd of ['javac -version', 'java -version', 'ruby -v', 'go version', 'php -v', 'dotnet --version']) {
+      expect(run, `runtime check missing ${cmd}`).toContain(cmd);
+    }
+    expect(steps[vitestAt].env?.ORACLE_STRICT_MODE).toBe('1');
+  });
+
   it('does not install the test tools for the static gates and runs Semgrep strictly over src, scripts, deploy, and Dockerfiles', () => {
     const uses = ci.jobs.checks.steps.map((step) => step.uses ?? '');
     expect(uses).not.toContain('./.github/actions/ci-setup');

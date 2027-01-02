@@ -593,6 +593,20 @@ jobs:
       - name: Fetch the corpus files the tests read
         uses: ./.github/actions/test-samples
 
+      # All five multi-language SDK runtimes are preinstalled on ubuntu-24.04; verify them upfront so a runner image change
+      # fails with a clear diagnostic before tests/sdk-multilang.test.ts executes in strict mode.
+      - name: Verify multi-language SDK runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          javac -version
+          java -version
+          ruby -v
+          go version
+          php -v
+          php -r 'foreach (["curl", "hash", "json"] as $ext) { if (!extension_loaded($ext)) { fwrite(STDERR, "missing PHP extension: $ext\n"); exit(1); } }'
+          dotnet --version
+
       # The planner leaves out the registry conformance gate (its own jobs) and the timing suites (nightly). The JSON report
       # holds the wall time of every file; the upload below keeps it, so the plan's duration table is refreshed from real CI
       # numbers with `node scripts/ci-test-shards.mjs --update <reports>` (the reports of the shards of one full run). On full

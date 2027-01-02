@@ -30,6 +30,33 @@ const HAS_GO = hasCommand('go', ['version']);
 const HAS_PHP = hasCommand('php', ['-v']);
 const HAS_DOTNET = hasCommand('dotnet', ['--version']);
 
+function findMissingSdkRuntimes(availability: Record<string, boolean>): string[] {
+  return Object.entries(availability)
+    .filter(([, available]) => !available)
+    .map(([name]) => name);
+}
+
+function assertRequiredSdkRuntimesOnCi(
+  availability: Record<string, boolean>,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  if (env.CI !== 'true' && env.CI !== '1') return;
+  const missing = findMissingSdkRuntimes(availability);
+  if (missing.length > 0) {
+    throw new Error(
+      `CI requires all multi-language SDK runtimes for tests/sdk-multilang.test.ts without silent skips; missing: ${missing.join(', ')}`,
+    );
+  }
+}
+
+assertRequiredSdkRuntimesOnCi({
+  'javac and java': HAS_JAVA,
+  ruby: HAS_RUBY,
+  go: HAS_GO,
+  php: HAS_PHP,
+  dotnet: HAS_DOTNET,
+});
+
 interface StubRecorder {
   sameOriginDownloadAuths: Array<string | undefined>;
   foreignDownloadAuths: Array<string | undefined>;
@@ -553,6 +580,16 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
       const readme = fs.readFileSync(path.join(SDK_ROOT, lang, 'README.md'), 'utf8');
       expect(readme.length).toBeGreaterThan(200);
     }
+  });
+
+  it('fails closed on CI when any SDK runtime is missing and allows local skips when CI is unset', () => {
+    const allPresent = { 'javac and java': true, ruby: true, go: true, php: true, dotnet: true };
+    const missingTwo = { 'javac and java': true, ruby: true, go: false, php: false, dotnet: true };
+    expect(() => assertRequiredSdkRuntimesOnCi(allPresent, { CI: 'true' })).not.toThrow();
+    expect(() => assertRequiredSdkRuntimesOnCi(missingTwo, {})).not.toThrow();
+    expect(() => assertRequiredSdkRuntimesOnCi(missingTwo, { CI: 'false' })).not.toThrow();
+    expect(() => assertRequiredSdkRuntimesOnCi(missingTwo, { CI: 'true' })).toThrow(/missing: go, php/);
+    expect(() => assertRequiredSdkRuntimesOnCi(missingTwo, { CI: '1' })).toThrow(/missing: go, php/);
   });
 
   describe.skipIf(skipUnless('javac and java', HAS_JAVA))('Java SDK live round-trip against stub HTTP servers', () => {
