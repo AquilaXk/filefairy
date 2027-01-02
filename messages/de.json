@@ -2338,9 +2338,22 @@
         "key128": "128-Bit AES",
         "key256": "256-Bit AES",
         "permissions": "Erlaubte Aktionen",
-        "permPrint": "Drucken erlauben",
+        "permPrint": "Drucken",
         "permCopy": "Kopieren von Text und Grafiken erlauben",
-        "permModify": "Änderungen am Dokument erlauben"
+        "permModify": "Dokumentänderungen",
+        "permAnnotate": "Kommentare und Anmerkungen erlauben",
+        "printOptions": {
+          "full": "Volle Qualität",
+          "low": "Niedrige Auflösung",
+          "none": "Nicht erlaubt"
+        },
+        "modifyOptions": {
+          "none": "Nicht erlaubt",
+          "assembly": "Seiten einfügen, drehen oder löschen",
+          "form": "Formulare ausfüllen und signieren",
+          "annotate": "Kommentare und Formulare",
+          "all": "Alle Änderungen"
+        }
       },
       "unlock": {
         "password": "Passwort",
@@ -2367,7 +2380,19 @@
         "posBottomRight": "Unten rechts",
         "rotation": "Winkel (Grad)",
         "pages": "Seiten",
-        "pagesHint": "Alle Seiten (z. B. 1-3,5)"
+        "pagesHint": "Alle Seiten (z. B. 1-3,5)",
+        "fontSize": "Schriftgröße (pt)",
+        "fontColor": "Textfarbe",
+        "fontColorPicker": "Textfarbe für Wasserzeichen wählen",
+        "layer": "Ebenenposition",
+        "layerOver": "Über dem Seiteninhalt",
+        "layerUnder": "Unter dem Seiteninhalt",
+        "posTopLeft": "Oben links",
+        "posTopCenter": "Oben Mitte",
+        "posCenterLeft": "Mitte links",
+        "posCenterRight": "Mitte rechts",
+        "posBottomLeft": "Unten links",
+        "posBottomCenter": "Unten Mitte"
       },
       "sign": {
         "privacyNotice": "Zertifikate und private Schlüssel gelten nur für diesen PDF-Signierauftrag und erscheinen nicht in der Auftragsliste.",
@@ -2392,7 +2417,27 @@
         },
         "reason": "Grund (optional)",
         "location": "Ort (optional)",
-        "fileTooLarge": "Die Zertifikatsdatei überschreitet das zulässige Größenlimit."
+        "fileTooLarge": "Die Zertifikatsdatei überschreitet das zulässige Größenlimit.",
+        "subFilter": "Signaturprofil",
+        "subFilters": {
+          "pkcs7": "PKCS#7 abgetrennt (Standard)",
+          "pades": "PAdES-BES (ETSI-Standard)"
+        },
+        "name": "Name des Unterzeichners (optional)",
+        "contactInfo": "Kontaktinformation (optional)",
+        "visibleToggle": "Sichtbaren Signaturstempel hinzufügen",
+        "visiblePage": "Stempelseite",
+        "visibleFontSize": "Stempelschriftgröße (pt)",
+        "visibleX": "X (pt)",
+        "visibleY": "Y (pt)",
+        "visibleWidth": "Breite (pt)",
+        "visibleHeight": "Höhe (pt)",
+        "visibleText": "Stempeltext (optional)",
+        "visibleTextHint": "Digital signiert",
+        "visibleBorderColor": "Rahmenfarbe",
+        "visibleBorderColorPicker": "Rahmenfarbe für Stempel wählen",
+        "visibleBackgroundColor": "Hintergrundfarbe",
+        "visibleBackgroundColorPicker": "Hintergrundfarbe für Stempel wählen"
       },
       "redact": {
         "preset": "Erkennungsprofil",
@@ -2406,7 +2451,26 @@
         "overlayText": "Ersatztext (optional)",
         "overlayPlaceholder": "UNKENNTLICH",
         "caseSensitive": "Groß-/Kleinschreibung beachten",
-        "stripMetadata": "Dokument-Metadaten entfernen"
+        "stripMetadata": "Dokument-Metadaten entfernen",
+        "mode": "Schwärzungsmodus",
+        "modes": {
+          "auto": "Automatisch (Stream-Entfernung mit Raster-Fallback)",
+          "stream": "Nur Stream-Entfernung (verlustfrei)",
+          "rasterize": "Betroffene Seiten rastern"
+        },
+        "dpi": "Raster-DPI (150-300)",
+        "color": "Füllfarbe der Schwärzung",
+        "colorPicker": "Füllfarbe der Schwärzung wählen",
+        "regions": "Manuelle Schwärzungsbereiche (optional)",
+        "addRegion": "Bereich hinzufügen",
+        "regionsHelp": "Koordinaten in PDF-Punkten ab der linken unteren Seitenecke.",
+        "regionRow": "Bereich {index}",
+        "removeRegion": "Bereich {index} entfernen",
+        "regionPage": "Seite",
+        "regionX": "X (pt)",
+        "regionY": "Y (pt)",
+        "regionWidth": "Breite",
+        "regionHeight": "Höhe"
       },
       "metadata": {
         "help": "Gib Werte für Felder ein, die in PDF-, JPEG-, PNG-, WebP-, TIFF-, MP4- oder MP3-Dateien geschrieben werden sollen.",
@@ -2417,8 +2481,12 @@
           "keywords": "Schlagwörter",
           "artist": "Künstler",
           "copyright": "Urheberrecht",
-          "description": "Beschreibung"
-        }
+          "description": "Beschreibung",
+          "creator": "Erstellerprogramm (PDF)",
+          "producer": "PDF-Erzeuger (PDF)"
+        },
+        "removeField": "Entfernen",
+        "willRemove": "Wird beim Speichern entfernt"
       },
       "thumbnail": {
         "format": "Ausgabeformat",
@@ -2474,10 +2542,30 @@
           "aac": "AAC",
           "opus": "Opus"
         },
-        "auto": "Automatisch"
+        "auto": "Automatisch",
+        "segmentSecondsHelp": "Ganzzahl zwischen 2 und 10 Sekunden eingeben."
       },
       "crop": {
-        "help": "Der Zuschnitt behält die Bildmitte in der gewählten Breite und Höhe."
+        "help": "Schneidet das Bild anhand eines Ankerpunkts oder exakter Koordinaten auf Breite und Höhe zu.",
+        "modeLabel": "Zuschnittposition",
+        "modeAnchor": "Ankerpunkt",
+        "modeCoords": "Exakte Koordinaten (X / Y)",
+        "position": "Anker",
+        "left": "Linker Versatz X (px)",
+        "top": "Oberer Versatz Y (px)",
+        "positions": {
+          "center": "Mitte",
+          "north": "Oben",
+          "northeast": "Oben rechts",
+          "east": "Rechts",
+          "southeast": "Unten rechts",
+          "south": "Unten",
+          "southwest": "Unten links",
+          "west": "Links",
+          "northwest": "Oben links",
+          "entropy": "Automatisch (hohe Details)",
+          "attention": "Automatisch (Hauptmotiv)"
+        }
       },
       "trim": {
         "start": "Startzeit",
@@ -2490,6 +2578,13 @@
       "password": {
         "label": "Passwort",
         "hint": "Passwort (falls verschlüsselt)"
+      },
+      "pdfAccess": {
+        "heading": "Zugriff auf verschlüsseltes PDF (optional)",
+        "passwordLabel": "PDF-Passwort",
+        "passwordHint": "Passwort eingeben, falls das PDF gesperrt ist",
+        "help": "Nur erforderlich, wenn die Eingabe-PDF verschlüsselt oder bearbeitungsgeschützt ist.",
+        "confirmRights": "Ich bin berechtigt, dieses Dokument zu bearbeiten"
       }
     }
   },
@@ -3250,7 +3345,24 @@
       "viewportWidthLabel": "Ansichtsbreite (px)",
       "viewportHeightLabel": "Ansichtshöhe (px)",
       "fullPageLabel": "Gesamte Seitenhöhe erfassen",
-      "qualityLabel": "JPG-Qualität"
+      "qualityLabel": "JPG-Qualität",
+      "pageRangesLabel": "Seitenbereiche (optional)",
+      "pageRangesHint": "1-3,5",
+      "pageRangesHelp": "Leer lassen, um alle Seiten einzuschließen.",
+      "displayHeaderFooterLabel": "Kopf- und Fußzeile anzeigen",
+      "headerTemplateLabel": "Kopfzeilenvorlage",
+      "footerTemplateLabel": "Fußzeilenvorlage",
+      "headerFooterHelp": "Unterstützt die Platzhalter title, url, date, pageNumber und totalPages.",
+      "pageLoadSection": "Seitenladen und Darstellung",
+      "delayMsLabel": "Zusätzliche Wartezeit (ms)",
+      "delayMsHelp": "0 bis 30000 ms nach dem Laden der Seite.",
+      "cssMediaTypeLabel": "CSS-Medientyp",
+      "cssMediaDefault": "Standard",
+      "cssMediaScreen": "Bildschirm (screen)",
+      "cssMediaPrint": "Druck (print)",
+      "closeCookieBannersLabel": "Cookie-Hinweisbanner automatisch schließen",
+      "headerTemplateHint": "Dokumenttitel oder Kopfzeilentext",
+      "footerTemplateHint": "Seitenzahl oder Fußzeilentext"
     }
   },
   "formatDescriptions": {

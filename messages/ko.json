@@ -2338,9 +2338,22 @@
         "key128": "128비트 AES",
         "key256": "256비트 AES",
         "permissions": "허용 권한",
-        "permPrint": "인쇄 허용",
+        "permPrint": "인쇄 권한",
         "permCopy": "텍스트·이미지 복사 허용",
-        "permModify": "문서 수정 허용"
+        "permModify": "문서 편집 권한",
+        "permAnnotate": "주석 및 양식 작성 허용",
+        "printOptions": {
+          "full": "고화질 인쇄 허용",
+          "low": "저화질 인쇄만 허용",
+          "none": "인쇄 금지"
+        },
+        "modifyOptions": {
+          "none": "편집 금지",
+          "assembly": "페이지 추가, 회전, 삭제만 허용",
+          "form": "양식 작성 및 서명만 허용",
+          "annotate": "주석 추가 및 양식 작성 허용",
+          "all": "모든 편집 허용"
+        }
       },
       "unlock": {
         "password": "암호",
@@ -2367,7 +2380,19 @@
         "posBottomRight": "오른쪽 아래",
         "rotation": "회전 각도(°)",
         "pages": "적용 페이지",
-        "pagesHint": "모든 페이지 (예: 1-3,5)"
+        "pagesHint": "모든 페이지 (예: 1-3,5)",
+        "fontSize": "글자 크기 (pt)",
+        "fontColor": "글자 색상",
+        "fontColorPicker": "워터마크 글자 색상 선택",
+        "layer": "배치 위치",
+        "layerOver": "본문 위에 표시",
+        "layerUnder": "본문 뒤에 표시",
+        "posTopLeft": "좌측 상단",
+        "posTopCenter": "상단 가운데",
+        "posCenterLeft": "좌측 가운데",
+        "posCenterRight": "우측 가운데",
+        "posBottomLeft": "좌측 하단",
+        "posBottomCenter": "하단 가운데"
       },
       "sign": {
         "privacyNotice": "인증서와 개인 키는 이번 PDF 서명 작업에만 사용하며 작업 목록에는 포함되지 않습니다.",
@@ -2392,7 +2417,27 @@
         },
         "reason": "서명 사유 (선택)",
         "location": "서명 위치 (선택)",
-        "fileTooLarge": "인증서 파일이 허용 크기를 넘었습니다."
+        "fileTooLarge": "인증서 파일이 허용 크기를 넘었습니다.",
+        "subFilter": "서명 표준",
+        "subFilters": {
+          "pkcs7": "PKCS#7 분리 서명 (기본)",
+          "pades": "PAdES-BES (유럽 표준)"
+        },
+        "name": "서명자 이름 (선택)",
+        "contactInfo": "연락처 (선택)",
+        "visibleToggle": "화면에 보이는 서명 도장 표시",
+        "visiblePage": "표시 페이지",
+        "visibleFontSize": "도장 글자 크기 (pt)",
+        "visibleX": "X (pt)",
+        "visibleY": "Y (pt)",
+        "visibleWidth": "너비 (pt)",
+        "visibleHeight": "높이 (pt)",
+        "visibleText": "도장 문구 (선택)",
+        "visibleTextHint": "서명 완료",
+        "visibleBorderColor": "테두리 색상",
+        "visibleBorderColorPicker": "도장 테두리 색상 선택",
+        "visibleBackgroundColor": "배경 색상",
+        "visibleBackgroundColorPicker": "도장 배경 색상 선택"
       },
       "redact": {
         "preset": "자동 탐지 설정",
@@ -2406,7 +2451,26 @@
         "overlayText": "대체 문구 (선택)",
         "overlayPlaceholder": "비공개",
         "caseSensitive": "대소문자 구분",
-        "stripMetadata": "문서 메타데이터 함께 제거"
+        "stripMetadata": "문서 메타데이터 함께 제거",
+        "mode": "삭제 처리 방식",
+        "modes": {
+          "auto": "자동 (본문 제거, 필요 시 이미지 변환)",
+          "stream": "본문 직접 제거만 사용",
+          "rasterize": "해당 페이지를 이미지로 변환해 가리기"
+        },
+        "dpi": "변환 해상도 DPI (150-300)",
+        "color": "가림 영역 색상",
+        "colorPicker": "가림 영역 색상 선택",
+        "regions": "직접 지정 가림 영역 (선택)",
+        "addRegion": "영역 추가",
+        "regionsHelp": "각 페이지의 좌측 하단을 기준으로 PDF 포인트 좌표로 입력합니다.",
+        "regionRow": "영역 {index}",
+        "removeRegion": "영역 {index} 삭제",
+        "regionPage": "페이지",
+        "regionX": "X (pt)",
+        "regionY": "Y (pt)",
+        "regionWidth": "너비",
+        "regionHeight": "높이"
       },
       "metadata": {
         "help": "PDF, JPEG, PNG, WebP, TIFF, MP4, MP3 파일에 기록할 메타데이터 값을 입력하세요.",
@@ -2417,8 +2481,12 @@
           "keywords": "키워드",
           "artist": "아티스트",
           "copyright": "저작권",
-          "description": "설명"
-        }
+          "description": "설명",
+          "creator": "생성 앱 (PDF)",
+          "producer": "PDF 제작 도구 (PDF)"
+        },
+        "removeField": "삭제",
+        "willRemove": "저장 시 이 항목을 삭제합니다"
       },
       "thumbnail": {
         "format": "출력 형식",
@@ -2474,10 +2542,30 @@
           "aac": "AAC",
           "opus": "Opus"
         },
-        "auto": "자동"
+        "auto": "자동",
+        "segmentSecondsHelp": "2에서 10 사이의 정수로 입력하세요."
       },
       "crop": {
-        "help": "선택한 너비와 높이에 맞춰 이미지 가운데를 자릅니다."
+        "help": "기준 위치 또는 시작 좌표를 정해 선택한 너비와 높이로 이미지를 자릅니다.",
+        "modeLabel": "자르기 기준",
+        "modeAnchor": "기준 위치",
+        "modeCoords": "직접 좌표 지정 (X / Y)",
+        "position": "기준 위치",
+        "left": "좌측 시작 X (px)",
+        "top": "위쪽 시작 Y (px)",
+        "positions": {
+          "center": "가운데",
+          "north": "위쪽",
+          "northeast": "오른쪽 위",
+          "east": "오른쪽",
+          "southeast": "오른쪽 아래",
+          "south": "아래쪽",
+          "southwest": "좌측 하단",
+          "west": "좌측",
+          "northwest": "좌측 상단",
+          "entropy": "자동 (디테일 중심)",
+          "attention": "자동 (주요 피사체 중심)"
+        }
       },
       "trim": {
         "start": "시작 시간",
@@ -2490,6 +2578,13 @@
       "password": {
         "label": "암호",
         "hint": "암호 (암호화된 경우)"
+      },
+      "pdfAccess": {
+        "heading": "암호화된 PDF 접근 (선택)",
+        "passwordLabel": "PDF 암호",
+        "passwordHint": "잠긴 PDF일 때 암호를 입력하세요",
+        "help": "입력 PDF에 암호나 편집 제한이 있을 때만 필요합니다.",
+        "confirmRights": "이 문서를 편집할 권한이 있습니다"
       }
     }
   },
@@ -2847,6 +2942,7 @@
     "cad": "CAD·3D"
   },
   "formatDescriptions": {
+    "123": "Lotus 1-2-3 97, 98, Millennium Edition 통합 문서입니다.",
     "mp3": "MPEG-1 Audio Layer III. 가장 널리 쓰이는 표준 손실 압축 오디오 형식입니다.",
     "wav": "웨이브폼 오디오 파일 형식. 비압축 선형 PCM 오디오입니다.",
     "wave": "대체 확장자 .wave로 저장한 웨이브폼 오디오 파일입니다.",
@@ -2982,7 +3078,6 @@
     "wks": "Lotus 1-2-3 Release 1 워크시트 형식입니다.",
     "wk3": "Lotus 1-2-3 Release 3의 다중 시트 통합 문서입니다.",
     "wk4": "Lotus 1-2-3 Release 4·5의 다중 시트 통합 문서입니다.",
-    "123": "Lotus 1-2-3 97, 98, Millennium Edition 통합 문서입니다.",
     "slk": "스프레드시트를 위한 Microsoft SYLK(Symbolic Link) 텍스트 형식입니다.",
     "qpw": "Corel Quattro Pro 스프레드시트 문서입니다.",
     "prn": "공백으로 정렬한 인쇄용 스프레드시트 텍스트 출력입니다.",
@@ -3600,7 +3695,24 @@
       "viewportWidthLabel": "화면 너비 (px)",
       "viewportHeightLabel": "화면 높이 (px)",
       "fullPageLabel": "전체 페이지 높이 캡처",
-      "qualityLabel": "JPG 화질"
+      "qualityLabel": "JPG 화질",
+      "pageRangesLabel": "포함할 페이지 범위 (선택)",
+      "pageRangesHint": "1-3,5",
+      "pageRangesHelp": "비워 두면 모든 페이지를 포함합니다.",
+      "displayHeaderFooterLabel": "상단 및 하단 문구 표시",
+      "headerTemplateLabel": "상단 문구 서식",
+      "footerTemplateLabel": "하단 문구 서식",
+      "headerFooterHelp": "title, url, date, pageNumber, totalPages 항목을 지원합니다.",
+      "pageLoadSection": "페이지 불러오기 및 표시",
+      "delayMsLabel": "추가 대기 시간 (ms)",
+      "delayMsHelp": "페이지 불러오기 후 0에서 30000 ms까지 대기합니다.",
+      "cssMediaTypeLabel": "CSS 미디어 유형",
+      "cssMediaDefault": "기본값",
+      "cssMediaScreen": "화면용 (screen)",
+      "cssMediaPrint": "인쇄용 (print)",
+      "closeCookieBannersLabel": "쿠키 동의 안내 닫기 시도",
+      "headerTemplateHint": "문서 제목 또는 상단 문구",
+      "footerTemplateHint": "페이지 번호 또는 하단 문구"
     }
   }
 }

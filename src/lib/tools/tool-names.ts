@@ -182,7 +182,6 @@ export const TOOLS_WITH_OPTIONS: ReadonlySet<WebTool> = new Set<WebTool>([
   'media-package',
   'protect',
   'redact-pdf',
-  'remove-exif',
   'reorder-pages',
   'resize-image',
   'rotate',

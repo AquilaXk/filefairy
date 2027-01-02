@@ -207,6 +207,87 @@ describe('Dedicated URL-input workbench UI for website capture pages', () => {
     expect(urlInput.value).toBe('');
   });
 
+  it('exposes delayMs, cssMediaType, closeCookieBanners, PDF header/footer templates, and pageRanges in CaptureOptionsModal', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/viewer/plan') return new Response(JSON.stringify({ success: false }), { status: 401 });
+      if (url === '/api/capture/jobs' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ success: true, jobId: 'cap-adv-1', status: 'waiting', progress: 0 }), { status: 201 });
+      }
+      if (url === '/api/queue/jobs/cap-adv-1') {
+        return new Response(
+          JSON.stringify({
+            id: 'cap-adv-1',
+            state: 'completed',
+            progress: 100,
+            returnvalue: {
+              jobId: 'cap-adv-1',
+              status: 'completed',
+              downloadUrl: '/api/storage/file/results%2Fcap-adv-1%2Fexample.com.pdf',
+              filename: 'example.com.pdf',
+              size: 2048,
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const host = await mountCaptureSlug('save-website-as-pdf', 'en');
+    const optionsBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Options'))!;
+    await act(async () => optionsBtn.click());
+
+    const pageRangesInput = document.querySelector<HTMLInputElement>('#capture-pdf-page-ranges')!;
+    const headerFooterCheck = document.querySelector<HTMLInputElement>('#capture-pdf-header-footer')!;
+    const delayInput = document.querySelector<HTMLInputElement>('#capture-delay-ms')!;
+    const cssMediaSelect = document.querySelector<HTMLSelectElement>('#capture-css-media')!;
+    const cookieCheck = document.querySelector<HTMLInputElement>('#capture-close-cookie-banners')!;
+
+    await act(async () => {
+      setInputValue(pageRangesInput, '1-2,4');
+      headerFooterCheck.click();
+      setInputValue(delayInput, '1500');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(cssMediaSelect, 'print');
+      cssMediaSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      cookieCheck.click();
+    });
+
+    const headerTemplateInput = document.querySelector<HTMLInputElement>('#capture-pdf-header-template')!;
+    const footerTemplateInput = document.querySelector<HTMLInputElement>('#capture-pdf-footer-template')!;
+    await act(async () => {
+      setInputValue(headerTemplateInput, 'Report Header');
+      setInputValue(footerTemplateInput, 'Page <span class="pageNumber"></span>');
+    });
+
+    const saveBtn = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent === 'Save')!;
+    await act(async () => saveBtn.click());
+
+    await act(async () => setInputValue(host.querySelector<HTMLInputElement>('#capture-url-input')!, 'https://example.com'));
+    await act(async () => {
+      host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    await vi.waitFor(() => expect(host.querySelector('a[download="example.com.pdf"]')).not.toBeNull());
+    const postCall = fetchMock.mock.calls.find(([reqUrl]) => reqUrl === '/api/capture/jobs');
+    expect(JSON.parse(String(postCall![1]?.body))).toEqual({
+      url: 'https://example.com',
+      targetFormat: 'pdf',
+      options: {
+        delayMs: 1500,
+        cssMediaType: 'print',
+        closeCookieBanners: true,
+        pdf: {
+          pageRanges: '1-2,4',
+          displayHeaderFooter: true,
+          headerTemplate: 'Report Header',
+          footerTemplate: 'Page <span class="pageNumber"></span>',
+        },
+      },
+    });
+  });
+
   it('allows clearing and typing multi-digit viewport dimensions keystroke-by-keystroke and resets cleanly on format switch', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();

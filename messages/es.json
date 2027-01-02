@@ -2338,9 +2338,22 @@
         "key128": "AES de 128 bits",
         "key256": "AES de 256 bits",
         "permissions": "Acciones permitidas",
-        "permPrint": "Permitir impresión",
+        "permPrint": "Impresión",
         "permCopy": "Permitir copia de texto y gráficos",
-        "permModify": "Permitir modificaciones del documento"
+        "permModify": "Cambios en el documento",
+        "permAnnotate": "Permitir comentarios y anotaciones",
+        "printOptions": {
+          "full": "Calidad completa",
+          "low": "Baja resolución",
+          "none": "No permitido"
+        },
+        "modifyOptions": {
+          "none": "No permitido",
+          "assembly": "Insertar, girar o eliminar páginas",
+          "form": "Rellenar formularios y firmar",
+          "annotate": "Comentarios y formularios",
+          "all": "Todos los cambios"
+        }
       },
       "unlock": {
         "password": "Contraseña",
@@ -2367,7 +2380,19 @@
         "posBottomRight": "Inferior derecha",
         "rotation": "Ángulo (grados)",
         "pages": "Páginas",
-        "pagesHint": "Todas las páginas (p. ej. 1-3,5)"
+        "pagesHint": "Todas las páginas (p. ej. 1-3,5)",
+        "fontSize": "Tamaño de fuente (pt)",
+        "fontColor": "Color del texto",
+        "fontColorPicker": "Elegir color del texto de la marca de agua",
+        "layer": "Capa de ubicación",
+        "layerOver": "Sobre el contenido",
+        "layerUnder": "Debajo del contenido",
+        "posTopLeft": "Superior izquierda",
+        "posTopCenter": "Superior centro",
+        "posCenterLeft": "Centro izquierda",
+        "posCenterRight": "Centro derecha",
+        "posBottomLeft": "Inferior izquierda",
+        "posBottomCenter": "Inferior centro"
       },
       "sign": {
         "privacyNotice": "Los certificados y claves privadas solo se aplican a este trabajo de firma PDF y se omiten del historial de trabajos.",
@@ -2392,7 +2417,27 @@
         },
         "reason": "Motivo (opcional)",
         "location": "Ubicación (opcional)",
-        "fileTooLarge": "El archivo de credencial supera el límite de tamaño permitido."
+        "fileTooLarge": "El archivo de credencial supera el límite de tamaño permitido.",
+        "subFilter": "Perfil de firma",
+        "subFilters": {
+          "pkcs7": "PKCS#7 separado (predeterminado)",
+          "pades": "PAdES-BES (estándar ETSI)"
+        },
+        "name": "Nombre del firmante (opcional)",
+        "contactInfo": "Información de contacto (opcional)",
+        "visibleToggle": "Añadir sello de firma visible",
+        "visiblePage": "Página del sello",
+        "visibleFontSize": "Tamaño de fuente del sello (pt)",
+        "visibleX": "X (pt)",
+        "visibleY": "Y (pt)",
+        "visibleWidth": "Ancho (pt)",
+        "visibleHeight": "Alto (pt)",
+        "visibleText": "Texto del sello (opcional)",
+        "visibleTextHint": "Firmado digitalmente",
+        "visibleBorderColor": "Color del borde",
+        "visibleBorderColorPicker": "Elegir color del borde del sello",
+        "visibleBackgroundColor": "Color de fondo",
+        "visibleBackgroundColorPicker": "Elegir color de fondo del sello"
       },
       "redact": {
         "preset": "Perfil de detección",
@@ -2406,7 +2451,26 @@
         "overlayText": "Etiqueta de reemplazo (opcional)",
         "overlayPlaceholder": "CENSURADO",
         "caseSensitive": "Distinguir mayúsculas",
-        "stripMetadata": "Eliminar metadatos del documento"
+        "stripMetadata": "Eliminar metadatos del documento",
+        "mode": "Modo de censura",
+        "modes": {
+          "auto": "Automático (flujo con respaldo rasterizado)",
+          "stream": "Solo extracción de flujo (sin pérdida)",
+          "rasterize": "Rasterizar páginas afectadas"
+        },
+        "dpi": "DPI de rasterizado (150-300)",
+        "color": "Color de relleno de censura",
+        "colorPicker": "Elegir color de relleno de censura",
+        "regions": "Regiones manuales de censura (opcional)",
+        "addRegion": "Añadir región",
+        "regionsHelp": "Las coordenadas usan puntos PDF desde la esquina inferior izquierda.",
+        "regionRow": "Región {index}",
+        "removeRegion": "Eliminar región {index}",
+        "regionPage": "Página",
+        "regionX": "X (pt)",
+        "regionY": "Y (pt)",
+        "regionWidth": "Ancho",
+        "regionHeight": "Alto"
       },
       "metadata": {
         "help": "Introduce valores para los campos que quieras escribir en archivos PDF, JPEG, PNG, WebP, TIFF, MP4 o MP3.",
@@ -2417,8 +2481,12 @@
           "keywords": "Palabras clave",
           "artist": "Artista",
           "copyright": "Derechos de autor",
-          "description": "Descripción"
-        }
+          "description": "Descripción",
+          "creator": "Aplicación creadora (PDF)",
+          "producer": "Productor PDF (PDF)"
+        },
+        "removeField": "Eliminar",
+        "willRemove": "Se eliminará al guardar"
       },
       "thumbnail": {
         "format": "Formato de salida",
@@ -2474,10 +2542,30 @@
           "aac": "AAC",
           "opus": "Opus"
         },
-        "auto": "Automático"
+        "auto": "Automático",
+        "segmentSecondsHelp": "Introduce un número entero entre 2 y 10 segundos."
       },
       "crop": {
-        "help": "El recorte conserva el centro de la imagen con el ancho y alto elegidos."
+        "help": "Recorta la imagen al ancho y alto elegidos mediante un punto de anclaje o coordenadas exactas.",
+        "modeLabel": "Ubicación del recorte",
+        "modeAnchor": "Punto de anclaje",
+        "modeCoords": "Coordenadas exactas (X / Y)",
+        "position": "Anclaje",
+        "left": "Desplazamiento izquierdo X (px)",
+        "top": "Desplazamiento superior Y (px)",
+        "positions": {
+          "center": "Centro",
+          "north": "Superior",
+          "northeast": "Superior derecha",
+          "east": "Derecha",
+          "southeast": "Inferior derecha",
+          "south": "Inferior",
+          "southwest": "Inferior izquierda",
+          "west": "Izquierda",
+          "northwest": "Superior izquierda",
+          "entropy": "Inteligente (mayor detalle)",
+          "attention": "Inteligente (zona principal)"
+        }
       },
       "trim": {
         "start": "Hora de inicio",
@@ -2490,6 +2578,13 @@
       "password": {
         "label": "Contraseña",
         "hint": "Contraseña (si está cifrado)"
+      },
+      "pdfAccess": {
+        "heading": "Acceso a PDF cifrado (opcional)",
+        "passwordLabel": "Contraseña del PDF",
+        "passwordHint": "Introduce la contraseña si el PDF está protegido",
+        "help": "Solo es necesario cuando el PDF de entrada está cifrado o restringe la edición.",
+        "confirmRights": "Tengo permiso para editar este documento"
       }
     }
   },
@@ -3250,7 +3345,24 @@
       "viewportWidthLabel": "Ancho de ventana (px)",
       "viewportHeightLabel": "Alto de ventana (px)",
       "fullPageLabel": "Capturar altura completa de la página",
-      "qualityLabel": "Calidad JPG"
+      "qualityLabel": "Calidad JPG",
+      "pageRangesLabel": "Rangos de páginas (opcional)",
+      "pageRangesHint": "1-3,5",
+      "pageRangesHelp": "Déjalo vacío para incluir todas las páginas.",
+      "displayHeaderFooterLabel": "Mostrar encabezado y pie de página",
+      "headerTemplateLabel": "Plantilla de encabezado",
+      "footerTemplateLabel": "Plantilla de pie de página",
+      "headerFooterHelp": "Admite los marcadores title, url, date, pageNumber y totalPages.",
+      "pageLoadSection": "Carga y renderizado de página",
+      "delayMsLabel": "Espera adicional (ms)",
+      "delayMsHelp": "Entre 0 y 30000 ms tras cargar la página.",
+      "cssMediaTypeLabel": "Tipo de medio CSS",
+      "cssMediaDefault": "Predeterminado",
+      "cssMediaScreen": "Pantalla (screen)",
+      "cssMediaPrint": "Impresión (print)",
+      "closeCookieBannersLabel": "Intentar cerrar avisos de cookies",
+      "headerTemplateHint": "Título del documento o texto de encabezado",
+      "footerTemplateHint": "Número de página o texto de pie de página"
     }
   },
   "formatDescriptions": {

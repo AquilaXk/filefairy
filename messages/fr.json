@@ -2338,9 +2338,22 @@
         "key128": "AES 128 bits",
         "key256": "AES 256 bits",
         "permissions": "Actions autorisées",
-        "permPrint": "Autoriser l'impression",
+        "permPrint": "Impression",
         "permCopy": "Autoriser la copie de texte et graphiques",
-        "permModify": "Autoriser les modifications du document"
+        "permModify": "Modifications du document",
+        "permAnnotate": "Autoriser les commentaires et annotations",
+        "printOptions": {
+          "full": "Haute qualité",
+          "low": "Basse résolution",
+          "none": "Interdite"
+        },
+        "modifyOptions": {
+          "none": "Interdites",
+          "assembly": "Insérer, pivoter ou supprimer des pages",
+          "form": "Remplir les formulaires et signer",
+          "annotate": "Commentaires et formulaires",
+          "all": "Toutes les modifications"
+        }
       },
       "unlock": {
         "password": "Mot de passe",
@@ -2367,7 +2380,19 @@
         "posBottomRight": "En bas à droite",
         "rotation": "Angle (degrés)",
         "pages": "Pages",
-        "pagesHint": "Toutes les pages (ex. 1-3,5)"
+        "pagesHint": "Toutes les pages (ex. 1-3,5)",
+        "fontSize": "Taille de police (pt)",
+        "fontColor": "Couleur du texte",
+        "fontColorPicker": "Choisir la couleur du texte du filigrane",
+        "layer": "Calque",
+        "layerOver": "Au-dessus du contenu",
+        "layerUnder": "Sous le contenu",
+        "posTopLeft": "Haut gauche",
+        "posTopCenter": "Haut centre",
+        "posCenterLeft": "Centre gauche",
+        "posCenterRight": "Centre droite",
+        "posBottomLeft": "Bas gauche",
+        "posBottomCenter": "Bas centre"
       },
       "sign": {
         "privacyNotice": "Les certificats et clés privées s'appliquent uniquement à cette signature PDF et sont exclus de la liste des tâches.",
@@ -2392,7 +2417,27 @@
         },
         "reason": "Motif (optionnel)",
         "location": "Lieu (optionnel)",
-        "fileTooLarge": "Le fichier d'identifiant dépasse la taille maximale autorisée."
+        "fileTooLarge": "Le fichier d'identifiant dépasse la taille maximale autorisée.",
+        "subFilter": "Profil de signature",
+        "subFilters": {
+          "pkcs7": "PKCS#7 détaché (par défaut)",
+          "pades": "PAdES-BES (norme ETSI)"
+        },
+        "name": "Nom du signataire (optionnel)",
+        "contactInfo": "Coordonnées (optionnel)",
+        "visibleToggle": "Ajouter un tampon de signature visible",
+        "visiblePage": "Page du tampon",
+        "visibleFontSize": "Taille de police du tampon (pt)",
+        "visibleX": "X (pt)",
+        "visibleY": "Y (pt)",
+        "visibleWidth": "Largeur (pt)",
+        "visibleHeight": "Hauteur (pt)",
+        "visibleText": "Texte du tampon (optionnel)",
+        "visibleTextHint": "Signé numériquement",
+        "visibleBorderColor": "Couleur de bordure",
+        "visibleBorderColorPicker": "Choisir la couleur de bordure du tampon",
+        "visibleBackgroundColor": "Couleur de fond",
+        "visibleBackgroundColorPicker": "Choisir la couleur de fond du tampon"
       },
       "redact": {
         "preset": "Profil de détection",
@@ -2406,7 +2451,26 @@
         "overlayText": "Libellé de remplacement (optionnel)",
         "overlayPlaceholder": "MASQUE",
         "caseSensitive": "Respecter la casse",
-        "stripMetadata": "Supprimer les métadonnées du document"
+        "stripMetadata": "Supprimer les métadonnées du document",
+        "mode": "Mode de biffage",
+        "modes": {
+          "auto": "Automatique (flux avec secours rastérisé)",
+          "stream": "Suppression du flux uniquement (sans perte)",
+          "rasterize": "Rastériser les pages concernées"
+        },
+        "dpi": "DPI de rastérisation (150-300)",
+        "color": "Couleur de remplissage",
+        "colorPicker": "Choisir la couleur de remplissage du biffage",
+        "regions": "Zones manuelles à biffer (optionnel)",
+        "addRegion": "Ajouter une zone",
+        "regionsHelp": "Coordonnées en points PDF depuis le coin inférieur gauche de la page.",
+        "regionRow": "Zone {index}",
+        "removeRegion": "Supprimer la zone {index}",
+        "regionPage": "Page",
+        "regionX": "X (pt)",
+        "regionY": "Y (pt)",
+        "regionWidth": "Largeur",
+        "regionHeight": "Hauteur"
       },
       "metadata": {
         "help": "Saisissez les valeurs à écrire dans les fichiers PDF, JPEG, PNG, WebP, TIFF, MP4 ou MP3.",
@@ -2417,8 +2481,12 @@
           "keywords": "Mots-clés",
           "artist": "Artiste",
           "copyright": "Droits d'auteur",
-          "description": "Description"
-        }
+          "description": "Description",
+          "creator": "Créateur (PDF)",
+          "producer": "Producteur (PDF)"
+        },
+        "removeField": "Supprimer",
+        "willRemove": "Sera supprimé lors de la sauvegarde"
       },
       "thumbnail": {
         "format": "Format de sortie",
@@ -2474,10 +2542,30 @@
           "aac": "AAC",
           "opus": "Opus"
         },
-        "auto": "Automatique"
+        "auto": "Automatique",
+        "segmentSecondsHelp": "Saisissez un entier entre 2 et 10 secondes."
       },
       "crop": {
-        "help": "Le recadrage conserve le centre de l'image aux largeur et hauteur choisies."
+        "help": "Recadre l'image aux dimensions choisies via un point d'ancrage ou des coordonnées exactes.",
+        "modeLabel": "Position du recadrage",
+        "modeAnchor": "Point d'ancrage",
+        "modeCoords": "Coordonnées exactes (X / Y)",
+        "position": "Ancrage",
+        "left": "Décalage gauche X (px)",
+        "top": "Décalage haut Y (px)",
+        "positions": {
+          "center": "Centre",
+          "north": "Haut",
+          "northeast": "Haut droite",
+          "east": "Droite",
+          "southeast": "Bas droite",
+          "south": "Bas",
+          "southwest": "Bas gauche",
+          "west": "Gauche",
+          "northwest": "Haut gauche",
+          "entropy": "Automatique (fort détail)",
+          "attention": "Automatique (sujet principal)"
+        }
       },
       "trim": {
         "start": "Début",
@@ -2490,6 +2578,13 @@
       "password": {
         "label": "Mot de passe",
         "hint": "Mot de passe (si chiffré)"
+      },
+      "pdfAccess": {
+        "heading": "Accès PDF chiffré (optionnel)",
+        "passwordLabel": "Mot de passe PDF",
+        "passwordHint": "Saisissez le mot de passe si le PDF est protégé",
+        "help": "Nécessaire uniquement si le PDF source est chiffré ou protégé contre la modification.",
+        "confirmRights": "Je dispose des droits pour modifier ce document"
       }
     }
   },
@@ -3250,7 +3345,24 @@
       "viewportWidthLabel": "Largeur de fenêtre (px)",
       "viewportHeightLabel": "Hauteur de fenêtre (px)",
       "fullPageLabel": "Capturer toute la hauteur de la page",
-      "qualityLabel": "Qualité JPG"
+      "qualityLabel": "Qualité JPG",
+      "pageRangesLabel": "Plages de pages (optionnel)",
+      "pageRangesHint": "1-3,5",
+      "pageRangesHelp": "Laissez vide pour inclure toutes les pages.",
+      "displayHeaderFooterLabel": "Afficher l'en-tête et le pied de page",
+      "headerTemplateLabel": "Modèle d'en-tête",
+      "footerTemplateLabel": "Modèle de pied de page",
+      "headerFooterHelp": "Prend en charge les jetons title, url, date, pageNumber et totalPages.",
+      "pageLoadSection": "Chargement et rendu de la page",
+      "delayMsLabel": "Délai supplémentaire (ms)",
+      "delayMsHelp": "Entre 0 et 30000 ms après le chargement.",
+      "cssMediaTypeLabel": "Type de média CSS",
+      "cssMediaDefault": "Par défaut",
+      "cssMediaScreen": "Écran (screen)",
+      "cssMediaPrint": "Impression (print)",
+      "closeCookieBannersLabel": "Tenter de fermer les bannières de cookies",
+      "headerTemplateHint": "Titre du document ou texte d'en-tête",
+      "footerTemplateHint": "Numéro de page ou texte de pied de page"
     }
   },
   "formatDescriptions": {
