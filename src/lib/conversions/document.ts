@@ -974,7 +974,7 @@ async function renderDocumentXpsTarget(textContent: string, baseName: string, tg
 }
 
 function renderDocumentTxtTarget(src: string, textContent: string, inputBuffer: Buffer): string {
-  if (HTML_SOURCE_FORMATS.has(src)) return htmlToText(textContent);
+  if (HTML_SOURCE_FORMATS.has(src)) return htmlToText(stripHtmlStructuralContainers(textContent, src === 'xhtml'));
   if (isMarkupTextSource(src)) return markupToPlainText(sourceBytesAsText(inputBuffer, src), src);
   if (src === 'md') return stripMarkdownSyntax(textContent);
   return textContent;

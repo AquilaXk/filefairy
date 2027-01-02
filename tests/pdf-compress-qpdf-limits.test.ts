@@ -17,12 +17,15 @@ const executed: Array<{ args: string[]; options: SandboxedExecutionOptions }> = 
 
 vi.mock('../src/lib/conversions/pdf-postprocess/qpdf-runner', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/lib/conversions/pdf-postprocess/qpdf-runner')>();
+  const sandbox = await import('../src/lib/security/process-sandbox');
   return {
     ...original,
     launchQpdf: vi.fn(async (_binary: string, args: string[], options: SandboxedExecutionOptions) => {
       launched.push({ args, options });
       // As the launcher does: a run that is asked for after the job was stopped is not started.
       if (options.signal?.aborted) throw options.signal.reason;
+      // `qpdf --check` reports the input damaged, which sends the compression to its last, lossless rewrite.
+      if (args.includes('--check')) throw new sandbox.SandboxedProcessError('damaged', 2, 'damaged');
       // A "document" that is no smaller than the input, so that the profile gains nothing and the later steps run.
       return { stdout: Buffer.from(STAND_IN_PDF), stderr: Buffer.alloc(0), exitCode: 0, durationMs: 0, sandboxed: true, sandboxType: 'host' };
     }),
@@ -103,7 +106,9 @@ describe('the qpdf steps of the PDF compression', () => {
     // Ghostscript's rewrite, the page listing, the lossless rewrite it is compared with, and the check.
     expect(runs.length).toBe(4);
     expect(launched.map((run) => run.args.includes('--compress-streams=y'))).toContain(true);
-    expect(executed.map((run) => run.args)).toEqual([expect.arrayContaining(['--check'])]);
+    expect(launched.filter((run) => run.args.includes('--check')).map((run) => run.args)).toEqual([
+      expect.arrayContaining(['--check']),
+    ]);
     for (const { args, options } of runs) {
       // The limit handed to the step, not a measured time: it may not reach past the deadline of the job.
       expect(Math.min(options.timeoutMs ?? Infinity, DEADLINE_MS), `timeout of qpdf ${args.join(' ')}`).toBe(options.timeoutMs);
@@ -129,18 +134,28 @@ describe('the qpdf steps of the PDF compression', () => {
 
   it('runs the check under the memory limit of the other qpdf runs, not the default of the sandbox', async () => {
     await compressWith({ remainingMs: DEADLINE_MS });
-    expect(executed.map((run) => run.options.memoryLimitMb)).toEqual([QPDF_MEMORY_LIMIT_MB]);
+    expect(launched.filter((run) => run.args.includes('--check')).map((run) => run.options.memoryLimitMb)).toEqual([
+      QPDF_MEMORY_LIMIT_MB,
+    ]);
     expect(launched.map((run) => run.options.memoryLimitMb)).toEqual(launched.map(() => QPDF_MEMORY_LIMIT_MB));
   });
 
   it('does not take a sandbox that cannot be made for a damaged input: the check fails closed', async () => {
-    const process = await import('../src/lib/security/process-sandbox');
-    vi.mocked(process.executeSandboxedBinary).mockImplementationOnce(async () => {
+    const runner = await import('../src/lib/conversions/pdf-postprocess/qpdf-runner');
+    const launch = vi.mocked(runner.launchQpdf);
+    const original = launch.getMockImplementation()!;
+    launch.mockImplementation(async (binary, args, options) => {
+      if (!args.includes('--check')) return original(binary, args, options);
+      launched.push({ args, options: options ?? {} });
       throw new SandboxUnavailableError('no namespace for the check');
     });
-    await expect(compressWith({ remainingMs: DEADLINE_MS })).rejects.toBeInstanceOf(SandboxUnavailableError);
-    // The lossless rewrite is the one Ghostscript's result was compared with, made before the check; the refusal starts no other.
-    expect(launched.filter((run) => run.args.includes('--compress-streams=y'))).toHaveLength(1);
+    try {
+      await expect(compressWith({ remainingMs: DEADLINE_MS })).rejects.toBeInstanceOf(SandboxUnavailableError);
+      // The lossless rewrite is the one Ghostscript's result was compared with, made before the check; the refusal starts no other.
+      expect(launched.filter((run) => run.args.includes('--compress-streams=y'))).toHaveLength(1);
+    } finally {
+      launch.mockImplementation(original);
+    }
   });
 
   it('does not take a lossless rewrite that cannot be sandboxed for a candidate that failed: the host cannot confine its programs', async () => {
@@ -154,7 +169,7 @@ describe('the qpdf steps of the PDF compression', () => {
     try {
       await expect(compressWith({ remainingMs: DEADLINE_MS })).rejects.toThrow('no namespace for the rewrite');
       // The check of the input is never reached once the rewrite has refused.
-      expect(executed).toHaveLength(0);
+      expect(launched.filter((run) => run.args.includes('--check'))).toHaveLength(0);
     } finally {
       launch.mockImplementation(original);
     }
@@ -179,14 +194,21 @@ describe('the qpdf steps of the PDF compression', () => {
 
   it('does not take a check that ended because the job was cancelled for a damaged input', async () => {
     const controller = new AbortController();
-    const process = await import('../src/lib/security/process-sandbox');
-    vi.mocked(process.executeSandboxedBinary).mockImplementationOnce(async () => {
+    const runner = await import('../src/lib/conversions/pdf-postprocess/qpdf-runner');
+    const launch = vi.mocked(runner.launchQpdf);
+    const original = launch.getMockImplementation()!;
+    launch.mockImplementation(async (binary, args, options) => {
+      if (!args.includes('--check')) return original(binary, args, options);
+      launched.push({ args, options: options ?? {} });
       controller.abort(new Error('job cancelled'));
       throw controller.signal.reason;
     });
-    await expect(compressWith({ signal: controller.signal, remainingMs: DEADLINE_MS })).rejects.toThrow('job cancelled');
-    // Nothing is started after the cancel: not the lossless rewrite the damaged-input path would run.
-    const afterCheck = launched.filter((run) => !run.options.signal?.aborted);
-    expect(afterCheck).toEqual([]);
+    try {
+      await expect(compressWith({ signal: controller.signal, remainingMs: DEADLINE_MS })).rejects.toThrow('job cancelled');
+      // Nothing is started after the cancel: not the lossless rewrite the damaged-input path would run.
+      expect(launched.filter((run) => run.args.includes('--compress-streams=y'))).toHaveLength(1);
+    } finally {
+      launch.mockImplementation(original);
+    }
   });
 });

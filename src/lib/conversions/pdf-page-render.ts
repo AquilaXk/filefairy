@@ -382,15 +382,16 @@ export async function openPdfPageRenderer(
   const consumedIndices = new Set<number>();
   let singleRunSeq = 0;
 
-  const invokePdftoppm = async (
-    firstPage: number,
-    lastPage: number,
-    outputBase: string,
-    maxPageBytes: number,
-    pageCount: number,
-    errorPageNumber: number,
-    signal?: AbortSignal
-  ): Promise<void> => {
+  const invokePdftoppm = async (params: {
+    firstPage: number;
+    lastPage: number;
+    outputBase: string;
+    maxPageBytes: number;
+    pageCount: number;
+    errorPageNumber: number;
+    signal?: AbortSignal;
+  }): Promise<void> => {
+    const { firstPage, lastPage, outputBase, maxPageBytes, pageCount, errorPageNumber, signal } = params;
     const singleFile = firstPage === lastPage;
     const args = [
       '-gray',
@@ -453,15 +454,15 @@ export async function openPdfPageRenderer(
     const frame = plan.frames[index];
     const expected = renderedSizePixels(frame, plan.dpi);
     const outputBase = path.join(jobDir, `${RENDER_OUTPUT_BASE}-s${++singleRunSeq}-${pageNumber}`);
-    await invokePdftoppm(
-      pageNumber,
-      pageNumber,
+    await invokePdftoppm({
+      firstPage: pageNumber,
+      lastPage: pageNumber,
       outputBase,
-      expected.width * expected.height * RENDER_MAX_BYTES_PER_PIXEL,
-      1,
-      pageNumber,
-      signal
-    );
+      maxPageBytes: expected.width * expected.height * RENDER_MAX_BYTES_PER_PIXEL,
+      pageCount: 1,
+      errorPageNumber: pageNumber,
+      signal,
+    });
     return readRenderedPgmFile(`${outputBase}.pgm`, pageNumber, frame);
   };
 
@@ -476,15 +477,15 @@ export async function openPdfPageRenderer(
     }
     let promise = batchPromises.get(batchId);
     if (!promise) {
-      promise = invokePdftoppm(
-        batch.firstPage,
-        batch.lastPage,
-        batch.prefix,
-        batch.maxPageBytes,
-        batch.indices.length,
-        batch.firstPage,
-        signal
-      );
+      promise = invokePdftoppm({
+        firstPage: batch.firstPage,
+        lastPage: batch.lastPage,
+        outputBase: batch.prefix,
+        maxPageBytes: batch.maxPageBytes,
+        pageCount: batch.indices.length,
+        errorPageNumber: batch.firstPage,
+        signal,
+      });
       batchPromises.set(batchId, promise);
       void promise.catch(() => {
         if (batchPromises.get(batchId) === promise) batchPromises.delete(batchId);

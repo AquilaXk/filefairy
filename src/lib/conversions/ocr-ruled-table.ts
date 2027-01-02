@@ -840,10 +840,18 @@ interface RuledTableGroup {
   entries: Array<{ index: number; block: OcrLineBlock }>;
 }
 
-function buildRuledTableFromGroup(group: RuledTableGroup): ExtractedOcrTable | null {
+interface RuledCellSpan {
+  colSpan: number;
+  rowSpan: number;
+  covered: boolean;
+}
+
+function measureRuledGroupDimensions(
+  entries: RuledTableGroup['entries']
+): { rowCount: number; colCount: number } | null {
   let maxRow = -1;
   let maxCol = -1;
-  for (const { block } of group.entries) {
+  for (const { block } of entries) {
     const tc = block.bbox.tableCell;
     if (!tc) continue;
     const rowEnd = tc.rowIndex + Math.max(1, tc.rowSpan ?? 1) - 1;
@@ -856,25 +864,29 @@ function buildRuledTableFromGroup(group: RuledTableGroup): ExtractedOcrTable | n
   }
   const rowCount = maxRow + 1;
   const colCount = maxCol + 1;
-  if (rowCount < 1 || colCount < 2) return null;
+  return rowCount >= 1 && colCount >= 2 ? { rowCount, colCount } : null;
+}
 
+function populateRuledTableGrid(
+  entries: RuledTableGroup['entries'],
+  rowCount: number,
+  colCount: number
+) {
   const cellLines: string[][][] = Array.from({ length: rowCount }, () =>
     Array.from({ length: colCount }, () => [])
   );
-  const cellSpans: Array<Array<{ colSpan: number; rowSpan: number; covered: boolean }>> = Array.from(
-    { length: rowCount },
-    () => Array.from({ length: colCount }, () => ({ colSpan: 1, rowSpan: 1, covered: false }))
+  const cellSpans: RuledCellSpan[][] = Array.from({ length: rowCount }, () =>
+    Array.from({ length: colCount }, () => ({ colSpan: 1, rowSpan: 1, covered: false }))
   );
   const colMinX = new Float64Array(colCount).fill(Infinity);
   const colMaxX = new Float64Array(colCount).fill(-Infinity);
-
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   const lineIndices: number[] = [];
 
-  for (const { index, block } of group.entries) {
+  for (const { index, block } of entries) {
     const tc = block.bbox.tableCell;
     if (!tc) continue;
     lineIndices.push(index);
@@ -884,52 +896,59 @@ function buildRuledTableFromGroup(group: RuledTableGroup): ExtractedOcrTable | n
     const colSpan = Math.min(colCount - c, Math.max(1, tc.colSpan ?? 1));
     const rowSpan = Math.min(rowCount - r, Math.max(1, tc.rowSpan ?? 1));
     if (text) cellLines[r][c].push(text);
-    if (colSpan > cellSpans[r][c].colSpan) cellSpans[r][c].colSpan = colSpan;
-    if (rowSpan > cellSpans[r][c].rowSpan) cellSpans[r][c].rowSpan = rowSpan;
+    cellSpans[r][c].colSpan = Math.max(cellSpans[r][c].colSpan, colSpan);
+    cellSpans[r][c].rowSpan = Math.max(cellSpans[r][c].rowSpan, rowSpan);
+    const right = block.bbox.x + block.bbox.width;
+    const bottom = block.bbox.y + block.bbox.height;
     if (colSpan === 1) {
-      if (block.bbox.x < colMinX[c]) colMinX[c] = block.bbox.x;
-      if (block.bbox.x + block.bbox.width > colMaxX[c]) colMaxX[c] = block.bbox.x + block.bbox.width;
+      colMinX[c] = Math.min(colMinX[c], block.bbox.x);
+      colMaxX[c] = Math.max(colMaxX[c], right);
     }
-    if (block.bbox.x < minX) minX = block.bbox.x;
-    if (block.bbox.y < minY) minY = block.bbox.y;
-    if (block.bbox.x + block.bbox.width > maxX) maxX = block.bbox.x + block.bbox.width;
-    if (block.bbox.y + block.bbox.height > maxY) maxY = block.bbox.y + block.bbox.height;
+    minX = Math.min(minX, block.bbox.x);
+    minY = Math.min(minY, block.bbox.y);
+    maxX = Math.max(maxX, right);
+    maxY = Math.max(maxY, bottom);
   }
+  return { cellLines, cellSpans, colMinX, colMaxX, minX, minY, maxX, maxY, lineIndices };
+}
 
+function markCoveredSpanCells(
+  cellSpans: RuledCellSpan[][],
+  row: number,
+  col: number,
+  rowSpan: number,
+  colSpan: number
+): void {
+  const rowLimit = Math.min(cellSpans.length, row + rowSpan);
+  const colLimit = Math.min(cellSpans[0].length, col + colSpan);
+  for (let rr = row; rr < rowLimit; rr++) {
+    for (let cc = col; cc < colLimit; cc++) {
+      if (rr === row && cc === col) continue;
+      cellSpans[rr][cc].covered = true;
+    }
+  }
+}
+
+function collectRuledTableMerges(cellSpans: RuledCellSpan[][], rowCount: number, colCount: number): SheetMerge[] {
   const merges: SheetMerge[] = [];
   for (let r = 0; r < rowCount; r++) {
     for (let c = 0; c < colCount; c++) {
       const span = cellSpans[r][c];
-      if (span.covered) continue;
-      if (span.colSpan > 1 || span.rowSpan > 1) {
-        merges.push({ row: r, column: c, rowSpan: span.rowSpan, columnSpan: span.colSpan });
-        for (let dr = 0; dr < span.rowSpan; dr++) {
-          for (let dc = 0; dc < span.colSpan; dc++) {
-            if (dr === 0 && dc === 0) continue;
-            if (r + dr < rowCount && c + dc < colCount) {
-              cellSpans[r + dr][c + dc].covered = true;
-            }
-          }
-        }
-      }
+      if (span.covered || (span.colSpan <= 1 && span.rowSpan <= 1)) continue;
+      merges.push({ row: r, column: c, rowSpan: span.rowSpan, columnSpan: span.colSpan });
+      markCoveredSpanCells(cellSpans, r, c, span.rowSpan, span.colSpan);
     }
   }
+  return merges;
+}
 
-  const rows: string[][] = Array.from({ length: rowCount }, (_, r) =>
-    Array.from({ length: colCount }, (_, c) => (cellSpans[r][c].covered ? '' : cellLines[r][c].join('\n')))
-  );
-  const nonEmptyRows = rows.filter((row) => row.some((cell) => cell !== '')).length;
-  if (nonEmptyRows < 2) return null;
-
-  const firstRowNumeric = rows[0].filter((cell) => isNumericCell(cell)).length;
-  const hasHeader = rowCount >= 2 && rows[0].some((cell) => cell !== '') && firstRowNumeric === 0;
-  const totalWidth = Math.max(colCount, maxX - minX);
-  const defaultColW = Math.max(1, Math.round(totalWidth / colCount));
-  const columnWidths = Array.from({ length: colCount }, (_, c) =>
-    Number.isFinite(colMinX[c]) && colMaxX[c] > colMinX[c] ? Math.max(1, Math.round(colMaxX[c] - colMinX[c])) : defaultColW
-  );
-
-  const tableRows: TableCellBlock[][] = rows.map((row, r) => {
+function buildRuledTableRows(
+  rows: readonly string[][],
+  cellSpans: readonly RuledCellSpan[][],
+  colCount: number,
+  hasHeader: boolean
+): TableCellBlock[][] {
+  return rows.map((row, r) => {
     const outRow: TableCellBlock[] = [];
     for (let c = 0; c < colCount; c++) {
       const span = cellSpans[r][c];
@@ -957,6 +976,30 @@ function buildRuledTableFromGroup(group: RuledTableGroup): ExtractedOcrTable | n
     }
     return outRow;
   });
+}
+
+function buildRuledTableFromGroup(group: RuledTableGroup): ExtractedOcrTable | null {
+  const dims = measureRuledGroupDimensions(group.entries);
+  if (!dims) return null;
+  const { rowCount, colCount } = dims;
+  const { cellLines, cellSpans, colMinX, colMaxX, minX, minY, maxX, maxY, lineIndices } =
+    populateRuledTableGrid(group.entries, rowCount, colCount);
+  const merges = collectRuledTableMerges(cellSpans, rowCount, colCount);
+
+  const rows: string[][] = Array.from({ length: rowCount }, (_, r) =>
+    Array.from({ length: colCount }, (_, c) => (cellSpans[r][c].covered ? '' : cellLines[r][c].join('\n')))
+  );
+  const nonEmptyRows = rows.filter((row) => row.some((cell) => cell !== '')).length;
+  if (nonEmptyRows < 2) return null;
+
+  const firstRowNumeric = rows[0].filter((cell) => isNumericCell(cell)).length;
+  const hasHeader = rowCount >= 2 && rows[0].some((cell) => cell !== '') && firstRowNumeric === 0;
+  const totalWidth = Math.max(colCount, maxX - minX);
+  const defaultColW = Math.max(1, Math.round(totalWidth / colCount));
+  const columnWidths = Array.from({ length: colCount }, (_, c) =>
+    Number.isFinite(colMinX[c]) && colMaxX[c] > colMinX[c] ? Math.max(1, Math.round(colMaxX[c] - colMinX[c])) : defaultColW
+  );
+  const tableRows = buildRuledTableRows(rows, cellSpans, colCount, hasHeader);
 
   lineIndices.sort((a, b) => a - b);
   return {

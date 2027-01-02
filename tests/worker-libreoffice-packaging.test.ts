@@ -33,6 +33,7 @@ describe('LibreOffice in the worker image', () => {
   it('is pinned to a trixie-backports build of release 26 by an epoch version and a backport revision', () => {
     expect(arg('LIBREOFFICE_VERSION')).toMatch(/^4:26\.\d+\.\d+\.\d+-\d+~bpo13\+\d+$/);
     expect(arg('LIBORCUS_VERSION')).toMatch(/^\d+\.\d+\.\d+-\d+~bpo13\+\d+$/);
+    expect(arg('LIBEXTTEXTCAT_VERSION')).toMatch(/^\d+\.\d+\.\d+-\d+~bpo13\+\d+$/);
   });
 
   it('adds trixie-backports as a source signed by the Debian archive keyring, and raises only the packages of the source libreoffice', () => {
@@ -50,6 +51,8 @@ describe('LibreOffice in the worker image', () => {
     expect(RUNNER).toMatch(/^\s+libreoffice-common=\$\{LIBREOFFICE_VERSION\} \\$/m);
     expect(RUNNER).toMatch(/^\s+liborcus-0\.21-0=\$\{LIBORCUS_VERSION\} \\$/m);
     expect(RUNNER).toMatch(/^\s+liborcus-parser-0\.21-0=\$\{LIBORCUS_VERSION\} \\$/m);
+    expect(RUNNER).toMatch(/^\s+libexttextcat-2\.0-1=\$\{LIBEXTTEXTCAT_VERSION\} \\$/m);
+    expect(RUNNER).toMatch(/^\s+libexttextcat-data=\$\{LIBEXTTEXTCAT_VERSION\} \\$/m);
     const unpinned = RUNNER.split('\n').filter((line) => /^\s+libreoffice-[a-z-]+ \\$/.test(line));
     expect(unpinned).toEqual([]);
   });
@@ -120,6 +123,7 @@ describe('LibreOffice in the worker image', () => {
     expect(spec.nodeImage).toMatch(/^docker\.io\/library\/node:24\.\d+\.\d+-trixie-slim@sha256:[0-9a-f]{64}$/);
     expect(spec.libreofficeVersion).toBe(arg('LIBREOFFICE_VERSION'));
     expect(spec.orcusVersion).toBe(arg('LIBORCUS_VERSION'));
+    expect(spec.exttextcatVersion).toBe(arg('LIBEXTTEXTCAT_VERSION'));
     expect(spec.packages.map((entry) => entry.name)).toEqual([
       'libreoffice-calc-nogui',
       'libreoffice-draw-nogui',
@@ -129,6 +133,8 @@ describe('LibreOffice in the worker image', () => {
       'libreoffice-common',
       'liborcus-0.21-0',
       'liborcus-parser-0.21-0',
+      'libexttextcat-2.0-1',
+      'libexttextcat-data',
     ]);
     expect(() => readDockerfileBackportsSpec('')).toThrow(/non-empty/);
     expect(() => readDockerfileBackportsSpec('x'.repeat(MAX_DOCKERFILE_BYTES + 1))).toThrow(/exceeds/);

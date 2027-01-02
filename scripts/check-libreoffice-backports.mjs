@@ -21,7 +21,7 @@ const ALLOWED_CLIS = new Set(['docker', 'podman']);
 const CONTAINER_TIMEOUT_MS = 180_000;
 const CONTAINER_MAX_BUFFER = 4 * 1024 * 1024;
 const PIN_BUMP_HINT =
-  'check LibreOffice advisories and bump LIBREOFFICE_VERSION, LIBORCUS_VERSION and the liborcus package names in Dockerfile.worker together';
+  'check LibreOffice advisories and bump LIBREOFFICE_VERSION, LIBORCUS_VERSION, LIBEXTTEXTCAT_VERSION and the backport package names in Dockerfile.worker together';
 
 function canonicalImageRef(image) {
   const firstSegment = image.split(/[:@]/, 1)[0];
@@ -34,19 +34,20 @@ function extractArg(section, name) {
   return match[1];
 }
 
-function collectPinnedPackages(runnerSection, libreofficeVersion, orcusVersion) {
+function collectPinnedPackages(runnerSection, libreofficeVersion, orcusVersion, exttextcatVersion) {
   const packages = [];
-  const linePattern = /^\s+(libreoffice-[a-z0-9-]+|liborcus-[a-z0-9.-]+)=\$\{(LIBREOFFICE_VERSION|LIBORCUS_VERSION)\}\s*\\?\s*$/;
+  const linePattern = /^\s+(libreoffice-[a-z0-9-]+|liborcus-[a-z0-9.-]+|libexttextcat-[a-z0-9.-]+)=\$\{(LIBREOFFICE_VERSION|LIBORCUS_VERSION|LIBEXTTEXTCAT_VERSION)\}\s*\\?\s*$/;
   for (const line of runnerSection.split(/\r?\n/)) {
     const match = linePattern.exec(line);
     if (!match) continue;
     const [, name, argVar] = match;
-    const isOrcus = argVar === 'LIBORCUS_VERSION';
+    const source = argVar === 'LIBORCUS_VERSION' ? 'liborcus' : argVar === 'LIBEXTTEXTCAT_VERSION' ? 'libexttextcat' : 'libreoffice';
+    const expected = argVar === 'LIBORCUS_VERSION' ? orcusVersion : argVar === 'LIBEXTTEXTCAT_VERSION' ? exttextcatVersion : libreofficeVersion;
     packages.push({
       name,
-      expected: isOrcus ? orcusVersion : libreofficeVersion,
-      source: isOrcus ? 'liborcus' : 'libreoffice',
-      archIndependent: name === 'libreoffice-common',
+      expected,
+      source,
+      archIndependent: name === 'libreoffice-common' || name === 'libexttextcat-data',
     });
   }
   if (!packages.some((entry) => entry.source === 'libreoffice')) {
@@ -54,6 +55,9 @@ function collectPinnedPackages(runnerSection, libreofficeVersion, orcusVersion) 
   }
   if (!packages.some((entry) => entry.source === 'liborcus')) {
     throw new Error('Dockerfile.worker runner stage pins no liborcus packages');
+  }
+  if (!packages.some((entry) => entry.source === 'libexttextcat')) {
+    throw new Error('Dockerfile.worker runner stage pins no libexttextcat packages');
   }
   return packages;
 }
@@ -73,8 +77,9 @@ export function readDockerfileBackportsSpec(dockerfileText) {
   const nodeImage = canonicalImageRef(extractArg(header, 'NODE_IMAGE'));
   const libreofficeVersion = extractArg(runnerSection, 'LIBREOFFICE_VERSION');
   const orcusVersion = extractArg(runnerSection, 'LIBORCUS_VERSION');
-  const packages = collectPinnedPackages(runnerSection, libreofficeVersion, orcusVersion);
-  return { nodeImage, libreofficeVersion, orcusVersion, packages };
+  const exttextcatVersion = extractArg(runnerSection, 'LIBEXTTEXTCAT_VERSION');
+  const packages = collectPinnedPackages(runnerSection, libreofficeVersion, orcusVersion, exttextcatVersion);
+  return { nodeImage, libreofficeVersion, orcusVersion, exttextcatVersion, packages };
 }
 
 function addBackportVersion(backports, key, version) {

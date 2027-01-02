@@ -422,13 +422,14 @@ ENV NODE_ENV=production
 
 # The office suite is LibreOffice 26.8 from trixie-backports, as the converters of the same kind install it (Debian 13 itself ships 25.2).
 # The packages named below are installed at this exact version, which is the same on amd64 and arm64, and the pin below (priority 990 for
-# the packages of the source `libreoffice` from that suite only) keeps every other package on the release. Its two outside dependencies,
-# the Orcus spreadsheet libraries, exist only in the backports suite and are pinned too. A suite holds one version of a package: when
-# trixie-backports moves on, the build stops on this line and the three values are bumped together, after
+# the packages of the source `libreoffice` from that suite only) keeps every other package on the release. Its outside dependencies,
+# the Orcus spreadsheet libraries and the backported libexttextcat language classifier, are pinned too. A suite holds one version of a package: when
+# trixie-backports moves on, the build stops on this line and the pinned values are bumped together, after
 # `tests/worker-libreoffice-packaging.test.ts` and the office parity rows have been read on the new build
 # (docs/policy-decisions.md, "LibreOffice 26.8 from trixie-backports").
 ARG LIBREOFFICE_VERSION=4:26.8.4.1-1~bpo13+1
 ARG LIBORCUS_VERSION=0.21.0-4~bpo13+1
+ARG LIBEXTTEXTCAT_VERSION=3.4.9-2~bpo13+1
 
 # 1. Install Tini Init, util-linux (prlimit), libcap2-bin (capsh, used by scripts/verify-worker-container.sh), Native Conversion Engines (7-Zip and FFmpeg come from the pinned stages, FFmpeg with the runtime libraries of the codecs it was built against; libdeflate-tools is the deflate encoder for ZIP and gzip payloads past 4 MiB; lbzip2 is the bzip2 encoder for tarballs of up to two blocks; xz-utils is the .xz encoder and decoder, which the node base image installs only to unpack Node and then purges), and CJK Font Packages
 # The Open CASCADE libraries (STEP and IGES, see the cadconvert stage) are packaged with occt-misc, whose 55 MB of sample models and images
@@ -498,6 +499,8 @@ RUN echo "security updates of ${SECURITY_UPDATES}" \
         libreoffice-common=${LIBREOFFICE_VERSION} \
         liborcus-0.21-0=${LIBORCUS_VERSION} \
         liborcus-parser-0.21-0=${LIBORCUS_VERSION} \
+        libexttextcat-2.0-1=${LIBEXTTEXTCAT_VERSION} \
+        libexttextcat-data=${LIBEXTTEXTCAT_VERSION} \
         libraw-bin \
         imagemagick-7.q16 \
         libheif-plugin-libde265 \

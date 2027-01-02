@@ -1069,6 +1069,78 @@ function rawGrayMetadata(source: RawGrayPage): Metadata {
   } as Metadata;
 }
 
+interface UnchangedContext {
+  source: OcrImageInput;
+  meta: Metadata;
+  sourceIsGray: boolean;
+  width: number;
+  height: number;
+  quarterTurn: OcrQuarterTurn;
+}
+
+async function buildUnchangedPreprocessResult(
+  ctx: UnchangedContext,
+  options: UnchangedPageOptions
+): Promise<OcrPreprocessResult> {
+  const {
+    lineHeightPx,
+    skewDegrees,
+    unevenBackground = 0,
+    binarizable = false,
+    alreadyDecodedGray,
+    illuminationFlattened = false,
+    hasInk,
+    sourceBitonal,
+  } = options;
+  const reuseGray =
+    alreadyDecodedGray !== undefined &&
+    (ctx.sourceIsGray || alreadyDecodedGray.inverted === true || illuminationFlattened);
+  const page: DecodedPage = reuseGray
+    ? { data: alreadyDecodedGray.data, width: alreadyDecodedGray.width, height: alreadyDecodedGray.height, channels: GRAY_CHANNELS }
+    : await turnByQuarters(await decodeUprightPage(ctx.source, ctx.meta), ctx.quarterTurn);
+  const resolvedHasInk =
+    hasInk === undefined && page.channels === GRAY_CHANNELS
+      ? grayExceedsSpread(page.data, OCR_BLANK_IMAGE_MAX_SPREAD)
+      : hasInk;
+  return {
+    image: encodeDecodedPage(page),
+    textRows: await smallCropTextRows(page, page.height),
+    geometry: quarterTurnGeometry(ctx.width, ctx.height, page.width, page.height, ctx.quarterTurn),
+    lineHeightPx,
+    skewDegrees,
+    unevenBackground,
+    binarizable,
+    ink: page.channels === GRAY_CHANNELS ? bandInk(page.data, page.width, page.height, lineHeightPx) : undefined,
+    ...(resolvedHasInk !== undefined ? { hasInk: resolvedHasInk } : {}),
+    ...(sourceBitonal !== undefined ? { sourceBitonal } : {}),
+    applied: { rescale: false, deskew: false, binarize: false },
+  };
+}
+
+async function prepareGrayscaleOnly(ctx: UnchangedContext): Promise<OcrPreprocessResult> {
+  let gray = await decodeGray(ctx.source, ctx.meta);
+  if (ctx.quarterTurn !== 0) {
+    const turned = await turnByQuarters({ ...gray, channels: GRAY_CHANNELS }, ctx.quarterTurn);
+    gray = { data: turned.data, width: turned.width, height: turned.height, inverted: gray.inverted };
+  }
+  return buildUnchangedPreprocessResult(ctx, {
+    lineHeightPx: null,
+    skewDegrees: 0,
+    alreadyDecodedGray: { ...gray, inverted: true },
+    hasInk: grayExceedsSpread(gray.data, OCR_BLANK_IMAGE_MAX_SPREAD),
+  });
+}
+
+function isSharedPreprocessBuffer(
+  source: OcrImageInput,
+  data: Buffer,
+  cache?: OcrPreprocessCache
+): boolean {
+  if (isRawGrayPage(source) && data === source.pixels) return true;
+  if (cache === undefined) return false;
+  return data === cache.decodedGray?.data || data === cache.transformed?.page.data;
+}
+
 async function prepare(
   source: OcrImageInput,
   steps: OcrPreprocessSteps,
@@ -1081,58 +1153,12 @@ async function prepare(
   const swapped = meta.orientation !== undefined && meta.orientation >= 5;
   const width = (swapped ? meta.height : meta.width) ?? 0;
   const height = (swapped ? meta.width : meta.height) ?? 0;
-  const unchanged = async (options: UnchangedPageOptions): Promise<OcrPreprocessResult> => {
-    const {
-      lineHeightPx,
-      skewDegrees,
-      unevenBackground = 0,
-      binarizable = false,
-      alreadyDecodedGray,
-      illuminationFlattened = false,
-      hasInk,
-      sourceBitonal,
-    } = options;
-    const reuseGray =
-      alreadyDecodedGray !== undefined &&
-      (sourceIsGray || alreadyDecodedGray.inverted === true || illuminationFlattened);
-    const page: DecodedPage = reuseGray
-      ? { data: alreadyDecodedGray.data, width: alreadyDecodedGray.width, height: alreadyDecodedGray.height, channels: GRAY_CHANNELS }
-      : await turnByQuarters(await decodeUprightPage(source, meta), quarterTurn);
-    let resolvedHasInk = hasInk;
-    if (resolvedHasInk === undefined && page.channels === GRAY_CHANNELS) {
-      resolvedHasInk = grayExceedsSpread(page.data, OCR_BLANK_IMAGE_MAX_SPREAD);
-    }
-    return {
-      image: encodeDecodedPage(page),
-      textRows: await smallCropTextRows(page, page.height),
-      geometry: quarterTurnGeometry(width, height, page.width, page.height, quarterTurn),
-      lineHeightPx,
-      skewDegrees,
-      unevenBackground,
-      binarizable,
-      ink: page.channels === GRAY_CHANNELS ? bandInk(page.data, page.width, page.height, lineHeightPx) : undefined,
-      ...(resolvedHasInk !== undefined ? { hasInk: resolvedHasInk } : {}),
-      ...(sourceBitonal !== undefined ? { sourceBitonal } : {}),
-      applied: { rescale: false, deskew: false, binarize: false },
-    };
-  };
+  const unchangedCtx: UnchangedContext = { source, meta, sourceIsGray, width, height, quarterTurn };
   const enabled = steps.rescale || steps.deskew || steps.binarize;
-  if (!enabled || width * height > OCR_PREPROCESS_MAX_PIXELS) {
-    if (!enabled && steps.grayscaleOnly === true && width * height <= OCR_PREPROCESS_MAX_PIXELS) {
-      let gray = await decodeGray(source, meta);
-      if (quarterTurn !== 0) {
-        const turned = await turnByQuarters({ ...gray, channels: GRAY_CHANNELS }, quarterTurn);
-        gray = { data: turned.data, width: turned.width, height: turned.height, inverted: gray.inverted };
-      }
-      const hasInk = grayExceedsSpread(gray.data, OCR_BLANK_IMAGE_MAX_SPREAD);
-      return unchanged({
-        lineHeightPx: null,
-        skewDegrees: 0,
-        alreadyDecodedGray: { ...gray, inverted: true },
-        hasInk,
-      });
-    }
-    return unchanged({ lineHeightPx: null, skewDegrees: 0 });
+  const withinLimit = width * height <= OCR_PREPROCESS_MAX_PIXELS;
+  if (!enabled || !withinLimit) {
+    if (!enabled && steps.grayscaleOnly === true && withinLimit) return prepareGrayscaleOnly(unchangedCtx);
+    return buildUnchangedPreprocessResult(unchangedCtx, { lineHeightPx: null, skewDegrees: 0 });
   }
 
   // Only the current page is referenced, so the previous stage's buffer can be freed (unless shared via `cache`).
@@ -1152,16 +1178,12 @@ async function prepare(
     sourceBitonal !== true &&
     binarizableWindow === null &&
     unevenBackground >= OCR_UNEVEN_BACKGROUND_RATIO;
-  const sharedRawBuffer = isRawGrayPage(source) && page.data === source.pixels;
-  if (
-    willFlatten &&
-    (sharedRawBuffer || (cache !== undefined && (page.data === cache.decodedGray?.data || page.data === cache.transformed?.page.data)))
-  ) {
+  if (willFlatten && isSharedPreprocessBuffer(source, page.data, cache)) {
     page = { ...page, data: Buffer.from(page.data) };
   }
   const illuminationFlattened = willFlatten && flattenUnevenIlluminationGray(page.data, page.width, page.height);
   if (scale === 1 && !turned && binarizeWindow === null) {
-    return unchanged({
+    return buildUnchangedPreprocessResult(unchangedCtx, {
       lineHeightPx,
       skewDegrees: skew.degrees,
       unevenBackground,
