@@ -29,6 +29,7 @@ import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import { storageProvider } from '../src/lib/storage';
 import {
   ANONYMOUS_DAILY_UPLOAD_BYTES,
+  dailyBudgetBytes,
   LINK_IMPORT_METER_BATCH_BYTES,
   bytesBroughtInToday,
   reserveAnonymousUpload,
@@ -40,7 +41,7 @@ import { anonymousUserId } from '../src/lib/auth/anonymous-identity';
 import { createSessionToken } from '../src/lib/auth/session';
 import { userStore } from '../src/lib/auth/user-store';
 import { subscriptionStore } from '../src/lib/billing/subscription-store';
-import { ANONYMOUS_DAILY_CREDITS, URL_IMPORT_MAX_BYTES, type Plan } from '../src/lib/plan-limits';
+import { ANONYMOUS_DAILY_CREDITS, DEFAULT_FREE_CONCURRENCY, URL_IMPORT_MAX_BYTES, type Plan } from '../src/lib/plan-limits';
 import { acquireSyncSlot, syncSlotsInUse, type ConversionSlot } from '../src/lib/queue/concurrency-limit';
 import { QueueUnavailableError, type ConversionJobData, type ConversionJobResult } from '../src/lib/types';
 import { itFetchesWithNoUnitLeftForEveryCaller } from './helpers/unit-left-identities';
@@ -63,13 +64,13 @@ const JOB_TIMEOUT_MS = 300;
 const JOB_RUNS_FOR_MS = 5000;
 /** The suite unsets ANONYMOUS_DAILY_LIMIT, so it counts against the default allowance. */
 const DAY_ALLOWANCE = ANONYMOUS_DAILY_CREDITS;
-const FREE_CONCURRENCY = 5;
+const FREE_CONCURRENCY = DEFAULT_FREE_CONCURRENCY;
 const UPLOAD_BUDGET_PROBLEM = 'https://convert.aquilaxk.site/api-docs/errors#upload-budget-exceeded';
 const CONCURRENCY_PROBLEM = 'https://convert.aquilaxk.site/api-docs/errors#concurrency-limit';
 /** A little past the 15 minutes a reservation used to live. */
 const PAST_OLD_RESERVATION_LIFETIME_MS = 901_000;
 const EARLY_IN_A_UTC_DAY = new Date('2026-11-02T00:00:05.000Z');
-const FREE_DAILY_IMPORT_BYTES = 2 * 1024 * 1024 * 1024;
+const FREE_DAILY_IMPORT_BYTES = dailyBudgetBytes('free');
 /** The deadline of a link import of the synchronous route, its default. */
 const SYNC_DEADLINE_MS = 120_000;
 
@@ -182,6 +183,7 @@ describe.skipIf(!REDIS_URL)('what a request is charged, on a real Redis server',
     client = { ip, userId: anonymousUserId(ip), headers: { 'x-forwarded-for': ip } };
     keyPrefix = `quota-accounting-${crypto.randomBytes(6).toString('hex')}:`;
     admin = new Redis(REDIS_URL as string, { maxRetriesPerRequest: 1 });
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
     vi.stubEnv('ANONYMOUS_DAILY_LIMIT', '');
     vi.mocked(undiciFetch).mockReset();

@@ -94,6 +94,7 @@ function chargedLinesOf(captured: CapturedLogs): ChargedLine[] {
 let logs: CapturedLogs;
 
 beforeEach(() => {
+  vi.stubEnv('PRICING_ENABLED', 'true');
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
   redisKeyStore.resetStore();
   logs = captureServerLogs();

@@ -91,6 +91,7 @@ describe('unattributed mode must not let one client degrade everyone else', () =
     });
 
     it('does not share a daily quota across all unattributed clients', async () => {
+      vi.stubEnv('PRICING_ENABLED', 'true');
       vi.stubEnv('ANONYMOUS_DAILY_LIMIT', String(ANON_DAILY_LIMIT));
       for (let i = 0; i < ANON_REQUESTS; i++) {
         const auth = await validateApiAccess(anonymousRequest({ 'x-forwarded-for': `203.0.113.${i + 1}` }), {
@@ -156,6 +157,7 @@ describe('unattributed mode must not let one client degrade everyone else', () =
     });
 
     it('enforces the daily quota per attributed client', async () => {
+      vi.stubEnv('PRICING_ENABLED', 'true');
       vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
       vi.stubEnv('ANONYMOUS_DAILY_LIMIT', String(ANON_DAILY_LIMIT));
       const statuses: Array<number | undefined> = [];

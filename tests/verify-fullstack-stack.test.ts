@@ -16,6 +16,8 @@ interface MockServerOptions {
   convertWebpBytes?: Buffer;
   jobJpegBytes?: Buffer;
   deductOnCorrupt?: boolean;
+  unlimitedQuota?: boolean;
+  pricingStatus?: number;
 }
 
 async function withMockFullstackServer<T>(
@@ -69,6 +71,22 @@ async function withMockFullstackServer<T>(
       res.end('<html><head><meta name="robots" content="noindex"></head><body>404</body></html>');
       return;
     }
+    if (url.pathname === '/api/billing/status') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ success: true, enabled: opts.unlimitedQuota === false }));
+      return;
+    }
+    if (url.pathname === '/pricing') {
+      res.writeHead(opts.pricingStatus ?? (opts.unlimitedQuota === false ? 200 : 404), { 'content-type': 'text/html' });
+      res.end('<html><body>Pricing</body></html>');
+      return;
+    }
+    if (url.pathname === '/api/keys/usage') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      const unlimited = opts.unlimitedQuota ?? false;
+      res.end(JSON.stringify({ success: true, usage: unlimited ? { unlimited: true } : { remaining: quota } }));
+      return;
+    }
     if (url.pathname === '/api/convert' && req.method === 'POST') {
       if (body.toString('utf8').includes('{not-valid-json')) {
         res.writeHead(400, { 'content-type': 'application/problem+json' });
@@ -99,7 +117,9 @@ async function withMockFullstackServer<T>(
       return;
     }
     if (url.pathname === '/api/v1/jobs' && req.method === 'GET') {
-      res.writeHead(200, { 'content-type': 'application/json', 'ratelimit-remaining': String(quota) });
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (!opts.unlimitedQuota) headers['ratelimit-remaining'] = String(quota);
+      res.writeHead(200, headers);
       res.end(JSON.stringify({ success: true, total: 0, jobs: [] }));
       return;
     }
@@ -167,6 +187,11 @@ describe('scripts/verify-fullstack-http.mjs', () => {
       runFullstackChecks({ baseUrl, apiKey: 'ec_live_test_key', pollAttempts: 5, pollIntervalMs: 1 })
     );
     expect(result).toEqual({ ok: true, authenticatedChecked: true });
+
+    const unlimitedResult = await withMockFullstackServer({ unlimitedQuota: true }, (baseUrl) =>
+      runFullstackChecks({ baseUrl, apiKey: 'ec_live_test_key', pollAttempts: 5, pollIntervalMs: 1 })
+    );
+    expect(unlimitedResult).toEqual({ ok: true, authenticatedChecked: true });
   });
 
   it('fails closed when the stack returns 500 on non-multipart v1 conversion, corrupt image output, quota leak on failed job, or missing CSP nonce', async () => {

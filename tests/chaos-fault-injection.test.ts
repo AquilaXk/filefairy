@@ -83,6 +83,7 @@ describe('Chaos & mid-flight fault injection across storage, Redis quota, and wo
     savedRedis = redisKeyStore.getRedisClient();
     redisKeyStore.setRedisClient(null);
     redisKeyStore.resetStore();
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('TRUSTED_PROXIES', '127.0.0.1/32');
     vi.mocked(dispatchConversion).mockClear();
   });

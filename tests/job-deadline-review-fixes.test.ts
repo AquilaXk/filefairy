@@ -13,6 +13,7 @@ import {
 import { enqueueGraphNodeJob, sealGraph } from '../src/lib/queue/graph/node-jobs';
 import { graphScheduler } from '../src/lib/queue/graph';
 import { legacyJobTimeoutMs } from '../src/lib/queue/enqueue';
+import { PLAN_PROCESSING_MINUTES } from '../src/lib/plan-limits';
 import { JOB_DEADLINE_AT, bindJobLimits, clampToJobRemaining, remainingJobMs, stageTimeoutMs, stripEngineControls } from '../src/lib/conversions/job-time';
 import type { ConversionEnginePort, EngineResult } from '../src/lib/queue/engine-port';
 import { executeSandboxedBinary } from '../src/lib/security/process-sandbox';
@@ -415,10 +416,12 @@ describe('a job queued without a timeout gets the maximum of its owner tier', ()
       salt: 's',
     });
     const forOwner = (userId?: string) => legacyJobTimeoutMs({ data: jobData('x', { userId }) } as never);
-    expect(await forOwner(pro.id)).toBe(3_600_000);
-    expect(await forOwner('anon:1.2.3.4')).toBe(300_000);
-    expect(await forOwner('nobody')).toBe(300_000);
-    expect(await forOwner(undefined)).toBe(300_000);
+    const paidMaxMs = PLAN_PROCESSING_MINUTES.paid * 60_000;
+    const freeMaxMs = PLAN_PROCESSING_MINUTES.free * 60_000;
+    expect(await forOwner(pro.id)).toBe(paidMaxMs);
+    expect(await forOwner('anon:1.2.3.4')).toBe(freeMaxMs);
+    expect(await forOwner('nobody')).toBe(freeMaxMs);
+    expect(await forOwner(undefined)).toBe(freeMaxMs);
   });
 
   it('is applied by a worker to a job that was queued before deadlines existed', async () => {

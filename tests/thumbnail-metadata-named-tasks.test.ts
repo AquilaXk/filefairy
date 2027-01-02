@@ -28,6 +28,7 @@ let worker: Worker<ConversionJobData, ConversionJobResult> | undefined;
 afterEach(async () => {
   await worker?.close();
   worker = undefined;
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -61,6 +62,7 @@ describe('the names of the tasks', () => {
 
 describe('thumbnail and metadata tasks of one job', () => {
   it('writes metadata into a picture, reads it back, and makes its thumbnail, charging one unit for each', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     worker = new Worker<ConversionJobData, ConversionJobResult>([...allConversionQueues] as never, (job) => processNodeJob(job), { concurrency: 2 });
     attachJobLifecycleListeners(worker);
     const who = await caller();

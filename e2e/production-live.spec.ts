@@ -37,7 +37,7 @@ const API_DOC_PAGES = [
   '/api-docs/webhooks',
   '/api-docs/signed-urls',
 ] as const;
-const STATIC_AND_LEGAL_PAGES = ['/pricing', '/privacy', '/terms', '/acceptable-use', '/dpa'] as const;
+const STATIC_AND_LEGAL_PAGES = ['/privacy', '/terms', '/acceptable-use', '/dpa'] as const;
 
 interface HttpErrorTracker {
   failures: string[];

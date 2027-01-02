@@ -115,6 +115,7 @@ let userId: string;
 let restoreFetchEnvironment: (() => void) | undefined;
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   restoreFetchEnvironment?.();
 });
 
@@ -379,6 +380,7 @@ describe('empty documents report the emptyOutput warning on every conversion sur
   });
 
   it('carries the worker return warnings through /api/v1/jobs to the job view, its result and its charge', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const input = await workbookWithRows();
     const res = await v1JobsPost(
       new NextRequest(`${BASE_URL}/api/v1/jobs`, {

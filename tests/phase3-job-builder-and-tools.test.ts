@@ -825,6 +825,7 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
     expect(dashOpts.packaging).toEqual({ format: 'dash', segmentType: 'fmp4', segmentSeconds: 4 });
 
     // API ingress fast-fails segmentSeconds=1 with HTTP 400 invalid_options and emits RateLimit headers
+    vi.stubEnv('PRICING_ENABLED', 'true');
     vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
     try {
       const badPkgForm = new FormData();

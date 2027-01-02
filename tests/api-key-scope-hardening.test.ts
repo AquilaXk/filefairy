@@ -164,6 +164,10 @@ describe('API key scope hardening (#242)', () => {
   });
 
   describe('key management routes require the * scope for API-key callers', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
     it('GET /api/keys rejects convert:read and convert:write keys with 403', async () => {
       for (const scopes of [['convert:read'], ['convert:write']] as ApiKeyScope[][]) {
         const key = await createKey(userId, scopes);
@@ -206,6 +210,7 @@ describe('API key scope hardening (#242)', () => {
     });
 
     it('GET /api/keys/usage stays available to any authenticated key', async () => {
+      vi.stubEnv('PRICING_ENABLED', 'true');
       await redisKeyStore.creditPackage(userId, { transactionId: `txn_${userId}`, credits: 3000, paid: '0', at: Date.now() });
       const readKey = await createKey(userId, ['convert:read']);
       const res = await keyUsageRoute(bearer('/api/keys/usage', readKey.secretKey));

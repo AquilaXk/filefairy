@@ -2,7 +2,11 @@ import { extractQuotaAllowance, redisKeyStore } from './redis-key-store';
 import { unlimitedQuotaUsage, type QuotaAllowance } from './quota-window';
 import { isPricingEnabled } from '../billing/config';
 import { parseStrictIntEnv } from '../config/env-parse';
-import { RESERVATION_LEASE } from './reservation-ledger';
+import {
+  freeActivityReservationId,
+  parseFreeActivityReservationId,
+  RESERVATION_LEASE,
+} from './reservation-ledger';
 import { chargeOptionsOf } from './conversion-charge';
 import { leaseToHandedOffWork, markUnknownHandOffError, RECOVERY_UNKNOWN, renewLease, RESERVATION_ENGINE, type Recovery, type ReservedUnit } from './hand-off';
 import { QueueUnavailableError } from '../types';
@@ -795,7 +799,10 @@ export async function reserveConversionUnit(
   units: number = 1,
   options?: { sandbox?: boolean; allowance?: QuotaAllowance; rateLimit?: QuotaUsage }
 ): Promise<ConversionUnit> {
-  if (!isPricingEnabled()) return { reserved: true };
+  if (!isPricingEnabled()) {
+    if (isUnattributedAnonymous(user.id) || options?.sandbox) return { reserved: true };
+    return { reserved: true, reservationId: freeActivityReservationId(user.id) };
+  }
   if (isUnattributedAnonymous(user.id)) return { reserved: true };
   if (!isAnonymousUserId(user.id) && countsAsAnonymousForConversions(user)) {
     return { reserved: false, refusal: { reason: 'unconfirmed', error: UNCONFIRMED_ADDRESS_MESSAGE } };
@@ -829,11 +836,32 @@ export async function holdBaseCredits(unit: ReservedUnit, user: User, baseCredit
   return creditsUsedUp(user, { ...usage, remaining: held.remaining + 1 }, baseCredits);
 }
 
+/** Starts handed-off work and runs `work.recover()` if the start throws after storing the job. */
+async function startWithRecovery<W>(
+  work: { start: (reservationId: string | undefined) => Promise<W>; recover: () => Promise<Recovery<W>> },
+  reservationId: string | undefined,
+  onSettled?: () => void
+): Promise<W> {
+  return work.start(reservationId).catch(async (error: unknown) => {
+    const recovery = await work.recover().catch((lookupErr: unknown): Recovery<never> => {
+      log.error(`[Guard] Work that may hold reservation ${reservationId ?? 'none'} could not be looked up:`, { error: lookupErr });
+      return RECOVERY_UNKNOWN;
+    });
+    if (recovery.status === 'not-started') throw error;
+    onSettled?.();
+    if (recovery.status === 'unknown') {
+      markUnknownHandOffError(error);
+      throw error;
+    }
+    return recovery.work;
+  });
+}
+
 const NO_RESERVATION: ReservedUnit = {
   commit: async () => undefined,
   settle: async () => undefined,
   hold: async () => ({ status: 'extended' }),
-  handOff: (work) => work.start(undefined),
+  handOff: (work) => startWithRecovery(work, undefined),
 };
 
 /** Renews the provisional lease of `reservationId` every heartbeat until stopped; a renewal that fails is logged by `renewLease`. */
@@ -857,6 +885,30 @@ function keepLeaseAlive(reservationId: string): () => void {
  */
 export async function withReservedUnit<T>(reservationId: string | undefined, run: (unit: ReservedUnit) => Promise<T>): Promise<T> {
   if (reservationId === undefined) return run(NO_RESERVATION);
+  if (parseFreeActivityReservationId(reservationId)) {
+    let settled = false;
+    const freeUnit: ReservedUnit = {
+      commit: async (charge) => {
+        if (settled) return;
+        settled = true;
+        await redisKeyStore.commitQuota(reservationId, charge && chargeOptionsOf(charge));
+      },
+      settle: async (charge) => {
+        if (settled) return;
+        settled = true;
+        await redisKeyStore.settleQuota(reservationId, charge.base, chargeOptionsOf(charge));
+      },
+      hold: async () => ({ status: 'extended' }),
+      handOff: async (work) => {
+        const started = await startWithRecovery(work, reservationId, () => {
+          settled = true;
+        });
+        settled = true;
+        return started;
+      },
+    };
+    return run(freeUnit);
+  }
   let held = true;
   const stopRenewing = keepLeaseAlive(reservationId);
   const release = (): boolean => {
@@ -874,24 +926,12 @@ export async function withReservedUnit<T>(reservationId: string | undefined, run
     },
     hold: async (extensionId, credits) => (held ? redisKeyStore.extendQuota(reservationId, extensionId, credits) : { status: 'no-reservation' }),
     handOff: async (work) => {
-      if (!held) return work.start(undefined);
+      if (!held) return startWithRecovery(work, undefined);
       if (!(await renewLease(reservationId, RESERVATION_LEASE.provisionalMs))) {
         release();
         throw new QueueUnavailableError(RESERVATION_ENGINE, `the lease of reservation ${reservationId} ended before its work was queued`);
       }
-      const started = await work.start(reservationId).catch(async (error: unknown) => {
-        const recovery = await work.recover().catch((lookupErr: unknown): Recovery<never> => {
-          log.error(`[Guard] Work that may hold reservation ${reservationId} could not be looked up:`, { error: lookupErr });
-          return RECOVERY_UNKNOWN;
-        });
-        if (recovery.status === 'not-started') throw error;
-        release();
-        if (recovery.status === 'unknown') {
-          markUnknownHandOffError(error);
-          throw error;
-        }
-        return recovery.work;
-      });
+      const started = await startWithRecovery(work, reservationId, release);
       release();
       await leaseToHandedOffWork(reservationId);
       return started;

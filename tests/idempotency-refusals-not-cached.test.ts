@@ -29,6 +29,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   setIdempotencyStore(null);
 });
@@ -80,6 +81,7 @@ describe('POST /api/v1/jobs under an Idempotency-Key', () => {
   });
 
   it('does not keep the 429 of a spent quota, so the same request succeeds once there is a conversion left', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const key = `job-${crypto.randomUUID()}`;
     const storageKey = `uploads/idem-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.csv`;
     await storageProvider.saveObject(storageKey, CSV, 'text/csv', 'scores.csv');
@@ -133,6 +135,7 @@ describe('POST /api/v1/jobs under an Idempotency-Key', () => {
 
 describe('POST /api/v1/convert under an Idempotency-Key', () => {
   it('does not keep the 429 of a spent quota, so the same request succeeds once there is a conversion left', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const key = `convert-${crypto.randomUUID()}`;
     const giveBack = spendTheDay();
     const refused = await v1ConvertPost(convertRequest(key));

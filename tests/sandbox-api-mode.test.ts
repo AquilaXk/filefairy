@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import sharp from 'sharp';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import type { Job } from '../src/lib/queue/bullmq-engine';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
@@ -109,6 +109,7 @@ describe('Sandbox API mode (ff_sandbox_ keys + test hash allowlist)', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     sandboxHashStore.clearInMemoryForTest();
   });
 
@@ -265,6 +266,7 @@ describe('Sandbox API mode (ff_sandbox_ keys + test hash allowlist)', () => {
   });
 
   it('enforces hash allowlist, 5 MiB size limit, 0 quota charge, and exhausted-quota bypass on /api/v1/convert', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const { user, live, sandbox } = await makeUserWithKeys('convert_sbx', 'free');
 
     // Unregistered file fails closed with 403
@@ -377,6 +379,7 @@ describe('Sandbox API mode (ff_sandbox_ keys + test hash allowlist)', () => {
   });
 
   it('enforces sandbox checks on /api/v1/jobs (headers, 0 quota, inline validation) and fail-closed worker execution', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const { user, sandbox } = await makeUserWithKeys('jobs_sbx', 'paid');
 
     // Exhaust quota completely before running sandbox job

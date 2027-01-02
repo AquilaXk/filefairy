@@ -110,6 +110,7 @@ const BILLING_CONFIG: BillingConfig = {
 };
 
 function stubBillingEnv(): void {
+  vi.stubEnv('PRICING_ENABLED', 'true');
   for (const [k, v] of Object.entries(BILLING_ENV)) {
     vi.stubEnv(k, v);
   }

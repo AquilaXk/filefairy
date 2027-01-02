@@ -14,6 +14,8 @@ import { processConversionJob } from '@/lib/queue/conversion-queue';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { POST as createJobRoute } from '@/app/api/v1/jobs/route';
+import { formatBytes } from '@/lib/format-bytes';
+import { PLAN_MAX_FILE_BYTES } from '@/lib/plan-limits';
 import { NextRequest } from 'next/server';
 import type { ConversionJobData, ConversionJobResult } from '@/lib/types';
 
@@ -59,12 +61,12 @@ describe('WP-20 Storage Streaming API & 2GB Crash Removal', () => {
    * Helper to create an authentic 2.1 GiB sparse file on disk.
    * Takes virtually 0 physical disk space (8-16 blocks).
    */
-  function createSparseFile(fileName: string, headerText: string = '{"sparse":true}'): string {
+  function createSparseFile(fileName: string, headerText: string = '{"sparse":true}', size: number = sparseSize): string {
     const filePath = path.join(tempDir, fileName);
     const fd = fs.openSync(filePath, 'w');
     const headerBuf = Buffer.from(headerText);
     fs.writeSync(fd, headerBuf, 0, headerBuf.length, 0);
-    fs.ftruncateSync(fd, sparseSize);
+    fs.ftruncateSync(fd, size);
     fs.closeSync(fd);
     return filePath;
   }
@@ -256,7 +258,7 @@ describe('WP-20 Storage Streaming API & 2GB Crash Removal', () => {
   });
 
   describe('5. API Jobs Endpoint Storage Tier Ceiling Enforcement', () => {
-    it('rejects 2.1 GiB storageKey for free tier user with HTTP 413 Payload Too Large', async () => {
+    it('rejects oversized storageKey above free tier ceiling with HTTP 413 Payload Too Large', async () => {
       const user = await redisUserStore.createUser({
         emailVerified: true,
         name: 'Free Tier User',
@@ -267,8 +269,8 @@ describe('WP-20 Storage Streaming API & 2GB Crash Removal', () => {
         scopes: ['convert:write', 'convert:read'],
       });
 
-      // 2.1 GiB sparse file exceeds free tier limit (1 GiB)
-      const sparsePath = createSparseFile('free-tier-exceed.bin', 'test');
+      const freeLimitBytes = PLAN_MAX_FILE_BYTES.free;
+      const sparsePath = createSparseFile('free-tier-exceed.bin', 'test', freeLimitBytes + 1024);
       const storageKey = `uploads/free-exceed-${Date.now()}.bin`;
       await saveFromFile(storageKey, sparsePath, 'application/octet-stream', 'free-tier-exceed.bin');
 
@@ -290,7 +292,7 @@ describe('WP-20 Storage Streaming API & 2GB Crash Removal', () => {
 
       const body = await res.json();
       expect(body.title).toMatch(/Payload Too Large/i);
-      expect(body.detail).toContain('exceeds the 1 GiB limit for the free plan');
+      expect(body.detail).toContain(`exceeds the ${formatBytes(freeLimitBytes)} limit for the free plan`);
     });
   });
 });

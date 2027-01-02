@@ -9,7 +9,7 @@ import {
   uploadFileAndStartConvert,
 } from './helpers';
 
-const SMOKE_ROUTES = ['/', '/png-to-webp', '/pricing', '/api-docs', '/auth', '/ko', '/es', '/de', '/fr'] as const;
+const SMOKE_ROUTES = ['/', '/png-to-webp', '/api-docs', '/auth', '/ko', '/es', '/de', '/fr'] as const;
 
 test.describe('Stubbed browser UI and conversion flows', () => {
   test('switches locales (/ <-> /ko) and toggles light/dark theme cleanly', async ({ page }) => {

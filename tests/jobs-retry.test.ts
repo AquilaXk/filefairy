@@ -92,6 +92,7 @@ async function callRetry(jobId: string, apiKey?: string, body?: unknown): Promis
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   setDiskProbe(undefined);
   sandboxHashStore.clearInMemoryForTest();
@@ -101,6 +102,7 @@ afterEach(async () => {
 
 describe('POST /api/v1/jobs/{id}/retry', () => {
   it('requeues a failed job with its stored input, options and tag without an upload', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const user = await makeUser('ok');
     const storageKey = await storedInput(user.id);
     const jobId = `retry_src_${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -212,6 +214,7 @@ describe('POST /api/v1/jobs/{id}/retry', () => {
   });
 
   it('refuses sandbox retries immediately at HTTP layer for unregistered files and allows registered hashes without charging credits', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const user = await makeUser('sandbox_check');
     const storageKey = await storedInput(user.id);
     const jobId = `retry_sbx_${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -242,6 +245,7 @@ describe('POST /api/v1/jobs/{id}/retry', () => {
   });
 
   it('refuses cross-mode sandbox<->live retries with 409 without charging credits', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
     const user = await makeUser('cross_mode');
     const storageKey = await storedInput(user.id);
 
