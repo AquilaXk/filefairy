@@ -205,12 +205,27 @@ describe('the dashboard snapshot the server renders from', () => {
     const viaJson = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
     expect(snapshot.keys).toHaveLength(1);
     expect(viaJson(snapshot.keys)).toEqual(keys.keys);
+    expect(snapshot.quota).toBeDefined();
+    expect(Object.getOwnPropertySymbols(snapshot.quota!)).toEqual([]);
+    expect(snapshot.quota?.unlimited).toBe(true);
+    expect(snapshot.charges).toEqual([]);
     expect(viaJson(snapshot.quota)).toEqual(usage.usage);
     expect(viaJson(snapshot.dlqEntries)).toEqual(dlq.entries);
     expect(snapshot.files).toHaveLength(1);
     // The countdown moves between the two reads; everything else is the same record.
     const withoutCountdown = (list: Array<{ remainingSeconds: number }>) => list.map(({ remainingSeconds: _s, ...rest }) => rest);
     expect(withoutCountdown(viaJson(snapshot.files!))).toEqual(withoutCountdown(files.files));
+  });
+
+  it('strips non-enumerable symbols from snapshot.quota when PRICING_ENABLED=true so RSC serialization succeeds', async () => {
+    vi.stubEnv('PRICING_ENABLED', 'true');
+    const user = await createUser('priced');
+    const snapshot = await loadDashboardSnapshot(user);
+    const usage = await (await keyUsage(new NextRequest(`${BASE_URL}/api/keys/usage`, asUser(user)))).json();
+    expect(snapshot.quota).toBeDefined();
+    expect(Object.getOwnPropertySymbols(snapshot.quota!)).toEqual([]);
+    expect(snapshot.quota?.unlimited).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(snapshot.quota))).toEqual(usage.usage);
   });
 
   it('holds nothing of another person, and no key hash or signing secret', async () => {

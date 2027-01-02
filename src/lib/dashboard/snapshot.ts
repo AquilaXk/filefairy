@@ -1,4 +1,5 @@
 import { listAccountApiKeys } from '@/lib/api-keys/account-keys';
+import { unlimitedQuotaUsage } from '@/lib/api-keys/quota-window';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { toPublicApiKey, toPublicDlqEntry } from '@/lib/api-keys/public-views';
 import { webhookDispatcher } from '@/lib/api-keys/webhook-dispatcher';
@@ -6,6 +7,7 @@ import { isEmailVerified } from '@/lib/auth/account-mail';
 import { isAuthMailEnabled } from '@/lib/auth/mail-config';
 import { listPasskeysForUser, sanitizePasskey } from '@/lib/auth/passkey-store';
 import type { User } from '@/lib/auth/types';
+import { isPricingEnabled } from '@/lib/billing/config';
 import { listAccountFiles } from './account-files';
 import type { DashboardSnapshot } from './snapshot-types';
 
@@ -15,10 +17,11 @@ import type { DashboardSnapshot } from './snapshot-types';
  * hydration, so a store that is slow or down for one resource does not hide the others.
  */
 export async function loadDashboardSnapshot(user: User): Promise<DashboardSnapshot> {
+  const pricingEnabled = isPricingEnabled();
   const [keys, quota, charges, files, dlqEntries, passkeys] = await Promise.allSettled([
     listAccountApiKeys(user.id),
-    redisKeyStore.getQuotaUsage(user.id),
-    redisKeyStore.recentCharges(user.id),
+    pricingEnabled ? redisKeyStore.getQuotaUsage(user.id) : Promise.resolve(unlimitedQuotaUsage()),
+    pricingEnabled ? redisKeyStore.recentCharges(user.id) : Promise.resolve([]),
     listAccountFiles(user.id),
     webhookDispatcher.getDlqEntries(user.id),
     listPasskeysForUser(user.id),
@@ -26,7 +29,8 @@ export async function loadDashboardSnapshot(user: User): Promise<DashboardSnapsh
   return {
     user,
     ...(keys.status === 'fulfilled' && { keys: keys.value.map(toPublicApiKey) }),
-    ...(quota.status === 'fulfilled' && { quota: quota.value }),
+    // Shallow clone strips non-enumerable symbols (e.g. QUOTA_ALLOWANCE_SYMBOL) so RSC serialization passes cleanly.
+    ...(quota.status === 'fulfilled' && { quota: { ...quota.value } }),
     ...(charges.status === 'fulfilled' && { charges: charges.value }),
     ...(files.status === 'fulfilled' && { files: files.value }),
     ...(dlqEntries.status === 'fulfilled' && { dlqEntries: dlqEntries.value.map(toPublicDlqEntry) }),
