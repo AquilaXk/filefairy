@@ -497,7 +497,9 @@
       "acceptTerms": "J'accepte les <link>conditions d'utilisation</link>.",
       "signIn": "Se connecter",
       "createAccount": "Créer un compte",
-      "forgotPassword": "Mot de passe oublié ?"
+      "forgotPassword": "Mot de passe oublié ?",
+      "github": "Continuer avec GitHub",
+      "passkey": "Se connecter avec une clé d'accès"
     },
     "twoFactor": {
       "heading": "Authentification à deux facteurs",
@@ -518,7 +520,10 @@
       "account_linking_required": "Un compte existe déjà avec cet e-mail. Connectez-vous d'abord par mot de passe pour lier Google.",
       "terms_required": "Pour créer un compte avec Google, ouvrez Inscription et acceptez d'abord les conditions d'utilisation.",
       "terms_outdated": "Les conditions d'utilisation ont changé depuis l'ouverture de cette page. Rechargez la page puis acceptez-les à nouveau.",
-      "generic": "Échec de l'authentification. Veuillez réessayer de vous connecter."
+      "generic": "Échec de l'authentification. Veuillez réessayer de vous connecter.",
+      "oauth_unavailable": "Ce fournisseur de connexion n'est pas disponible sur ce serveur. Connectez-vous avec votre adresse e-mail.",
+      "account_suspended": "Ce compte est actuellement suspendu.",
+      "disposable_email": "Les adresses e-mail temporaires ne sont pas autorisées. Utilisez un compte associé à votre propre adresse e-mail."
     },
     "messages": {
       "googleFailed": "Impossible de démarrer la connexion avec Google. Réessayez.",
@@ -529,7 +534,11 @@
       "signedIn": "Connecté. Redirection...",
       "connection": "La connexion a été interrompue. Réessayez.",
       "twoFactorCodeRequired": "Saisissez le code à 6 chiffres de votre application d'authentification.",
-      "twoFactorFailed": "Impossible de vérifier le code. Réessayez."
+      "twoFactorFailed": "Impossible de vérifier le code. Réessayez.",
+      "githubFailed": "Impossible de lancer la connexion GitHub. Réessayez.",
+      "githubNetwork": "La connexion a été interrompue et l'authentification GitHub n'a pas démarré. Réessayez.",
+      "passkeyFailed": "Échec de la connexion par clé d'accès. Réessayez ou utilisez votre mot de passe.",
+      "passkeyCancelled": "La connexion par clé d'accès a été annulée."
     },
     "forgot": {
       "heading": "Réinitialiser le mot de passe",
@@ -1216,7 +1225,8 @@
         "saved": "Votre mot de passe a été mis à jour.",
         "missing": "Saisissez votre mot de passe actuel et un nouveau mot de passe.",
         "tooShort": "Utilisez au moins 8 caractères pour le nouveau mot de passe.",
-        "mismatch": "Les nouveaux mots de passe ne correspondent pas."
+        "mismatch": "Les nouveaux mots de passe ne correspondent pas.",
+        "githubOauthNotice": "Ce compte utilise la connexion GitHub. Les paramètres de mot de passe sont gérés dans votre compte GitHub."
       },
       "email": {
         "heading": "Adresse e-mail",
@@ -1263,6 +1273,34 @@
         "confirming": "Suppression…",
         "cancel": "Annuler",
         "draining": "Les conversions en cours ont été arrêtées. Sélectionnez à nouveau Supprimer définitivement le compte dans quelques secondes."
+      },
+      "passkeys": {
+        "heading": "Clés d'accès",
+        "intro": "Connectez-vous avec le verrouillage de votre appareil ou une clé de sécurité matérielle sans saisir de mot de passe.",
+        "loading": "Chargement des clés d'accès…",
+        "empty": "Aucune clé d'accès enregistrée pour le moment.",
+        "createdOn": "Ajoutée le {date}",
+        "lastUsedOn": "Dernière utilisation le {date}",
+        "neverUsed": "Jamais utilisée",
+        "labelField": "Nom de la clé d'accès (facultatif)",
+        "labelPlaceholder": "Ordinateur professionnel ou clé matérielle",
+        "addButton": "Ajouter une clé d'accès",
+        "adding": "Enregistrement de la clé d'accès…",
+        "remove": "Supprimer",
+        "removing": "Suppression…",
+        "removeAriaLabel": "Supprimer la clé d'accès {label}",
+        "addedSaved": "Clé d'accès ajoutée à votre compte.",
+        "removedSaved": "Clé d'accès supprimée de votre compte.",
+        "cannotRemoveSoleMethod": "Impossible de supprimer votre unique méthode de connexion. Ajoutez d'abord une autre clé d'accès.",
+        "verifyEmailRequired": "Confirmez votre adresse e-mail avant d'ajouter une clé d'accès.",
+        "limitReached": "Vous avez atteint le nombre maximal de clés d'accès pour ce compte.",
+        "duplicate": "Cette clé d'accès est déjà enregistrée.",
+        "cancelled": "L'enregistrement de la clé d'accès a été annulé.",
+        "notFound": "Cette clé d'accès a déjà été supprimée.",
+        "loadFailed": "Impossible de charger vos clés d'accès. Rechargez la page puis réessayez.",
+        "registerFailed": "Impossible d'enregistrer la clé d'accès. Réessayez.",
+        "removeFailed": "Impossible de supprimer la clé d'accès. Réessayez.",
+        "unsupported": "Ce navigateur ne prend pas en charge l'enregistrement de clés d'accès."
       }
     },
     "guide": {
@@ -1694,7 +1732,18 @@
       "fromCloudStorage": "Depuis le stockage cloud",
       "autoDeleted": "Fichiers supprimés automatiquement",
       "paidCredits": "Crédits de votre pack ou abonnement",
-      "dailyCredits": "{count, plural, one {# crédit} other {# crédits}} par jour"
+      "dailyCredits": "{count, plural, one {# crédit} other {# crédits}} par jour",
+      "fromGoogleDrive": "Depuis Google Drive",
+      "fromDropbox": "Depuis Dropbox",
+      "fromOneDrive": "Depuis OneDrive",
+      "importingFromCloud": "Importation…",
+      "cloudPickerErrors": {
+        "fileTooLarge": "Le fichier sélectionné dépasse la limite d'importation de {size}.",
+        "unsupportedType": "Exportez ce document cloud dans un format standard avant de l'importer.",
+        "sdkLoadFailed": "Impossible de charger le sélecteur de fichiers cloud. Vérifiez votre connexion ou les paramètres du navigateur.",
+        "downloadFailed": "Impossible d'importer le fichier cloud sélectionné. Réessayez.",
+        "dismiss": "Fermer le message"
+      }
     }
   },
   "home": {

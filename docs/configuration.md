@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 220 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 224 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -216,6 +216,10 @@ Generate a secret with `openssl rand -hex 32`.
 | `BYOS_S3_DEV_ENDPOINT_ALLOWLIST` | text | none | no | web, worker |
 | `BYOS_SFTP_DEV_ENDPOINT_ALLOWLIST` | text | none | no | web, worker |
 | `TUS_SKIP_LEGACY_OWNER_SCAN` | `true` or `false` | `true` | no | web |
+| `NEXT_PUBLIC_GOOGLE_PICKER_CLIENT_ID` | text | none | no | web |
+| `NEXT_PUBLIC_GOOGLE_PICKER_API_KEY` | text | none | no | web |
+| `NEXT_PUBLIC_DROPBOX_APP_KEY` | text | none | no | web |
+| `NEXT_PUBLIC_ONEDRIVE_CLIENT_ID` | text | none | no | web |
 
 - `STORAGE_DRIVER`: Where objects live: `oci` (OCI Object Storage), `s3` (an S3-compatible service) or `local` (disk of this host, for development and single-node use). Must be chosen in production.
 - `STORAGE_SIGNING_SECRET`: Signs upload and download URLs. At least 32 bytes of UTF-8 text in production (surrounding whitespace is trimmed). One of STORAGE_SIGNING_SECRET, S3_SIGNING_SECRET or OCI_SIGNING_SECRET is required in production; the first one set wins.
@@ -249,6 +253,10 @@ Generate a secret with `openssl rand -hex 32`.
 - `BYOS_S3_DEV_ENDPOINT_ALLOWLIST`: Comma-separated host[:port] list of customer S3 endpoints that may be plain http or private-address. Honoured only when NODE_ENV is exactly `development`.
 - `BYOS_SFTP_DEV_ENDPOINT_ALLOWLIST`: Comma-separated host:port list of customer SFTP servers that may be private-address, for a local test server. Honoured only when NODE_ENV is exactly `development`.
 - `TUS_SKIP_LEGACY_OWNER_SCAN`: Defaults to `true` to skip the legacy full-keyspace Redis SCAN in `idsOfOwner` (owner index `tus:owner:*` is maintained on every session write). Set to `false` only during a temporary migration from pre-index TUS sessions.
+- `NEXT_PUBLIC_GOOGLE_PICKER_CLIENT_ID`: Optional public Google OAuth client ID for the browser Google Drive Picker in the workbench file source menu. Must be set together with NEXT_PUBLIC_GOOGLE_PICKER_API_KEY; when unset, the Google Drive menu item is hidden.
+- `NEXT_PUBLIC_GOOGLE_PICKER_API_KEY`: Optional public Google Picker API key paired with NEXT_PUBLIC_GOOGLE_PICKER_CLIENT_ID for the browser Google Drive Picker. When unset, the Google Drive menu item is hidden.
+- `NEXT_PUBLIC_DROPBOX_APP_KEY`: Optional public Dropbox Chooser app key for importing files from Dropbox in the workbench file source menu. When unset, the Dropbox menu item is hidden.
+- `NEXT_PUBLIC_ONEDRIVE_CLIENT_ID`: Optional public Microsoft application (client) ID for the OneDrive File Picker in the workbench file source menu. When unset, the OneDrive menu item is hidden.
 
 ### Queue and Redis
 

@@ -1,21 +1,37 @@
 'use client';
 
-import React, { Suspense, useEffect } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useTranslations } from '#intl';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { AuthCredentialsForm, GoogleOAuthButton, RegistrationSentPanel, TwoFactorForm } from '@/components/auth/AuthForms';
+import {
+  AuthCredentialsForm,
+  GitHubOAuthButton,
+  GoogleOAuthButton,
+  PasskeySignInButton,
+  RegistrationSentPanel,
+  TwoFactorForm,
+} from '@/components/auth/AuthForms';
 import { useAuthController } from '@/components/auth/useAuthController';
+import { isWebAuthnSupported } from '@/lib/auth/webauthn-client';
 
 /** What the server offers on this page, read when the page is rendered so the form draws whole at once. */
 export interface AuthPageFlags {
   googleEnabled: boolean;
+  githubEnabled?: boolean;
+  passkeysEnabled?: boolean;
   passwordResetEnabled: boolean;
 }
 
-function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<AuthPageFlags>) {
+function LoginFormContent({
+  googleEnabled,
+  githubEnabled = false,
+  passkeysEnabled = false,
+  passwordResetEnabled,
+}: Readonly<AuthPageFlags>) {
   const t = useTranslations('auth');
+  const [webAuthnSupported, setWebAuthnSupported] = useState(false);
   const {
     activeTab,
     email,
@@ -26,6 +42,8 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
     showPassword,
     isLoading,
     isGoogleLoading,
+    isGitHubLoading,
+    isPasskeyLoading,
     twoFactorRequired,
     twoFactorCode,
     error,
@@ -40,6 +58,8 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
     setTwoFactorCode,
     handleTabSwitch,
     handleGoogleLogin,
+    handleGitHubLogin,
+    handlePasskeyLogin,
     handleSubmit,
     handleTwoFactorSubmit,
     handleTwoFactorCancel,
@@ -50,6 +70,10 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
   if (registeredEmail) heading = t('checkMail.heading');
 
   useEffect(() => {
+    setWebAuthnSupported(isWebAuthnSupported());
+  }, []);
+
+  useEffect(() => {
     if (activeTab !== 'register') return;
     const loginTitle = document.title;
     document.title = registerTitle;
@@ -57,6 +81,10 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
       document.title = loginTitle;
     };
   }, [activeTab, registerTitle]);
+
+  const anyBusy = isLoading || isGoogleLoading || isGitHubLoading || isPasskeyLoading;
+  const showPasskeyButton = activeTab === 'login' && passkeysEnabled && webAuthnSupported;
+  const showAlternativeAuth = googleEnabled || githubEnabled || showPasskeyButton;
 
   let content: React.ReactNode;
   if (twoFactorRequired) {
@@ -76,15 +104,37 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
   } else {
     content = (
       <>
-        {googleEnabled && (
+        {showAlternativeAuth && (
           <>
-            <GoogleOAuthButton
-              isGoogleLoading={isGoogleLoading}
-              disabled={isGoogleLoading || isLoading}
-              onClick={() => {
-                void handleGoogleLogin();
-              }}
-            />
+            <div className="space-y-2.5">
+              {googleEnabled && (
+                <GoogleOAuthButton
+                  isGoogleLoading={isGoogleLoading}
+                  disabled={anyBusy}
+                  onClick={() => {
+                    void handleGoogleLogin();
+                  }}
+                />
+              )}
+              {githubEnabled && (
+                <GitHubOAuthButton
+                  isGitHubLoading={isGitHubLoading}
+                  disabled={anyBusy}
+                  onClick={() => {
+                    void handleGitHubLogin();
+                  }}
+                />
+              )}
+              {showPasskeyButton && (
+                <PasskeySignInButton
+                  isPasskeyLoading={isPasskeyLoading}
+                  disabled={anyBusy}
+                  onClick={() => {
+                    void handlePasskeyLogin();
+                  }}
+                />
+              )}
+            </div>
             <div className="my-5 flex items-center gap-3 text-sm text-ink-3">
               <span aria-hidden="true" className="flex-1 border-t border-rule" />
               <span>{t('emailDivider')}</span>
@@ -101,7 +151,7 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
           confirmPassword={confirmPassword}
           acceptedTerms={acceptedTerms}
           showPassword={showPassword}
-          isBusy={isLoading || isGoogleLoading}
+          isBusy={anyBusy}
           isSubmitting={isLoading}
           onNameChange={setName}
           onEmailChange={setEmail}
