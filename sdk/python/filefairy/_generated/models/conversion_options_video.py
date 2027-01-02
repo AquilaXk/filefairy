@@ -32,7 +32,7 @@ class ConversionOptionsVideo:
     """Structured video encoding and filter graph options.
 
     Attributes:
-        codec (CodecOfVideo | Unset): Video compression codec standard.
+        codec (CodecOfVideo | Unset): Video compression codec standard, or lossless stream copy.
         profile (str | Unset): Codec conformance profile (e.g. baseline, main, high).
         level (str | Unset): Codec conformance level (e.g. 3.0, 4.1, 5.1).
         rate_control (ConversionOptionsVideoRateControlType0 | ConversionOptionsVideoRateControlType1 |

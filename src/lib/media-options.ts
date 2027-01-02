@@ -74,7 +74,7 @@ export function hasTrimBoundary(value: MediaTrimBoundary | undefined): boolean {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-export type AudioCodec = 'aac' | 'mp3' | 'opus' | 'flac' | 'vorbis' | 'pcm_s16le';
+export type AudioCodec = 'aac' | 'mp3' | 'opus' | 'flac' | 'vorbis' | 'pcm_s16le' | 'copy';
 
 /** Named EBU R128 / ITU-R BS.1770-4 loudness targets. */
 export type LoudnessPreset = 'ebu-r128' | 'streaming' | 'podcast';

@@ -15,6 +15,7 @@ import {
 } from '../conversions/pdf-postprocess/sign';
 import type { MetadataReport } from '../jobs/metadata/read';
 import { MetadataFieldError } from '../jobs/metadata/errors';
+import { ImageContainerError, stripImageMetadataBlocks } from '../jobs/metadata/image-blocks';
 import { writeMetadata } from '../jobs/metadata/write';
 import { MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS } from '../conversions/media-ffmpeg-packaging-args';
 import { dispatchEngine } from '../queue/dispatch-engine';
@@ -1061,6 +1062,13 @@ export async function runCropImageTool(
   return { filename: `${base}-cropped.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
 }
 
+const LOSSLESS_METADATA_STRIP_CONTAINERS: Readonly<Record<string, 'jpeg' | 'png' | 'webp'>> = {
+  jpg: 'jpeg',
+  jpeg: 'jpeg',
+  png: 'png',
+  webp: 'webp',
+};
+
 export async function runRemoveExifTool(
   buffer: Buffer,
   filename: string,
@@ -1068,10 +1076,22 @@ export async function runRemoveExifTool(
   signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'image';
+  const canonical = canonicalFormat(srcExt);
+  const losslessContainer = Object.hasOwn(LOSSLESS_METADATA_STRIP_CONTAINERS, canonical)
+    ? LOSSLESS_METADATA_STRIP_CONTAINERS[canonical]
+    : undefined;
+  if (losslessContainer !== undefined) {
+    try {
+      const stripped = stripImageMetadataBlocks(buffer, losslessContainer);
+      return { filename: `${base}-no-exif.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: stripped };
+    } catch (err) {
+      if (!(err instanceof ImageContainerError)) throw err;
+    }
+  }
   const outBuf = await convertToolBuffer(
     buffer,
     srcExt,
-    canonicalFormat(srcExt),
+    canonical,
     { stripMetadata: true },
     `${base}-no-exif.${srcExt}`,
     signal

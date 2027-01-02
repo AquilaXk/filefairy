@@ -81,8 +81,11 @@ describe('the thread count asked of each software encoder', () => {
     expect(softwareEncoderThreads('hevc', { width: 3840, height: 2160 }, cores)).toBe(hevc);
   });
 
-  it('asks nothing for a codec whose encoder sizes its own threads', () => {
-    for (const codec of ['vp9', 'av1', 'prores']) {
+  it('gives VP9 bounded host threads up to 8 and asks nothing for codecs that size their own threads', () => {
+    expect(softwareEncoderThreads('vp9', { width: 320, height: 240 }, 1)).toBe(1);
+    expect(softwareEncoderThreads('vp9', { width: 320, height: 240 }, 4)).toBe(4);
+    expect(softwareEncoderThreads('vp9', { width: 320, height: 240 }, 12)).toBe(8);
+    for (const codec of ['av1', 'prores']) {
       expect(softwareEncoderThreads(codec, { width: 320, height: 240 }, 12)).toBeUndefined();
     }
   });
@@ -183,11 +186,13 @@ describe('the arguments of a software encode', () => {
   );
 
   oracleTest(
-    'add no thread option to a VP9 encode',
+    'passes explicit bounded -threads to a VP9 encode',
     ['ffmpeg'],
     async () => {
       vi.spyOn(os, 'availableParallelism').mockReturnValue(12);
-      expect(threadsOf(await build('vp9'))).toEqual([]);
+      expect(threadsOf(await build('vp9'))).toEqual(['8']);
+      vi.spyOn(os, 'availableParallelism').mockReturnValue(4);
+      expect(threadsOf(await build('vp9'))).toEqual(['4']);
     },
     TEST_TIMEOUT_MS
   );

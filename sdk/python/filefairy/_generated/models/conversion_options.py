@@ -230,7 +230,7 @@ class ConversionOptions:
         packaging (ConversionOptionsPackaging | Unset): Adaptive bitrate (ABR) packaging options for HLS and MPEG-DASH.
         video_resolution (VideoResolution | Unset): Target video resolution preset.
         video_fps (VideoFps | Unset): Video frame rate in frames per second.
-        video_codec (VideoCodec | Unset): Target video encoding codec.
+        video_codec (VideoCodec | Unset): Target video encoding codec, or lossless stream copy.
         video_bitrate (int | Unset): Target video bitrate in bits per second.
         duration (float | Unset): Longest output in seconds, applied as an output-side limit (-t). Must be more than 0
             and not longer than the input; a longer value answers 400.

@@ -1,17 +1,18 @@
 import fs from 'node:fs';
-import type { ConversionOptions } from '../types';
+import { UnsupportedOptionError, type ConversionOptions } from '../types';
 import { isSameFormat } from '../format-aliases';
 import { formatTrimBoundary, resolveFastStart, resolveOutputDuration } from './media-ffmpeg-container-args';
-import { probeInputStreams, resolveFfprobeBinary, type InputStream } from './media-ffprobe';
+import { firstVideoStream, probeInput, probeInputStreams, resolveFfprobeBinary, type InputProbe, type InputStream } from './media-ffprobe';
 import { mediaInputArgs, type MediaInput } from './media-process';
+import { CHAPTER_CONTAINERS, planStreamMapping, type VideoContainer } from './media-stream-plan';
 
 /**
- * Same-format pairs of containers FFmpeg has no ready encoder settings for: the file is written again into its own
- * container, which is what the options of these pairs allow (`video_codec` is `copy` only). Writing them as a
- * transcode failed twice over: an extension that is not a muxer name (`.3gpp`, `.dvr`, `.mod`, `.rmvb`) leaves
- * FFmpeg without an output format, and the AAC audio the transcode picks is refused by the MPEG program stream and
- * Ogg muxers. The muxer is named here, and each stream is copied when the muxer carries its codec and written with the
- * codec the muxer does carry where it cannot (QCELP in 3GPP2, Cook in RealMedia).
+ * Same-format rewrap, cross-container lossless remux, explicit `codec: 'copy'`, and lossless audio trim.
+ *
+ * Container tag compatibility follows FFmpeg's muxer tables:
+ * - `libavformat/movenc.c` (`ff_mp4_obj_type`, `ff_codec_movvideo_tags`, `ff_codec_movaudio_tags`)
+ * - `libavformat/matroskaenc.c` (`mkv_write_track`), `libavformat/mpegtsenc.c`, `libavformat/flvenc.c`
+ * - `libavcodec/bsf/aac_adtstoasc.c` (ADTS-to-ASC AudioSpecificConfig conversion for ISO-BMFF/Matroska)
  */
 interface RewrapContainer {
   /** The FFmpeg muxer that writes the container (`-f`). */
@@ -103,43 +104,270 @@ const REENCODE_OPTIONS = [
   'video', 'videoResolution', 'videoFps', 'videoCodec', 'videoBitrate', 'aspectRatio', 'subtitles', 'packaging',
 ] as const satisfies ReadonlyArray<keyof ConversionOptions>;
 
-/** Copy-safe codec allow-lists for head-anchored (`start === 0`) same-format video trims. */
-interface TrimCopyContainer {
+/** Copy-safe codec allow-lists for video containers (lossless remux, explicit `codec: 'copy'`, and head-anchored trims). */
+export interface CopyVideoContainer {
   muxer: string;
   videoCodecs: ReadonlySet<string>;
   audioCodecs: ReadonlySet<string>;
   fastStart: boolean;
+  needsAacAdtsToAsc: boolean;
+  streamPlanContainer?: VideoContainer;
 }
 
-const MP4_FAMILY_TRIM_COPY: TrimCopyContainer = {
+/** Copy-safe codec allow-lists for audio-only containers (lossless audio trim and cross-container audio remux). */
+export interface CopyAudioContainer {
+  muxer: string;
+  audioCodecs: ReadonlySet<string>;
+  fastStart: boolean;
+  needsAacAdtsToAsc: boolean;
+  /** False when FFmpeg's stream-copy muxer leaves the original STREAMINFO duration intact on trims (raw FLAC). */
+  trimCopySafe: boolean;
+}
+
+const MP4_COPY_CONTAINER: CopyVideoContainer = {
   muxer: 'mp4',
-  videoCodecs: new Set(['h264', 'hevc', 'av1', 'mpeg4']),
+  videoCodecs: new Set(['h264', 'hevc', 'av1', 'mpeg4', 'vp9']),
   audioCodecs: new Set(['aac', 'mp3', 'ac3', 'eac3', 'alac', 'opus']),
   fastStart: true,
+  needsAacAdtsToAsc: true,
+  streamPlanContainer: 'mp4',
 };
 
-const TRIM_COPY_CONTAINERS: ReadonlyMap<string, TrimCopyContainer> = new Map<string, TrimCopyContainer>([
-  ['mp4', MP4_FAMILY_TRIM_COPY],
-  ['mov', { ...MP4_FAMILY_TRIM_COPY, muxer: 'mov', audioCodecs: new Set([...MP4_FAMILY_TRIM_COPY.audioCodecs, 'pcm_s16le']) }],
-  [
-    'mkv',
-    {
-      muxer: 'matroska',
-      videoCodecs: new Set(['h264', 'hevc', 'vp8', 'vp9', 'av1', 'mpeg4', 'mpeg2video']),
-      audioCodecs: new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac', 'ac3', 'eac3', 'pcm_s16le']),
-      fastStart: false,
-    },
-  ],
-  [
-    'webm',
-    {
-      muxer: 'webm',
-      videoCodecs: new Set(['vp8', 'vp9', 'av1']),
-      audioCodecs: new Set(['opus', 'vorbis']),
-      fastStart: false,
-    },
-  ],
+const MOV_COPY_CONTAINER: CopyVideoContainer = {
+  muxer: 'mov',
+  videoCodecs: new Set(['h264', 'hevc', 'av1', 'mpeg4', 'prores', 'mjpeg']),
+  audioCodecs: new Set(['aac', 'mp3', 'ac3', 'eac3', 'alac', 'pcm_s16le', 'pcm_s24le', 'pcm_s16be']),
+  fastStart: true,
+  needsAacAdtsToAsc: true,
+  streamPlanContainer: 'mov',
+};
+
+const MKV_COPY_CONTAINER: CopyVideoContainer = {
+  muxer: 'matroska',
+  videoCodecs: new Set(['h264', 'hevc', 'vp8', 'vp9', 'av1', 'mpeg4', 'mpeg2video', 'prores', 'theora']),
+  audioCodecs: new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac', 'ac3', 'eac3', 'dts', 'alac', 'pcm_s16le', 'pcm_s24le', 'pcm_s16be']),
+  fastStart: false,
+  needsAacAdtsToAsc: true,
+  streamPlanContainer: 'mkv',
+};
+
+const WEBM_COPY_CONTAINER: CopyVideoContainer = {
+  muxer: 'webm',
+  videoCodecs: new Set(['vp8', 'vp9', 'av1']),
+  audioCodecs: new Set(['opus', 'vorbis']),
+  fastStart: false,
+  needsAacAdtsToAsc: false,
+  streamPlanContainer: 'webm',
+};
+
+const MPEGTS_COPY_CONTAINER: CopyVideoContainer = {
+  muxer: 'mpegts',
+  videoCodecs: new Set(['h264', 'hevc', 'mpeg2video', 'mpeg4']),
+  audioCodecs: new Set(['aac', 'mp3', 'mp2', 'ac3', 'eac3']),
+  fastStart: false,
+  needsAacAdtsToAsc: false,
+};
+
+const FLV_COPY_CONTAINER: CopyVideoContainer = {
+  muxer: 'flv',
+  videoCodecs: new Set(['h264', 'flv1', 'vp6f', 'vp6a']),
+  audioCodecs: new Set(['aac', 'mp3']),
+  fastStart: false,
+  needsAacAdtsToAsc: false,
+};
+
+export const COPY_VIDEO_CONTAINERS: ReadonlyMap<string, CopyVideoContainer> = new Map<string, CopyVideoContainer>([
+  ['mp4', MP4_COPY_CONTAINER],
+  ['m4v', MP4_COPY_CONTAINER],
+  ['mov', MOV_COPY_CONTAINER],
+  ['qt', MOV_COPY_CONTAINER],
+  ['mkv', MKV_COPY_CONTAINER],
+  ['webm', WEBM_COPY_CONTAINER],
+  ['ts', MPEGTS_COPY_CONTAINER],
+  ['m2ts', MPEGTS_COPY_CONTAINER],
+  ['mts', MPEGTS_COPY_CONTAINER],
+  ['flv', FLV_COPY_CONTAINER],
+  ['f4v', FLV_COPY_CONTAINER],
 ]);
+
+const IPOD_AUDIO_COPY: CopyAudioContainer = {
+  muxer: 'ipod',
+  audioCodecs: new Set(['aac', 'alac']),
+  fastStart: true,
+  needsAacAdtsToAsc: true,
+  trimCopySafe: true,
+};
+
+const OGG_AUDIO_COPY: CopyAudioContainer = {
+  muxer: 'ogg',
+  audioCodecs: new Set(['vorbis', 'opus', 'flac']),
+  fastStart: false,
+  needsAacAdtsToAsc: false,
+  trimCopySafe: true,
+};
+
+const WAV_AUDIO_COPY: CopyAudioContainer = {
+  muxer: 'wav',
+  audioCodecs: new Set(['pcm_s16le', 'pcm_s24le', 'pcm_f32le', 'pcm_u8']),
+  fastStart: false,
+  needsAacAdtsToAsc: false,
+  trimCopySafe: true,
+};
+
+export const COPY_AUDIO_CONTAINERS: ReadonlyMap<string, CopyAudioContainer> = new Map<string, CopyAudioContainer>([
+  ['mp3', { muxer: 'mp3', audioCodecs: new Set(['mp3']), fastStart: false, needsAacAdtsToAsc: false, trimCopySafe: true }],
+  ['m4a', IPOD_AUDIO_COPY],
+  ['m4b', IPOD_AUDIO_COPY],
+  ['aac', { muxer: 'adts', audioCodecs: new Set(['aac']), fastStart: false, needsAacAdtsToAsc: false, trimCopySafe: true }],
+  ['ogg', OGG_AUDIO_COPY],
+  ['oga', OGG_AUDIO_COPY],
+  ['opus', { muxer: 'opus', audioCodecs: new Set(['opus']), fastStart: false, needsAacAdtsToAsc: false, trimCopySafe: true }],
+  ['flac', { muxer: 'flac', audioCodecs: new Set(['flac']), fastStart: false, needsAacAdtsToAsc: false, trimCopySafe: false }],
+  ['wav', WAV_AUDIO_COPY],
+  ['wave', WAV_AUDIO_COPY],
+  ['mka', { muxer: 'matroska', audioCodecs: MKV_COPY_CONTAINER.audioCodecs, fastStart: false, needsAacAdtsToAsc: true, trimCopySafe: true }],
+]);
+
+/** Audio formats whose payload codec is fixed, allowing fast pre-probe rejection for incompatible containers. */
+const SINGLE_CODEC_AUDIO_SOURCES: ReadonlyMap<string, string> = new Map([
+  ['wav', 'pcm_s16le'],
+  ['wave', 'pcm_s16le'],
+  ['aiff', 'pcm_s16be'],
+  ['aif', 'pcm_s16be'],
+  ['flac', 'flac'],
+  ['mp3', 'mp3'],
+  ['aac', 'aac'],
+  ['opus', 'opus'],
+]);
+
+/** Source containers that may wrap AAC as ADTS frames requiring `aac_adtstoasc` into ISO-BMFF/Matroska. */
+const ADTS_AAC_SOURCES: ReadonlySet<string> = new Set(['ts', 'm2ts', 'mts', 'flv', 'f4v', 'aac']);
+/** Source containers eligible for automatic cross-container video remux. */
+const AUTO_REMUX_VIDEO_SOURCES: ReadonlySet<string> = new Set([
+  'mp4', 'm4v', 'mov', 'qt', 'mkv', 'webm', 'ts', 'm2ts', 'mts', 'flv', 'f4v', '3gp', '3gpp', '3g2', 'avi',
+]);
+/** HDR transfers that default tone mapping must convert to SDR unless toneMap is 'none' or copy is explicit. */
+const HDR_TRANSFERS: ReadonlySet<string> = new Set(['smpte2084', 'arib-std-b67']);
+/** Maximum audio-vs-video start drift (seconds) tolerated for automatic remux; larger gaps need aresample sync. */
+const MAX_AUTO_REMUX_AUDIO_DELAY_SEC = 0.04;
+const CHAPTER_OFFSET_DECIMALS = 6;
+
+export function wantsVideoCopy(options: ConversionOptions): boolean {
+  return (options.video?.codec as string | undefined) === 'copy' || (options.videoCodec as string | undefined) === 'copy';
+}
+
+export function wantsAudioCopy(options: ConversionOptions): boolean {
+  return options.audio?.codec === 'copy';
+}
+
+export function needsAacAdtsToAsc(sourceFormat: string, targetFormat: string, audioStreams: readonly InputStream[]): boolean {
+  if (!ADTS_AAC_SOURCES.has(sourceFormat.toLowerCase())) return false;
+  const target = COPY_VIDEO_CONTAINERS.get(targetFormat) ?? COPY_AUDIO_CONTAINERS.get(targetFormat);
+  if (!target?.needsAacAdtsToAsc) return false;
+  return audioStreams.some((stream) => stream.codecName === 'aac');
+}
+
+function hasVideoReencodeOptions(options: ConversionOptions): boolean {
+  const v = options.video;
+  if (
+    v?.profile !== undefined ||
+    v?.level !== undefined ||
+    v?.rateControl !== undefined ||
+    v?.preset !== undefined ||
+    v?.fps !== undefined ||
+    v?.crop !== undefined ||
+    v?.rotate !== undefined ||
+    v?.deinterlace === true ||
+    v?.scale !== undefined
+  ) {
+    return true;
+  }
+  if (
+    options.videoResolution !== undefined ||
+    options.videoFps !== undefined ||
+    options.videoBitrate !== undefined ||
+    options.aspectRatio !== undefined ||
+    options.subtitles?.mode === 'burn' ||
+    options.packaging !== undefined
+  ) {
+    return true;
+  }
+  return options.toneMap === 'bt2390' || options.toneMap === 'clip';
+}
+
+function hasAudioReencodeOptions(options: ConversionOptions): boolean {
+  const a = options.audio;
+  if (
+    a?.bitrateK !== undefined ||
+    a?.channels !== undefined ||
+    a?.sampleRate !== undefined ||
+    a?.volume !== undefined ||
+    a?.downmix !== undefined ||
+    a?.loudness !== undefined ||
+    a?.resampler !== undefined ||
+    a?.dither !== undefined
+  ) {
+    return true;
+  }
+  return (
+    options.audioBitrate !== undefined ||
+    options.audioChannels !== undefined ||
+    options.audioSampleRate !== undefined ||
+    options.audioVolume !== undefined
+  );
+}
+
+/** Rejects explicit `codec: 'copy'` requests that combine stream copy with re-encoding filters or an unsupported container. */
+export function assertCopyOptionsCompatible(tgt: string, options: ConversionOptions): void {
+  if (wantsVideoCopy(options)) {
+    if (hasVideoReencodeOptions(options)) {
+      throw new UnsupportedOptionError(
+        "Video stream copy ('copy') cannot be combined with video filters, rate control, tone mapping, or re-encoding options."
+      );
+    }
+    if (!COPY_VIDEO_CONTAINERS.has(tgt)) {
+      throw new UnsupportedOptionError(`Target container '${tgt}' does not support lossless video stream copy.`);
+    }
+  }
+  if (wantsAudioCopy(options)) {
+    if (hasAudioReencodeOptions(options)) {
+      throw new UnsupportedOptionError(
+        "Audio stream copy ('copy') cannot be combined with audio bitrate, channel, sample rate, volume, loudness, or resampler options."
+      );
+    }
+    if (!COPY_AUDIO_CONTAINERS.has(tgt) && !COPY_VIDEO_CONTAINERS.has(tgt)) {
+      throw new UnsupportedOptionError(`Target container '${tgt}' does not support lossless audio stream copy.`);
+    }
+  }
+}
+
+/** Rejects explicit `video.codec: 'copy'` when the source video codec cannot be muxed into `tgt`. */
+export function assertVideoCodecFitsCopyContainer(tgt: string, video: { codecName: string } | undefined): void {
+  const container = COPY_VIDEO_CONTAINERS.get(tgt);
+  if (!container) {
+    throw new UnsupportedOptionError(`Target container '${tgt}' does not support lossless video stream copy.`);
+  }
+  if (video !== undefined && !container.videoCodecs.has(video.codecName)) {
+    throw new UnsupportedOptionError(
+      `Video codec '${video.codecName}' cannot be stream-copied into '${tgt}'.`
+    );
+  }
+}
+
+/** Rejects explicit `audio.codec: 'copy'` when any mapped source audio codec cannot be muxed into `tgt`. */
+export function assertAudioCodecsFitCopyContainer(tgt: string, audioStreams: ReadonlyArray<{ codecName: string }>): void {
+  const container = COPY_AUDIO_CONTAINERS.get(tgt) ?? COPY_VIDEO_CONTAINERS.get(tgt);
+  if (!container) {
+    throw new UnsupportedOptionError(`Target container '${tgt}' does not support lossless audio stream copy.`);
+  }
+  for (const stream of audioStreams) {
+    if (!container.audioCodecs.has(stream.codecName)) {
+      throw new UnsupportedOptionError(
+        `Audio codec '${stream.codecName}' cannot be stream-copied into '${tgt}'.`
+      );
+    }
+  }
+}
 
 function parseTrimStartSeconds(text: string): number {
   if (text.endsWith('ms')) return Number(text.slice(0, -2)) / 1000;
@@ -158,34 +386,174 @@ function isHeadAnchoredTrim(options: ConversionOptions): boolean {
   return Number.isFinite(seconds) && seconds === 0;
 }
 
-function streamsFitTrimCopy(container: TrimCopyContainer, streams: readonly InputStream[]): boolean {
-  const video = streams.find((stream) => stream.type === 'video' && !stream.attachedPicture);
-  if (!video || !container.videoCodecs.has(video.codecName)) return false;
-  const audio = streams.find((stream) => stream.type === 'audio');
-  return !audio || container.audioCodecs.has(audio.codecName);
+function hasAnyNonCopyVideoCodec(options: ConversionOptions): boolean {
+  const v = (options.video?.codec as string | undefined) ?? (options.videoCodec as string | undefined);
+  return v !== undefined && v !== 'copy';
 }
 
-async function headAnchoredTrimCopyArguments(
+function hasAnyNonCopyAudioCodec(options: ConversionOptions): boolean {
+  const a = options.audio?.codec;
+  return a !== undefined && a !== 'copy';
+}
+
+function hasCleanRemuxOptions(options: ConversionOptions): boolean {
+  return (
+    !hasVideoReencodeOptions(options) &&
+    !hasAudioReencodeOptions(options) &&
+    !hasAnyNonCopyVideoCodec(options) &&
+    !hasAnyNonCopyAudioCodec(options) &&
+    !options.stripMetadata &&
+    options.subtitles === undefined &&
+    options.packaging === undefined
+  );
+}
+
+function hasLateAudioStart(video: InputStream | undefined, audioStreams: readonly InputStream[]): boolean {
+  if (video?.startTimeSec === undefined) return false;
+  return audioStreams.some(
+    (audio) => audio.startTimeSec !== undefined && audio.startTimeSec - video.startTimeSec! > MAX_AUTO_REMUX_AUDIO_DELAY_SEC
+  );
+}
+
+function appendChapterArgs(ctx: RewrapContext, probe: InputProbe): void {
+  const { input, options, inputArgs, outputArgs } = ctx;
+  let chapterInput = 0;
+  if (probe.timeline.chapterCount > 0 && probe.timeline.startTimeSec < 0) {
+    chapterInput = inputArgs.filter((arg) => arg === '-i').length;
+    inputArgs.push('-itsoffset', probe.timeline.startTimeSec.toFixed(CHAPTER_OFFSET_DECIMALS));
+    const chapterTrimStart = formatTrimBoundary(options.trim?.start, 'start');
+    if (chapterTrimStart !== undefined) inputArgs.push('-ss', chapterTrimStart);
+    inputArgs.push(...mediaInputArgs(input));
+  }
+  outputArgs.push('-map_metadata', '0', '-map_chapters', String(chapterInput));
+}
+
+async function audioCopyRemuxArguments(
   ctx: RewrapContext,
   outputPath: string,
   addTrimInputArgs: (ctx: RewrapContext) => void
 ): Promise<string[] | undefined> {
   const { input, tgt, options, ffmpegBin, globalArgs, inputArgs, outputArgs } = ctx;
-  if (!isSameFormat(input.format, tgt) || !fs.existsSync(input.path)) return undefined;
-  if (REENCODE_OPTIONS.some((name) => options[name] !== undefined) || options.toneMap !== undefined || options.stripMetadata) {
+  const container = COPY_AUDIO_CONTAINERS.get(tgt);
+  if (!container || !fs.existsSync(input.path)) return undefined;
+  const explicitCopy = wantsAudioCopy(options);
+  if (!hasCleanRemuxOptions(options) || options.video !== undefined || options.videoCodec !== undefined) return undefined;
+  if (options.audio?.track === 'all') return undefined;
+
+  const hasTrim = options.trim !== undefined;
+  const sameFmt = isSameFormat(input.format, tgt);
+  if (hasTrim && !container.trimCopySafe && !explicitCopy) return undefined;
+  if (!hasTrim && sameFmt && !explicitCopy) return undefined;
+  if (hasTrim && !container.trimCopySafe && explicitCopy) {
+    throw new UnsupportedOptionError(`Lossless audio trim copy is not supported for '${tgt}' because the muxer preserves the untrimmed stream duration.`);
+  }
+  if (!explicitCopy) {
+    const fixedSourceCodec = SINGLE_CODEC_AUDIO_SOURCES.get(input.format.toLowerCase());
+    if (fixedSourceCodec !== undefined && !container.audioCodecs.has(fixedSourceCodec)) return undefined;
+  }
+
+  const probe = await probeInput(input, resolveFfprobeBinary(ffmpegBin), options.signal);
+  const audioStreams = probe.streams.filter((stream) => stream.type === 'audio');
+  const trackIndex = options.audio?.track ?? 0;
+  if (!Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= audioStreams.length) return undefined;
+  const audio = audioStreams[trackIndex];
+  if (!container.audioCodecs.has(audio.codecName)) {
+    if (explicitCopy) assertAudioCodecsFitCopyContainer(tgt, [audio]);
     return undefined;
   }
-  const container = TRIM_COPY_CONTAINERS.get(tgt);
-  if (!container || !isHeadAnchoredTrim(options)) return undefined;
-
-  const streams = await probeInputStreams(input, resolveFfprobeBinary(ffmpegBin), options.signal);
-  if (!streamsFitTrimCopy(container, streams)) return undefined;
 
   addTrimInputArgs(ctx);
   inputArgs.push(...mediaInputArgs(input));
   const outputDuration = await resolveOutputDuration(options, input, ffmpegBin);
   if (outputDuration !== undefined) outputArgs.push('-t', String(outputDuration));
-  outputArgs.push('-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'copy');
+  outputArgs.push('-vn', '-sn', '-dn', '-map', `0:${audio.index}`, '-c:a', 'copy');
+  if (needsAacAdtsToAsc(input.format, tgt, [audio])) {
+    outputArgs.push('-bsf:a', 'aac_adtstoasc');
+  }
+  if (resolveFastStart(options, tgt, container.fastStart)) {
+    outputArgs.push('-movflags', '+faststart');
+  }
+  outputArgs.push('-f', container.muxer);
+  return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
+}
+
+async function videoCopyRemuxArguments(
+  ctx: RewrapContext,
+  outputPath: string,
+  addTrimInputArgs: (ctx: RewrapContext) => void
+): Promise<string[] | undefined> {
+  const { input, tgt, options, ffmpegBin, globalArgs, inputArgs, outputArgs } = ctx;
+  const container = COPY_VIDEO_CONTAINERS.get(tgt);
+  if (!container || !fs.existsSync(input.path) || !hasCleanRemuxOptions(options)) return undefined;
+
+  const explicitVideo = wantsVideoCopy(options);
+  const explicitAudio = wantsAudioCopy(options);
+  const sameFmt = isSameFormat(input.format, tgt);
+  const hasTrim = options.trim !== undefined;
+  const autoEligible =
+    (!sameFmt && AUTO_REMUX_VIDEO_SOURCES.has(input.format.toLowerCase()) && (!hasTrim || isHeadAnchoredTrim(options))) ||
+    (sameFmt && isHeadAnchoredTrim(options) && container.streamPlanContainer !== undefined);
+  const fullExplicitCopy = explicitVideo && (!hasAnyNonCopyAudioCodec(options) || explicitAudio);
+  if (!autoEligible && !fullExplicitCopy) return undefined;
+
+  const probe = await probeInput(input, resolveFfprobeBinary(ffmpegBin), options.signal);
+  const plan = container.streamPlanContainer
+    ? planStreamMapping({
+        streams: probe.streams,
+        container: container.streamPlanContainer,
+        audioTrack: options.audio?.track,
+        burnSubtitles: false,
+        hasChapters: probe.timeline.chapterCount > 0,
+      })
+    : undefined;
+
+  const video = firstVideoStream(probe.streams);
+  const mappedAudio = plan
+    ? plan.audioMaps.map((operand) => probe.streams.find((s) => `0:${s.index}` === operand)).filter((s): s is InputStream => s !== undefined)
+    : probe.streams.filter((stream) => stream.type === 'audio').slice(0, 1);
+
+  if (video === undefined && (!fullExplicitCopy || mappedAudio.length === 0)) return undefined;
+  if (!fullExplicitCopy) {
+    if (video?.colorTransfer !== undefined && HDR_TRANSFERS.has(video.colorTransfer) && options.toneMap !== 'none') return undefined;
+    if (video !== undefined && (video.rotation !== 0 || video.cropped === true)) return undefined;
+    if (hasLateAudioStart(video, mappedAudio)) return undefined;
+  }
+
+  const videoFits = video === undefined || container.videoCodecs.has(video.codecName);
+  const audioFits = mappedAudio.every((stream) => container.audioCodecs.has(stream.codecName));
+  if (!videoFits) {
+    if (explicitVideo) assertVideoCodecFitsCopyContainer(tgt, video);
+    return undefined;
+  }
+  if (!audioFits) {
+    if (explicitAudio) assertAudioCodecsFitCopyContainer(tgt, mappedAudio);
+    return undefined;
+  }
+
+  addTrimInputArgs(ctx);
+  inputArgs.push(...mediaInputArgs(input));
+  const outputDuration = await resolveOutputDuration(options, input, ffmpegBin);
+  if (outputDuration !== undefined) outputArgs.push('-t', String(outputDuration));
+
+  if (plan) {
+    for (const operand of plan.maps) outputArgs.push('-map', operand);
+    if (CHAPTER_CONTAINERS.has(tgt)) appendChapterArgs(ctx, probe);
+    for (const { outputIndex, name } of plan.handlerNames) {
+      outputArgs.push(`-metadata:s:${outputIndex}`, `handler_name=${name}`);
+    }
+    if (plan.subtitleCodec) outputArgs.push('-c:s', plan.subtitleCodec);
+  } else {
+    if (video !== undefined) outputArgs.push('-map', `0:${video.index}`);
+    if (mappedAudio.length > 0) outputArgs.push('-map', `0:${mappedAudio[0].index}`);
+  }
+
+  if (video !== undefined) outputArgs.push('-c:v', 'copy');
+  if (mappedAudio.length > 0) {
+    outputArgs.push('-c:a', 'copy');
+    if (needsAacAdtsToAsc(input.format, tgt, mappedAudio)) {
+      outputArgs.push('-bsf:a', 'aac_adtstoasc');
+    }
+  }
   if (resolveFastStart(options, tgt, container.fastStart)) {
     outputArgs.push('-movflags', '+faststart');
   }
@@ -228,18 +596,24 @@ interface RewrapContext {
 }
 
 /**
- * The arguments that write a same-format file again into its own container (see above), or undefined when the pair is not such a
- * rewrap. `addTrimInputArgs` adds the trim of the request to the input arguments.
+ * Builds lossless rewrap, cross-container remux, or audio trim copy arguments when eligible, or returns
+ * undefined to hand the request to the transcoding builder. Explicit `codec: 'copy'` violations fail closed.
  */
 export async function rewrapArguments(ctx: RewrapContext, outputPath: string, addTrimInputArgs: (ctx: RewrapContext) => void): Promise<string[] | undefined> {
   const { input, tgt, options, ffmpegBin, globalArgs, inputArgs, outputArgs } = ctx;
+  assertCopyOptionsCompatible(tgt, options);
   const container = rewrapContainerFor(input.format, tgt, options);
-  if (container === undefined) return headAnchoredTrimCopyArguments(ctx, outputPath, addTrimInputArgs);
-  addTrimInputArgs(ctx);
-  inputArgs.push(...mediaInputArgs(input));
-  const outputDuration = await resolveOutputDuration(options, input, ffmpegBin);
-  if (outputDuration !== undefined) outputArgs.push('-t', String(outputDuration));
-  const streams = await probeInputStreams(input, resolveFfprobeBinary(ffmpegBin), options.signal);
-  outputArgs.push(...rewrapStreamArgs(container, streams), '-f', container.muxer);
-  return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
+  if (container !== undefined) {
+    addTrimInputArgs(ctx);
+    inputArgs.push(...mediaInputArgs(input));
+    const outputDuration = await resolveOutputDuration(options, input, ffmpegBin);
+    if (outputDuration !== undefined) outputArgs.push('-t', String(outputDuration));
+    const streams = await probeInputStreams(input, resolveFfprobeBinary(ffmpegBin), options.signal);
+    outputArgs.push(...rewrapStreamArgs(container, streams), '-f', container.muxer);
+    return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
+  }
+  if (COPY_AUDIO_CONTAINERS.has(tgt)) {
+    return audioCopyRemuxArguments(ctx, outputPath, addTrimInputArgs);
+  }
+  return videoCopyRemuxArguments(ctx, outputPath, addTrimInputArgs);
 }

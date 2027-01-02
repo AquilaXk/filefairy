@@ -89,7 +89,7 @@ import {
 } from './raw-decoded-tiff';
 import { dataCorruptedWarning, decoderWarningOffset, recordDecoderOutput } from './raw-decoder-report';
 import {
-  RAW_DECODE_DEFAULT_TIMEOUT_MS, RAW_DECODE_FLAGS, RAW_DECODE_MAX_TIMEOUT_MS, RAW_DECODE_MEMORY_LIMIT_MB, RAW_DECODE_UNRECOGNIZED_PATTERN, rawDecoderFor, decodeWithSnapshotFallback,
+  RAW_DECODE_DEFAULT_TIMEOUT_MS, RAW_DECODE_MAX_TIMEOUT_MS, RAW_DECODE_MEMORY_LIMIT_MB, RAW_DECODE_UNRECOGNIZED_PATTERN, rawDecodeEnvFor, rawDecodeFlagsFor, rawDecoderFor, decodeWithSnapshotFallback,
 } from './raw-decode-settings';
 import { extractNikonScannerRgbPicture } from './raw-nikon-scanner-nef';
 import { ARCHIVE_SECURITY_LIMITS, SEVEN_ZIP_BINARY_CANDIDATES } from '../lib/conversions/archive';
@@ -715,11 +715,13 @@ export async function convertWithNativeRaw(
       const snapshotDecoder = () => resolveBinaryFor('dcrawEmuHe');
       const decoder = rawDecoderFor(src, inputPath, dcrawBin, snapshotDecoder);
       let decoderStderr = '';
-      const decode = (program: string) => launchSandboxedBinary(program, [...RAW_DECODE_FLAGS, '-Z', decodedPath, inputPath], {
+      const decodeFlags = rawDecodeFlagsFor(tgt, options);
+      const decodeEnv = rawDecodeEnvFor(src);
+      const decode = (program: string) => launchSandboxedBinary(program, [...decodeFlags, '-Z', decodedPath, inputPath], {
         cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout,
         maxBuffer: options.maxBufferBytes || 100 * 1024 * 1024, maxFileSize: RAW_DECODE_MAX_OUTPUT_BYTES,
         memoryLimitMb: RAW_DECODE_MEMORY_LIMIT_MB, networkIsolated: true, signal: options.signal, expectedOutputBytes: 0,
-        ...(src === 'raf' ? { env: { OMP_NUM_THREADS: '1' } } : {}),
+        env: decodeEnv,
       });
       try {
         const run = await decodeWithSnapshotFallback(decode, decoder, snapshotDecoder);

@@ -25,6 +25,7 @@ import { escapeFfmpegFilterPath } from './media-filter-escape';
 import { pictureOf, softwareEncoderThreads } from './media-encoder-threads';
 import { type Vp9Deadline, vp9DeadlineOfInput, vp9SpeedArgs } from './media-vp9-effort';
 import { SDR_COLOUR_ARGS, type VideoToneMapPlan, assertZscaleAvailable, planVideoToneMap, probeVideoMaxLightLevel } from './media-hdr';
+import { assertCopyOptionsCompatible, assertVideoCodecFitsCopyContainer } from './media-ffmpeg-rewrap';
 import type { BuildContext, StreamMapping } from './media-ffmpeg-args';
 
 /** Transfer characteristics of HDR video (SMPTE ST 2084 PQ and ARIB STD-B67 HLG). */
@@ -136,8 +137,11 @@ function cappedCrfArgs(rateControl: VideoRateControl | undefined): string[] {
 }
 
 /** libvpx-vp9 encoder and its speed settings; constant quality unless a bitrate follows. */
-function vp9Args(rateControl: VideoRateControl | undefined, deadline: Vp9Deadline): string[] {
+function vp9Args(rateControl: VideoRateControl | undefined, deadline: Vp9Deadline, threads: number | undefined): string[] {
   const args = ['-c:v', 'libvpx-vp9', ...vp9SpeedArgs(deadline)];
+  if (threads !== undefined) {
+    args.push('-threads', String(threads));
+  }
   if (rateControl?.mode === 'crf') {
     // With a cap this is constrained quality: the quality target plus a ceiling on the bitrate.
     const cap = crfCapKbps(rateControl);
@@ -251,6 +255,13 @@ const DEFAULT_PRORES_PROFILE = '3';
 
 export async function addVideoArguments(ctx: BuildContext, stage: VideoStageInput): Promise<void> {
   const plan = await planVideo(ctx, stage);
+  if (plan.codec === 'copy') {
+    ctx.outputArgs.push('-c:v', 'copy');
+    if (FASTSTART_VIDEO_TARGETS.has(ctx.tgt) && stage.fastStart && ctx.passStage?.pass !== 1) {
+      ctx.outputArgs.push('-movflags', '+faststart');
+    }
+    return;
+  }
   addVideoFilterArgs(ctx, plan, stage);
   addVideoEncoderArgs(ctx, plan, stage);
   if (ctx.passStage) {
@@ -265,6 +276,12 @@ async function planVideo(ctx: BuildContext, stage: VideoStageInput): Promise<Vid
 
   const videoOpts = options.video;
   const codec = resolveVideoCodec(videoOpts?.codec || options.videoCodec || (tgt === 'webm' ? 'vp9' : 'h264'));
+  const sourcePicture = stage.mapping.inputLayout ? firstVideoStream(stage.mapping.inputLayout.streams) : undefined;
+  if (codec === 'copy') {
+    assertCopyOptionsCompatible(tgt, options);
+    if (stage.mapping.inputLayout) assertVideoCodecFitsCopyContainer(tgt, sourcePicture);
+    return { codec, rateControl: undefined, tenBit: false, hdrToSdr: undefined, hardware: undefined, driDevice, sourcePicture, unscaledPicture: undefined, vp9Deadline: 'good' };
+  }
   assertVideoContainerGate(tgt, codec);
   assertVideoProfileAndLevel(codec, videoOpts);
   const rateControl = videoOpts?.rateControl;
@@ -288,7 +305,6 @@ async function planVideo(ctx: BuildContext, stage: VideoStageInput): Promise<Vid
   // The picture the encoder receives when no filter below changes its size; undefined when one may.
   const { aspect, mapping } = stage;
   const sizeUntouched = !videoOpts?.crop && !videoOpts?.scale && !aspect && !options.videoResolution && !mapping.burnBitmapStream;
-  const sourcePicture = mapping.inputLayout ? firstVideoStream(mapping.inputLayout.streams) : undefined;
   const unscaledPicture = sizeUntouched ? pictureOf(sourcePicture) : undefined;
   const vp9Deadline = vp9DeadlineOfInput({ codec, picture: unscaledPicture, layout: mapping.inputLayout, twoPass: stage.twoPass, rateRequested: hasRequestedFrameRate(options), options });
   return { codec, rateControl, tenBit, hdrToSdr, hardware, driDevice, sourcePicture, unscaledPicture, vp9Deadline };
@@ -621,13 +637,14 @@ function addVideoEncoderArgs(ctx: BuildContext, plan: VideoPlan, stage: VideoSta
 }
 
 function addMp4FamilyEncoderArgs(ctx: BuildContext, plan: VideoPlan): void {
-  const { options, ffmpegBin, outputArgs } = ctx;
+  const { options, ffmpegBin, passStage, outputArgs } = ctx;
   const { codec, rateControl } = plan;
   const videoOpts = options.video;
   if (codec === 'h264' || codec === 'hevc') {
     addH26xEncoderArgs(ctx, plan);
   } else if (codec === 'vp9') {
-    outputArgs.push(...vp9Args(rateControl, plan.vp9Deadline));
+    const threads = passStage ? undefined : softwareEncoderThreads('vp9', plan.unscaledPicture);
+    outputArgs.push(...vp9Args(rateControl, plan.vp9Deadline, threads));
   } else if (codec === 'av1') {
     assertSvtAv1Available(ffmpegBin);
     outputArgs.push(...svtAv1Args(rateControl, videoOpts?.preset, videoOpts?.profile));
@@ -643,13 +660,14 @@ function addMp4FamilyEncoderArgs(ctx: BuildContext, plan: VideoPlan): void {
 }
 
 function addWebmEncoderArgs(ctx: BuildContext, plan: VideoPlan): void {
-  const { options, ffmpegBin, outputArgs } = ctx;
+  const { options, ffmpegBin, passStage, outputArgs } = ctx;
   const videoOpts = options.video;
   if (plan.codec === 'av1') {
     assertSvtAv1Available(ffmpegBin);
     outputArgs.push(...svtAv1Args(plan.rateControl, videoOpts?.preset, videoOpts?.profile));
   } else {
-    outputArgs.push(...vp9Args(plan.rateControl, plan.vp9Deadline));
+    const threads = passStage ? undefined : softwareEncoderThreads('vp9', plan.unscaledPicture);
+    outputArgs.push(...vp9Args(plan.rateControl, plan.vp9Deadline, threads));
   }
 }
 

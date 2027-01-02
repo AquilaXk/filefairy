@@ -4,15 +4,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { ARCHIVE_SECURITY_LIMITS } from '../lib/conversions/archive';
+import { runWithAvifThreadCap } from '../lib/conversions/avif-cli';
 import { checkDjvuContainer } from '../lib/conversions/djvu-container';
 import { DJVUSED_MAX_OUTPUT_BYTES, DJVUSED_PAGE_COUNT_SCRIPT, DJVUSED_SIZE_SCRIPT, parseDjvusedPageCount, parseDjvusedSizes, type DjvuPageSize } from '../lib/conversions/djvu-report';
 import { convertImage } from '../lib/conversions/image';
+import { encodeGif, GIF_MAX_COLORS } from '../lib/conversions/gif-writer';
+import { quantizeGifPicture } from '../lib/conversions/image-gif-colours';
 import { assertEncodedImageWithinLimit } from '../lib/conversions/image-input-limits';
+import { rgbaRaster } from '../lib/conversions/image-rgba-raster';
+import { QUANTIZR_MAX_PIXELS } from '../lib/conversions/png-palette-quantizer';
 import { stageTimeoutMs } from '../lib/conversions/job-time';
 import { boundPageImages, pageEntryName, resolvePageIntervals, safeOutputStem } from '../lib/conversions/page-range';
 import { pageCountOfIntervals, pagesOfIntervals, type PageInterval } from '../lib/conversions/page-intervals';
 import { writeDeflatedZipFile } from '../lib/conversions/zip-writer';
 import { launchSandboxedBinary, type LaunchedExecutionOptions } from '../lib/security/sandbox-launcher';
+import { availableCpus } from '../lib/workers/available-cpus';
 import { Semaphore } from '../lib/workers/semaphore';
 import { ConversionFailedError, CpuTaskTimeoutError, EngineUnavailableError, InvalidPageRangeError, PayloadLimitError } from '../lib/types';
 import { readSandboxOutput, sandboxOutputSize } from '../lib/security/sandbox-output';
@@ -168,6 +174,10 @@ const DIRECT_WATCH_EXTRA_ENTRIES = 32;
 const PDF_TARGET = 'pdf';
 const SVG_TARGET = 'svg';
 const BMP_TARGET = 'bmp';
+const AVIF_TARGET = 'avif';
+const GIF_TARGET = 'gif';
+const DIRECT_GIF_MIN_COLORS = 2;
+const DIRECT_GIF_RUN_TOLERANCE = 0.25;
 const TIFF_SOURCE = 'tiff';
 const DJVU_DIRECT_RASTER_TARGETS: ReadonlySet<string> = new Set([
   'png',
@@ -641,6 +651,19 @@ function directImageOptions(options: WorkerEngineOptions, timeoutMs: number): Wo
   };
 }
 
+function canUseDirectDjvuGif(options: WorkerEngineOptions): boolean {
+  return (
+    options.width === undefined &&
+    options.height === undefined &&
+    options.crop === undefined &&
+    options.quantizer === undefined &&
+    options.ditherMethod === undefined &&
+    options.dither === undefined &&
+    options.background === undefined &&
+    options.targetColorSpace === undefined
+  );
+}
+
 async function encodeDirectDjvuPage(
   page: DrawnDirectPage,
   tgt: string,
@@ -661,8 +684,45 @@ async function encodeDirectDjvuPage(
       .toBuffer({ resolveWithObject: true });
     return wrapPngInSvg(png, info.width, info.height);
   }
+  if (tgt === GIF_TARGET && canUseDirectDjvuGif(options)) {
+    await assertEncodedImageWithinLimit(tiffBytes);
+    const meta = await sharp(tiffBytes, { failOn: 'error' }).metadata();
+    const pixels = (meta.width ?? 0) * (meta.height ?? 0);
+    if (pixels > 0 && pixels <= QUANTIZR_MAX_PIXELS) {
+      const colours = Math.min(GIF_MAX_COLORS, Math.max(DIRECT_GIF_MIN_COLORS, options.colors || GIF_MAX_COLORS));
+      const { data, info } = await rgbaRaster(sharp(tiffBytes, { failOn: 'error' }));
+      return encodeGif(
+        await quantizeGifPicture(data, info.width, info.height, {
+          colours,
+          dither: false,
+          runTolerance: DIRECT_GIF_RUN_TOLERANCE,
+          signal: options.signal,
+        })
+      );
+    }
+  }
   const encoded = await convertImage(tiffBytes, tgt, directImageOptions(options, timeoutMs), entryName, TIFF_SOURCE);
   return encoded.buffer;
+}
+
+async function runDirectPageTasks(
+  tasks: ReadonlyArray<() => Promise<void>>,
+  tgt: string
+): Promise<void> {
+  if (tasks.length <= 1) {
+    if (tasks.length === 1) await tasks[0]();
+    return;
+  }
+  if (tgt === AVIF_TARGET) {
+    // Split available cores across bounded concurrent avifenc lanes without holding an outer
+    // CpuThreadBudget lease, preventing single-thread avifenc starvation and oversubscription.
+    const cores = availableCpus();
+    const avifLanes = Math.max(1, Math.min(tasks.length, Math.max(1, Math.floor(cores / 2))));
+    const threadsPerLane = Math.max(1, Math.floor(cores / avifLanes));
+    await runWithAvifThreadCap(threadsPerLane, () => runBounded(tasks, avifLanes));
+    return;
+  }
+  await withPageRenderLanes((lanes) => runBounded(tasks, Math.min(lanes, tasks.length)));
 }
 
 async function convertDjvuDirect(job: DjvuJob, bytes: Buffer, startTime: number): Promise<WorkerConversionResult> {
@@ -693,17 +753,13 @@ async function convertDjvuDirect(job: DjvuJob, bytes: Buffer, startTime: number)
     const budget = pageLoopBudget(options, pages.length, remainingSlice.timeoutMs);
     const encodedPages: Array<{ pageNum: number; name: string; data: Buffer }> = new Array(pages.length);
 
-    await withPageRenderLanes((lanes) =>
-      runBounded(
-        pages.map((page, idx) => async () => {
-          options.signal?.throwIfAborted();
-          const name = pageEntryName(baseName, page.pageNum, maxPage, tgt);
-          const data = await encodeDirectDjvuPage(page, tgt, name, options, budget.remainingMs());
-          encodedPages[idx] = { pageNum: page.pageNum, name, data };
-        }),
-        lanes
-      )
-    );
+    const pageTasks = pages.map((page, idx) => async () => {
+      options.signal?.throwIfAborted();
+      const name = pageEntryName(baseName, page.pageNum, maxPage, tgt);
+      const data = await encodeDirectDjvuPage(page, tgt, name, options, budget.remainingMs());
+      encodedPages[idx] = { pageNum: page.pageNum, name, data };
+    });
+    await runDirectPageTasks(pageTasks, tgt);
 
     if (encodedPages.length === 1 || options.multiPageOutput === 'first') {
       const selected = encodedPages[0];

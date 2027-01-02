@@ -30,6 +30,8 @@ const X265_MIN_CORES_FOR_MORE_FRAME_THREADS = 4;
 /** Frame threads asked of x265: past six the gain stops on a short picture, and each thread holds a frame's buffers. */
 const X265_FRAME_THREADS = 6;
 const X265_CORES_PER_FRAME_THREAD_BELOW_MINIMUM = 2;
+/** Maximum worker threads for libvpx-vp9 (`-row-mt 1 -tile-columns 2`), matching tile/row parallelism without oversubscribing containers. */
+export const VP9_MAX_THREADS = 8;
 
 export interface PictureSize {
   width: number;
@@ -51,7 +53,7 @@ function x264OwnThreads(cores: number, height: number): number {
 /**
  * Threads to pass as `-threads` to the software encoder of `codec` for a picture of `picture` on a host with
  * `cores` cores, or undefined when the encoder's own choice is already as many as the host can use, when the
- * picture is not known, or for a codec whose encoder sizes its own threads (VP9 on tiles and rows, AV1, ProRes).
+ * picture is not known, or for a codec whose encoder sizes its own threads (AV1, ProRes).
  */
 export function softwareEncoderThreads(
   codec: string,
@@ -70,6 +72,9 @@ export function softwareEncoderThreads(
       return Math.max(1, Math.floor(cores / X265_CORES_PER_FRAME_THREAD_BELOW_MINIMUM));
     }
     return X265_FRAME_THREADS;
+  }
+  if (codec === 'vp9') {
+    return Math.max(1, Math.min(VP9_MAX_THREADS, Math.floor(cores)));
   }
   return undefined;
 }

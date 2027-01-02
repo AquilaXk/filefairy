@@ -212,6 +212,8 @@ export interface InputStream {
   frameCount?: number;
   /** An audio stream that states no sample rate and of which none of the first packets decodes (see findUndecodableAudio). */
   undecodable?: boolean;
+  /** Stream start time in seconds as ffprobe reports it, when finite. */
+  startTimeSec?: number;
 }
 
 interface RawStream {
@@ -225,6 +227,7 @@ interface RawStream {
   bit_rate?: unknown;
   sample_rate?: unknown;
   channels?: unknown;
+  start_time?: unknown;
   disposition?: { attached_pic?: unknown };
   tags?: { title?: unknown; language?: unknown };
   color_transfer?: unknown;
@@ -277,6 +280,7 @@ function toInputStream(raw: RawStream): InputStream {
     ? STREAM_TYPES[raw.codec_type]
     : 'data';
   const bitRate = typeof raw.bit_rate === 'string' ? Number(raw.bit_rate) : Number.NaN;
+  const startTimeSec = typeof raw.start_time === 'string' ? Number(raw.start_time) : Number.NaN;
   return {
     index,
     type,
@@ -293,6 +297,7 @@ function toInputStream(raw: RawStream): InputStream {
     language: typeof raw.tags?.language === 'string' && raw.tags.language !== '' ? raw.tags.language : undefined,
     colorTransfer: typeof raw.color_transfer === 'string' && raw.color_transfer !== '' ? raw.color_transfer : undefined,
     ...(hasFrameCropping(raw) ? { cropped: true } : {}),
+    ...(Number.isFinite(startTimeSec) ? { startTimeSec } : {}),
   };
 }
 

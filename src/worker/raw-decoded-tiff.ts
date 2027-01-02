@@ -20,8 +20,9 @@ const TAG_STRIP_OFFSETS = 273;
 const TAG_SAMPLES_PER_PIXEL = 277;
 const TYPE_SHORT = 3;
 const BITS_PER_BYTE = 8;
-/** dcraw_emu writes one contiguous strip of 16-bit RGB samples. */
+/** dcraw_emu writes one contiguous strip of 8-bit or 16-bit RGB samples. */
 const EXPECTED_BITS_PER_SAMPLE = 16;
+const ALLOWED_BITS_PER_SAMPLE: ReadonlySet<number> = new Set([8, 16]);
 const EXPECTED_SAMPLES_PER_PIXEL = 3;
 
 export { RAW_DECODE_MAX_PIXELS };
@@ -46,6 +47,7 @@ export interface DecodedTiffLayout {
   height: number;
   dataOffset: number;
   rowBytes: number;
+  bitsPerSample?: 8 | 16;
 }
 
 function invalid(detail: string): RawDecodeError {
@@ -83,10 +85,11 @@ export function readDecodedTiffLayout(filePath: string): DecodedTiffLayout {
     const bitsPointer = tags.get(TAG_BITS_PER_SAMPLE);
     const bits = bitsPointer !== undefined && bitsPointer + 2 <= read ? u16(bitsPointer) : EXPECTED_BITS_PER_SAMPLE;
     const samples = tags.get(TAG_SAMPLES_PER_PIXEL) ?? EXPECTED_SAMPLES_PER_PIXEL;
-    if (bits !== EXPECTED_BITS_PER_SAMPLE || samples !== EXPECTED_SAMPLES_PER_PIXEL) {
+    if (!ALLOWED_BITS_PER_SAMPLE.has(bits) || samples !== EXPECTED_SAMPLES_PER_PIXEL) {
       throw invalid(`unexpected sample layout ${samples}x${bits} bit`);
     }
-    return { width, height, dataOffset, rowBytes: width * DECODED_BYTES_PER_PIXEL };
+    const bytesPerPixel = (bits / BITS_PER_BYTE) * samples;
+    return { width, height, dataOffset, rowBytes: width * bytesPerPixel, bitsPerSample: bits as 8 | 16 };
   } finally {
     fs.closeSync(fd);
   }

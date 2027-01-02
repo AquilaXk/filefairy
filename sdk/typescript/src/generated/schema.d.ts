@@ -3288,10 +3288,10 @@ export interface components {
          */
         AudioSampleRate: 16000 | 22050 | 32000 | 44100 | 48000;
         /**
-         * @description Audio compression or uncompressed PCM codec.
+         * @description Audio compression, uncompressed PCM codec, or lossless stream copy.
          * @enum {string}
          */
-        CodecOfAudio: "aac" | "mp3" | "opus" | "flac" | "vorbis" | "pcm_s16le";
+        CodecOfAudio: "aac" | "mp3" | "opus" | "flac" | "vorbis" | "pcm_s16le" | "copy";
         /**
          * @description Audio channel layout count (1=mono, 2=stereo, 6=5.1, 8=7.1).
          * @enum {integer}
@@ -3319,10 +3319,10 @@ export interface components {
          */
         DitherOfAudio: "none" | "rectangular" | "triangular" | "triangular_hp";
         /**
-         * @description Video compression codec standard.
+         * @description Video compression codec standard, or lossless stream copy.
          * @enum {string}
          */
-        CodecOfVideo: "h264" | "hevc" | "vp9" | "av1" | "prores";
+        CodecOfVideo: "h264" | "hevc" | "vp9" | "av1" | "prores" | "copy";
         /**
          * @description Clockwise rotation angle in degrees.
          * @enum {integer}
@@ -3382,10 +3382,10 @@ export interface components {
          */
         VideoFps: 24 | 30 | 60;
         /**
-         * @description Target video encoding codec.
+         * @description Target video encoding codec, or lossless stream copy.
          * @enum {string}
          */
-        VideoCodec: "h264" | "hevc" | "vp9" | "av1";
+        VideoCodec: "h264" | "hevc" | "vp9" | "av1" | "copy";
         /**
          * @description PDF archival standard conformance level (set targetFormat to 'pdf', not 'pdfa'). Applies to Office and non-Office sources converted to PDF. The bare value 'pdfa' means pdfa-2b.
          * @enum {string}

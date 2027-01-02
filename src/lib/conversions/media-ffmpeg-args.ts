@@ -55,7 +55,12 @@ import { escapeFfmpegFilterPath } from './media-filter-escape';
 import { pictureOf, softwareEncoderThreads } from './media-encoder-threads';
 import { type Vp9Deadline, vp9DeadlineOfInput, vp9SpeedArgs } from './media-vp9-effort';
 import type { LayoutStream } from './mp4-layout';
-import { rewrapArguments } from './media-ffmpeg-rewrap';
+import {
+  assertAudioCodecsFitCopyContainer,
+  assertCopyOptionsCompatible,
+  needsAacAdtsToAsc,
+  rewrapArguments,
+} from './media-ffmpeg-rewrap';
 import { addWavPacketSize, readWavInputFacts } from './media-wav-input';
 import { type MediaInput, mediaInputArgs, openMediaInput } from './media-process';
 import { SDR_COLOUR_ARGS, type VideoToneMapPlan, assertZscaleAvailable, planVideoToneMap, probeVideoMaxLightLevel } from './media-hdr';
@@ -129,6 +134,7 @@ export const AUDIO_CODEC_MAP: Record<AudioCodec, string> = {
   flac: 'flac',
   vorbis: 'libvorbis',
   pcm_s16le: 'pcm_s16le',
+  copy: 'copy',
 };
 
 /** Decimals of the input start offset passed to ffmpeg: microseconds, the precision of its timeline. */
@@ -506,7 +512,11 @@ function assertRequestsFitTarget(ctx: BuildContext, isVideo: boolean, audioSpec:
 
   // Audio codec validation and container compatibility gates
   if (options.audio?.codec) {
-    assertAudioCodecFitsTarget(tgt, options.audio.codec, audioSpec);
+    if (options.audio.codec === 'copy') {
+      assertCopyOptionsCompatible(tgt, options);
+    } else {
+      assertAudioCodecFitsTarget(tgt, options.audio.codec, audioSpec);
+    }
   }
 }
 
@@ -729,6 +739,21 @@ async function addAudioArguments(ctx: BuildContext, stage: AudioStageInput): Pro
   const { tgt, options, ffmpegBin, outputArgs } = ctx;
   const { isVideo, audioSpec } = stage;
   const resolvedAudioCodec = resolveAudioEncoder(ctx, stage);
+
+  if (resolvedAudioCodec === 'copy') {
+    if (fs.existsSync(ctx.input.path)) {
+      const mappedAudio = (stage.mapping.inputLayout?.streams ?? []).filter((s) => s.type === 'audio');
+      assertAudioCodecsFitCopyContainer(tgt, mappedAudio);
+      outputArgs.push('-c:a', 'copy');
+      if (needsAacAdtsToAsc(ctx.input.format, tgt, mappedAudio as unknown as import('./media-ffprobe').InputStream[])) {
+        outputArgs.push('-bsf:a', 'aac_adtstoasc');
+      }
+    } else {
+      outputArgs.push('-c:a', 'copy');
+    }
+    if (audioSpec) outputArgs.push('-f', audioSpec.muxer);
+    return undefined;
+  }
 
   if (audioSpec && ffmpegBin) {
     assertEncoderAvailable(tgt, resolvedAudioCodec, probeSupportedEncoders(ffmpegBin));

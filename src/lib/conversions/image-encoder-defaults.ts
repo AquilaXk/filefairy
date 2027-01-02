@@ -70,8 +70,12 @@ export const AVIF_EFFORT_TIERS: readonly EffortTier[] = [
   { maxPixels: 4 * MEGAPIXEL, photo: 3, graphic: 4 },
   { maxPixels: 16 * MEGAPIXEL, photo: 3, graphic: 3 },
 ];
-/** Effort for pictures larger than the last tier. */
-export const AVIF_EFFORT_HUGE = 2;
+/**
+ * Effort for pictures larger than the last tier (>16 MP). Effort 1 (libaom speed 8) encodes a 21.4 MP
+ * 12-bit RAW frame 16.5x faster than effort 2 (speed 7) on 4-core arm64 (0.78 s against 12.96 s) while
+ * keeping higher SSIM (0.9768 against 0.9756) and PSNR (40.93 against 40.55 dB).
+ */
+export const AVIF_EFFORT_HUGE = 1;
 
 /**
  * Effort ladder of the library encoder's tool. Its speed 6 (effort 3) is the AV1 encoder's own default preset and

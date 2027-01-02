@@ -31,6 +31,8 @@ export interface GifColourRequest {
   colours: number;
   /** Whether the quantizer dithers (the request's default). */
   dither: boolean;
+  /** Relative distance tolerance for extending runs when undithered. */
+  runTolerance?: number;
   /**
    * The picture is a frame of an animation whose writer differences it from the one before: an opaque frame then needs one more table entry,
    * the transparent index of the pixels that did not change, so the picture keeps one colour less (not below 2).
@@ -79,11 +81,21 @@ export async function quantizeGifPicture(rgba: Buffer, width: number, height: nu
   const colours = request.differenced && !transparent && request.colours > MIN_COLOURS ? request.colours - 1 : request.colours;
   const pixels = width * height;
   if (pixels <= QUANTIZR_MAX_PIXELS) {
-    const picture = await quantizePixels(rgba, width, height, { colours, dither: request.dither ? QUANTIZR_DITHER_LEVEL : 0, signal: request.signal });
+    const picture = await quantizePixels(rgba, width, height, {
+      colours,
+      dither: request.dither ? QUANTIZR_DITHER_LEVEL : 0,
+      runTolerance: request.dither ? undefined : request.runTolerance,
+      signal: request.signal,
+    });
     if (picture !== null) return gifImageOf(picture);
   }
   const dither = request.dither && pixels <= QUANTIZER_PIXEL_BUDGET.maxPixels ? 'floyd-steinberg' : 'none';
-  const indexed = await quantizeImageAsync(rgba, width, height, colours, { dither, transparency: 'threshold', signal: request.signal });
+  const indexed = await quantizeImageAsync(rgba, width, height, colours, {
+    dither,
+    transparency: 'threshold',
+    runTolerance: dither === 'none' ? request.runTolerance : undefined,
+    signal: request.signal,
+  });
   return { width, height, ...indexed };
 }
 

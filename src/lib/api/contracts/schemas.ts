@@ -459,8 +459,8 @@ export const ConversionOptionsSchema = {
       properties: {
         codec: {
           type: 'string',
-          enum: ['aac', 'mp3', 'opus', 'flac', 'vorbis', 'pcm_s16le'],
-          description: 'Audio compression or uncompressed PCM codec.',
+          enum: ['aac', 'mp3', 'opus', 'flac', 'vorbis', 'pcm_s16le', 'copy'],
+          description: 'Audio compression, uncompressed PCM codec, or lossless stream copy.',
         },
         bitrateK: {
           type: 'integer',
@@ -536,8 +536,8 @@ export const ConversionOptionsSchema = {
       properties: {
         codec: {
           type: 'string',
-          enum: ['h264', 'hevc', 'vp9', 'av1', 'prores'],
-          description: 'Video compression codec standard.',
+          enum: ['h264', 'hevc', 'vp9', 'av1', 'prores', 'copy'],
+          description: 'Video compression codec standard, or lossless stream copy.',
         },
         profile: {
           type: 'string',
@@ -784,8 +784,8 @@ export const ConversionOptionsSchema = {
     },
     videoCodec: {
       type: 'string',
-      enum: ['h264', 'hevc', 'vp9', 'av1'],
-      description: 'Target video encoding codec.',
+      enum: ['h264', 'hevc', 'vp9', 'av1', 'copy'],
+      description: 'Target video encoding codec, or lossless stream copy.',
     },
     videoBitrate: {
       type: 'integer',

@@ -4,6 +4,7 @@ from enum import StrEnum
 
 class CodecOfAudio(StrEnum):
     AAC = "aac"
+    COPY = "copy"
     FLAC = "flac"
     MP3 = "mp3"
     OPUS = "opus"

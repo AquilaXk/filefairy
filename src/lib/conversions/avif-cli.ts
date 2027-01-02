@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -255,9 +256,20 @@ export async function findAvifenc(env: NodeJS.ProcessEnv = process.env, probeTim
   return null;
 }
 
-/** Threads for one run: the cores this process may use, at most `AVIFENC_MAX_THREADS`; tiles bound what a small picture can use. */
+/** Optional per-async-context thread ceiling (used by multi-page renderers to split cores across concurrent avifenc lanes). */
+const avifThreadCapStorage = new AsyncLocalStorage<number>();
+
+/** Runs `fn` with each `avifenc` invocation capped to at most `maxThreads` threads. */
+export function runWithAvifThreadCap<T>(maxThreads: number, fn: () => Promise<T>): Promise<T> {
+  const bounded = Math.max(1, Math.min(AVIFENC_MAX_THREADS, Math.floor(maxThreads)));
+  return avifThreadCapStorage.run(bounded, fn);
+}
+
+/** Threads for one run: the cores this process may use, at most `AVIFENC_MAX_THREADS` and any active per-lane cap. */
 function encoderThreads(): number {
-  return Math.max(1, Math.min(availableCpus(), AVIFENC_MAX_THREADS));
+  const cap = avifThreadCapStorage.getStore();
+  const limit = cap !== undefined ? Math.min(AVIFENC_MAX_THREADS, cap) : AVIFENC_MAX_THREADS;
+  return Math.max(1, Math.min(availableCpus(), limit));
 }
 
 /**

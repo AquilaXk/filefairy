@@ -4,6 +4,7 @@ from enum import StrEnum
 
 class VideoCodec(StrEnum):
     AV1 = "av1"
+    COPY = "copy"
     H264 = "h264"
     HEVC = "hevc"
     VP9 = "vp9"

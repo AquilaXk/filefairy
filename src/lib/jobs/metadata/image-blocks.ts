@@ -12,23 +12,34 @@ const JPEG_SOS = 0xda;
 const JPEG_EOI = 0xd9;
 const JPEG_APP0 = 0xe0;
 const JPEG_APP1 = 0xe1;
+const JPEG_APP2 = 0xe2;
+const JPEG_APP12 = 0xec;
+const JPEG_APP13 = 0xed;
+const JPEG_COM = 0xfe;
 const JPEG_MARKER_PREFIX = 0xff;
 const MARKER_BYTES = 2;
 const LENGTH_BYTES = 2;
 /** The longest payload of one JPEG segment: its length field counts itself. */
 const JPEG_MAX_PAYLOAD = 0xffff - LENGTH_BYTES;
+const MAX_JPEG_SEGMENTS = 4096;
 const EXIF_SIGNATURE = Buffer.from('Exif\0\0', 'latin1');
 const XMP_SIGNATURE = Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'latin1');
+const ICC_PROFILE_SIGNATURE = Buffer.from('ICC_PROFILE\0', 'latin1');
 /** Markers that stand alone, without a length. */
 const STANDALONE_MARKERS: ReadonlySet<number> = new Set([0x01, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8]);
+const JPEG_STRIP_MARKERS: ReadonlySet<number> = new Set([JPEG_APP1, JPEG_APP12, JPEG_APP13, JPEG_COM]);
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PNG_CHUNK_OVERHEAD = 12;
+const MAX_PNG_CHUNKS = 8192;
 const PNG_EXIF = 'eXIf';
 const PNG_TEXT = 'iTXt';
+const PNG_DATA = 'IDAT';
 const PNG_END = 'IEND';
 const PNG_HEADER = 'IHDR';
 const PNG_XMP_KEYWORD = 'XML:com.adobe.xmp';
+/** Ancillary PNG metadata chunks removed by lossless stripping; colour and geometry chunks (iCCP, sRGB, gAMA, cHRM, pHYs) stay. */
+const PNG_STRIP_CHUNKS: ReadonlySet<string> = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME']);
 
 const WEBP_RIFF = Buffer.from('RIFF', 'latin1');
 const WEBP_SIGNATURE = Buffer.from('WEBP', 'latin1');
@@ -106,6 +117,7 @@ function pngChunks(file: Buffer): PngChunk[] {
   const chunks: PngChunk[] = [];
   let at = PNG_SIGNATURE.length;
   while (at + PNG_CHUNK_OVERHEAD <= file.length) {
+    if (chunks.length >= MAX_PNG_CHUNKS) throw new ImageContainerError('The PNG exceeds the chunk limit.');
     const length = file.readUInt32BE(at);
     const end = at + PNG_CHUNK_OVERHEAD + length;
     if (end > file.length) throw new ImageContainerError('The PNG is cut short.');
@@ -399,4 +411,152 @@ export function withEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png' | 'we
   if (container === 'jpeg') return withJpegBlocks(file, blocks);
   if (container === 'webp') return withWebpBlocks(file, blocks);
   return withPngBlocks(file, blocks);
+}
+
+/**
+ * Strips EXIF, XMP, IPTC/Photoshop (APP13), Picture Info (APP12), COM, and non-ICC APP2 segments from a JPEG
+ * without touching the compressed scan or ICC profiles (ITU-T T.81 / ExifTool ICC preservation rules).
+ */
+function stripJpegMetadataBlocks(file: Buffer): Buffer {
+  if (file.length < MARKER_BYTES || !file.subarray(0, MARKER_BYTES).equals(JPEG_SOI)) {
+    throw new ImageContainerError('The file is not a JPEG.');
+  }
+  const pieces: Buffer[] = [file.subarray(0, MARKER_BYTES)];
+  let at = MARKER_BYTES;
+  let segmentCount = 0;
+  let sawSos = false;
+
+  while (at + MARKER_BYTES <= file.length) {
+    if (file[at] !== JPEG_MARKER_PREFIX) {
+      throw new ImageContainerError('The JPEG has bytes between its segments.');
+    }
+    let markerAt = at + 1;
+    while (markerAt < file.length && file[markerAt] === JPEG_MARKER_PREFIX) {
+      markerAt += 1;
+    }
+    if (markerAt >= file.length) {
+      throw new ImageContainerError('The JPEG is cut short.');
+    }
+    const marker = file[markerAt];
+    if (marker === JPEG_SOS) {
+      if (markerAt + 1 + LENGTH_BYTES > file.length) {
+        throw new ImageContainerError('The JPEG SOS header is cut short.');
+      }
+      const sosLen = file.readUInt16BE(markerAt + 1);
+      if (sosLen < LENGTH_BYTES || markerAt + 1 + sosLen >= file.length) {
+        throw new ImageContainerError('The JPEG has no image scan data.');
+      }
+      pieces.push(file.subarray(at));
+      sawSos = true;
+      break;
+    }
+    if (marker === JPEG_EOI) {
+      throw new ImageContainerError('The JPEG ends before an image scan.');
+    }
+    if (STANDALONE_MARKERS.has(marker)) {
+      pieces.push(file.subarray(at, markerAt + 1));
+      at = markerAt + 1;
+      continue;
+    }
+    if (markerAt + 1 + LENGTH_BYTES > file.length) {
+      throw new ImageContainerError('The JPEG is cut short.');
+    }
+    const length = file.readUInt16BE(markerAt + 1);
+    const end = markerAt + 1 + length;
+    if (length < LENGTH_BYTES || end > file.length) {
+      throw new ImageContainerError('The JPEG is cut short.');
+    }
+    segmentCount += 1;
+    if (segmentCount > MAX_JPEG_SEGMENTS) {
+      throw new ImageContainerError('The JPEG exceeds the segment limit.');
+    }
+    const payload = file.subarray(markerAt + 1 + LENGTH_BYTES, end);
+    const stripApp2 = marker === JPEG_APP2 && !startsWith(payload, ICC_PROFILE_SIGNATURE);
+    if (!JPEG_STRIP_MARKERS.has(marker) && !stripApp2) {
+      pieces.push(file.subarray(at, end));
+    }
+    at = end;
+  }
+
+  if (!sawSos) {
+    throw new ImageContainerError('The JPEG is cut short before the image scan.');
+  }
+  return Buffer.concat(pieces);
+}
+
+/**
+ * Strips eXIf, tEXt, zTXt, iTXt, and tIME chunks from a PNG while preserving IHDR, iCCP, sRGB, gAMA, cHRM,
+ * pHYs, animation chunks, IDAT pixel payloads, and IEND verbatim.
+ */
+function stripPngMetadataBlocks(file: Buffer): Buffer {
+  const chunks = pngChunks(file);
+  if (chunks[0]?.type !== PNG_HEADER) {
+    throw new ImageContainerError('The PNG does not start with its header chunk.');
+  }
+  const last = chunks[chunks.length - 1];
+  if (last?.type !== PNG_END) {
+    throw new ImageContainerError('The PNG is cut short before its end chunk.');
+  }
+  if (!chunks.some((chunk) => chunk.type === PNG_DATA)) {
+    throw new ImageContainerError('The PNG has no image data.');
+  }
+  const pieces: Buffer[] = [file.subarray(0, PNG_SIGNATURE.length)];
+  for (const chunk of chunks) {
+    if (!PNG_STRIP_CHUNKS.has(chunk.type)) {
+      pieces.push(file.subarray(chunk.start, chunk.end));
+    }
+  }
+  return Buffer.concat(pieces);
+}
+
+/**
+ * Strips EXIF and XMP chunks from a WebP RIFF container, updates VP8X flags (or simplifies back to VP8/VP8L
+ * when no extended feature remains) and RIFF size, and preserves ICCP, ALPH, and ANIM verbatim (RFC 9649).
+ */
+function stripWebpMetadataBlocks(file: Buffer): Buffer {
+  const chunks = webpChunks(file);
+  const geometry = webpGeometry(chunks);
+  const remainingFlags = geometry.flags & ~(WEBP_FLAG_EXIF | WEBP_FLAG_XMP);
+  const keptChunks = chunks.filter((chunk) => chunk.type !== 'VP8X' && chunk.type !== 'EXIF' && chunk.type !== 'XMP ');
+
+  const parts: Buffer[] = [WEBP_SIGNATURE];
+  const isSimpleBitstream =
+    remainingFlags === 0 &&
+    keptChunks.length === 1 &&
+    (keptChunks[0].type === 'VP8 ' || keptChunks[0].type === 'VP8L');
+
+  if (isSimpleBitstream) {
+    parts.push(buildWebpChunk(keptChunks[0].type, keptChunks[0].data));
+  } else {
+    const vp8xPayload = Buffer.alloc(WEBP_VP8X_BYTES);
+    vp8xPayload[0] = remainingFlags;
+    vp8xPayload[4] = geometry.widthMinusOne & 0xff;
+    vp8xPayload[5] = (geometry.widthMinusOne >>> 8) & 0xff;
+    vp8xPayload[6] = (geometry.widthMinusOne >>> 16) & 0xff;
+    vp8xPayload[7] = geometry.heightMinusOne & 0xff;
+    vp8xPayload[8] = (geometry.heightMinusOne >>> 8) & 0xff;
+    vp8xPayload[9] = (geometry.heightMinusOne >>> 16) & 0xff;
+    parts.push(buildWebpChunk('VP8X', vp8xPayload));
+
+    const iccpChunks = keptChunks.filter((chunk) => chunk.type === 'ICCP');
+    const bodyChunks = keptChunks.filter((chunk) => chunk.type !== 'ICCP');
+    for (const chunk of iccpChunks) parts.push(buildWebpChunk(chunk.type, chunk.data));
+    for (const chunk of bodyChunks) parts.push(buildWebpChunk(chunk.type, chunk.data));
+  }
+
+  const body = Buffer.concat(parts);
+  const riffHead = Buffer.alloc(8);
+  WEBP_RIFF.copy(riffHead, 0);
+  riffHead.writeUInt32LE(body.length, 4);
+  return Buffer.concat([riffHead, body]);
+}
+
+/**
+ * Losslessly strips EXIF, XMP, and text/comment/IPTC metadata blocks from a JPEG, PNG, or WebP container
+ * without decoding or re-encoding pixel data, keeping ICC profiles and exact pixels untouched.
+ */
+export function stripImageMetadataBlocks(file: Buffer, container: 'jpeg' | 'png' | 'webp'): Buffer {
+  if (container === 'jpeg') return stripJpegMetadataBlocks(file);
+  if (container === 'webp') return stripWebpMetadataBlocks(file);
+  return stripPngMetadataBlocks(file);
 }

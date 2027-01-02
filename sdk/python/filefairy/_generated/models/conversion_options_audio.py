@@ -34,7 +34,7 @@ class ConversionOptionsAudio:
     """Structured audio encoding, downmixing, and channel options.
 
     Attributes:
-        codec (CodecOfAudio | Unset): Audio compression or uncompressed PCM codec.
+        codec (CodecOfAudio | Unset): Audio compression, uncompressed PCM codec, or lossless stream copy.
         bitrate_k (int | Unset): Audio bitrate target in kilobits per second (kbps).
         channels (ChannelsOfAudio | Unset): Audio channel layout count (1=mono, 2=stereo, 6=5.1, 8=7.1).
         sample_rate (int | Unset): Audio sampling rate in Hertz.
