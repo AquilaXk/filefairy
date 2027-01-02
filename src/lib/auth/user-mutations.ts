@@ -31,7 +31,8 @@ export function normalizeOptionalUserFields(record: UserRecord): UserRecord {
     record.suspendedAt !== null &&
     record.suspendedReason !== null &&
     record.avatarUrl !== null &&
-    record.acceptedTermsVersion !== null
+    record.acceptedTermsVersion !== null &&
+    record.githubId !== null
   ) {
     return record;
   }
@@ -75,6 +76,7 @@ export function sanitizeUserRecord(record: UserRecord): User {
     passwordHash: _passwordHash,
     salt: _salt,
     passwordIterations: _passwordIterations,
+    githubId: _githubId,
     verifiedAt: _verifiedAt,
     purgingAt: _purgingAt,
     erasingAt: _erasingAt,

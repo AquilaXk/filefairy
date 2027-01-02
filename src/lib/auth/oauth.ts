@@ -1,13 +1,20 @@
 import crypto from 'node:crypto';
-import type { GoogleUserInfo } from './types';
+import type { GitHubUserInfo, GoogleUserInfo } from './types';
 import { readConfigVar, readExplicitConfigVar } from '../config';
+import { isPlainMailbox, MAX_EMAIL_LENGTH } from './mailbox';
 import { redisUserStore } from './redis-user-store';
 import { failClosed } from './store-unavailable';
 import { MAX_AVATAR_URL_LENGTH, MAX_DISPLAY_NAME_LENGTH } from '../api/field-limits';
 import { routing, type AppLocale } from '@/i18n/routing';
 
 export const OAUTH_STATE_COOKIE_NAME = 'easyconvert_oauth_state';
+export const GITHUB_OAUTH_STATE_COOKIE_NAME = 'easyconvert_github_oauth_state';
 export const OAUTH_STATE_TTL_SECONDS = 600; // 10 minutes
+const GITHUB_OAUTH_TIMEOUT_MS = 10_000;
+const MAX_GITHUB_EMAILS_INSPECTED = 100;
+const GITHUB_NUMERIC_ID_RE = /^[1-9]\d{0,31}$/;
+
+export type OAuthProviderKind = 'google' | 'github';
 
 export interface OAuthSessionState {
   state: string;
@@ -15,6 +22,8 @@ export interface OAuthSessionState {
   codeVerifier: string;
   codeChallenge: string;
   createdAt: number;
+  /** The OAuth provider that started this sign-in (defaults to `'google'` for legacy sessions). */
+  provider?: OAuthProviderKind;
   /** The language the sign-in started in, so that the callback answers in it. */
   locale: AppLocale;
   /** The version of the terms accepted on the sign-up form, kept only when it was the one in force; an account the callback creates records it. */
@@ -58,6 +67,7 @@ export async function createOAuthSession(options?: {
   state?: string;
   nonce?: string;
   codeVerifier?: string;
+  provider?: OAuthProviderKind;
   locale?: AppLocale;
   acceptedTermsVersion?: string;
 }): Promise<OAuthSessionState> {
@@ -85,6 +95,7 @@ export async function createOAuthSession(options?: {
     codeVerifier,
     codeChallenge,
     createdAt: Date.now(),
+    ...(options?.provider ? { provider: options.provider } : {}),
     locale: options?.locale ?? routing.defaultLocale,
     acceptedTermsVersion: options?.acceptedTermsVersion,
   };
@@ -205,6 +216,203 @@ export function getAppOrigin(): string {
 /** Whether Google sign-in works here: a client id is set, or the build is not production (where a local sandbox answers in its place). */
 export function isGoogleSignInEnabled(): boolean {
   return Boolean(readConfigVar('GOOGLE_CLIENT_ID')) || readConfigVar('NODE_ENV') !== 'production';
+}
+
+/** Whether GitHub OAuth sign-in is configured (fail-closed: requires both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET). */
+export function isGitHubOAuthConfigured(): boolean {
+  return Boolean(readConfigVar('GITHUB_CLIENT_ID') && readConfigVar('GITHUB_CLIENT_SECRET'));
+}
+
+/** Constant-time equality check for OAuth state cookie vs query parameter. */
+export function isMatchingOAuthState(cookieState: string | undefined, queryState: string | null): boolean {
+  if (!cookieState || !queryState) return false;
+  const a = Buffer.from(cookieState, 'utf8');
+  const b = Buffer.from(queryState, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/** Builds an HttpOnly SameSite=Lax OAuth CSRF state cookie scoped to `cookiePath`. */
+export function buildOAuthStateCookieHeader(cookieName: string, state: string, cookiePath: string): string {
+  const parts = [
+    `${cookieName}=${state}`,
+    `Path=${cookiePath}`,
+    `Max-Age=${OAUTH_STATE_TTL_SECONDS}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (readConfigVar('NODE_ENV') === 'production') {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+/** Builds a Set-Cookie header that clears an OAuth CSRF state cookie scoped to `cookiePath`. */
+export function clearScopedOAuthStateCookieHeader(cookieName: string, cookiePath: string): string {
+  const parts = [`${cookieName}=`, `Path=${cookiePath}`, 'Max-Age=0', 'HttpOnly', 'SameSite=Lax'];
+  if (readConfigVar('NODE_ENV') === 'production') {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+export function getGitHubOAuthUrl(redirectUri: string, session: OAuthSessionState): string {
+  const clientId = readConfigVar('GITHUB_CLIENT_ID');
+  const clientSecret = readConfigVar('GITHUB_CLIENT_SECRET');
+  if (!clientId || !clientSecret) {
+    throw new Error('OAuth configuration error: GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are required');
+  }
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    scope: 'read:user user:email',
+    state: session.state,
+    code_challenge: session.codeChallenge,
+    code_challenge_method: 'S256',
+  });
+  return `https://github.com/login/oauth/authorize?${params.toString()}`;
+}
+
+interface RawGitHubEmailEntry {
+  email?: unknown;
+  primary?: unknown;
+  verified?: unknown;
+}
+
+function selectVerifiedGitHubEmail(rawEmails: unknown): string {
+  if (!Array.isArray(rawEmails)) {
+    throw new Error('Security violation: GitHub returned invalid email list');
+  }
+  let primaryVerified: string | undefined;
+  let fallbackVerified: string | undefined;
+  for (const raw of rawEmails.slice(0, MAX_GITHUB_EMAILS_INSPECTED)) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const entry = raw as RawGitHubEmailEntry;
+    if (entry.verified !== true || typeof entry.email !== 'string') continue;
+    const candidate = entry.email.trim().toLowerCase();
+    if (candidate.length === 0 || candidate.length > MAX_EMAIL_LENGTH || !isPlainMailbox(candidate)) continue;
+    if (entry.primary === true) {
+      primaryVerified = candidate;
+      break;
+    }
+    fallbackVerified ??= candidate;
+  }
+  const selected = primaryVerified ?? fallbackVerified;
+  if (!selected) {
+    throw new Error('Security violation: GitHub OAuth account has no verified email');
+  }
+  return selected;
+}
+
+function parseGitHubUserId(rawId: unknown): string {
+  if (typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0) {
+    return String(rawId);
+  }
+  if (typeof rawId === 'string' && GITHUB_NUMERIC_ID_RE.test(rawId.trim())) {
+    return rawId.trim();
+  }
+  throw new Error('Security violation: GitHub user profile missing valid id');
+}
+
+function sanitizeGitHubAvatarUrl(rawUrl: unknown): string | undefined {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > MAX_AVATAR_URL_LENGTH) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' ? rawUrl : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Exchanges a GitHub OAuth authorization code (with PKCE) for the user's GitHub profile and a verified email address.
+ * Refuses unverified emails fail-closed and never includes secrets or tokens in error messages.
+ */
+export async function exchangeGitHubCode(
+  code: string,
+  redirectUri: string,
+  codeVerifier: string | undefined
+): Promise<GitHubUserInfo> {
+  const clientId = readConfigVar('GITHUB_CLIENT_ID');
+  const clientSecret = readConfigVar('GITHUB_CLIENT_SECRET');
+  if (!clientId || !clientSecret) {
+    throw new Error('OAuth configuration error: GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are required');
+  }
+
+  const tokenParams: Record<string, string> = {
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    redirect_uri: redirectUri,
+  };
+  if (codeVerifier) {
+    tokenParams.code_verifier = codeVerifier;
+  }
+
+  const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': 'FileFairy-Auth',
+    },
+    body: new URLSearchParams(tokenParams).toString(),
+    signal: AbortSignal.timeout(GITHUB_OAUTH_TIMEOUT_MS),
+  });
+  if (!tokenRes.ok) {
+    throw new Error(`GitHub token exchange failed with status ${tokenRes.status}`);
+  }
+  const tokenData = (await tokenRes.json()) as { access_token?: unknown; error?: unknown };
+  if (typeof tokenData.access_token !== 'string' || tokenData.access_token.length === 0) {
+    throw new Error('GitHub token exchange returned no access token');
+  }
+  const accessToken = tokenData.access_token;
+
+  const apiHeaders = {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'FileFairy-Auth',
+  };
+
+  const [userRes, emailsRes] = await Promise.all([
+    fetch('https://api.github.com/user', {
+      headers: apiHeaders,
+      signal: AbortSignal.timeout(GITHUB_OAUTH_TIMEOUT_MS),
+    }),
+    fetch('https://api.github.com/user/emails', {
+      headers: apiHeaders,
+      signal: AbortSignal.timeout(GITHUB_OAUTH_TIMEOUT_MS),
+    }),
+  ]);
+
+  if (!userRes.ok) {
+    throw new Error(`Failed to fetch GitHub user profile: status ${userRes.status}`);
+  }
+  if (!emailsRes.ok) {
+    throw new Error(`Failed to fetch GitHub user emails: status ${emailsRes.status}`);
+  }
+
+  const userData = (await userRes.json()) as { id?: unknown; name?: unknown; login?: unknown; avatar_url?: unknown };
+  const rawEmails: unknown = await emailsRes.json();
+
+  const id = parseGitHubUserId(userData.id);
+  const email = selectVerifiedGitHubEmail(rawEmails);
+  const rawName =
+    (typeof userData.name === 'string' && userData.name.trim()) ||
+    (typeof userData.login === 'string' && userData.login.trim()) ||
+    email.split('@')[0] ||
+    'GitHub User';
+
+  return {
+    id,
+    email,
+    name: rawName.slice(0, MAX_DISPLAY_NAME_LENGTH),
+    avatarUrl: sanitizeGitHubAvatarUrl(userData.avatar_url),
+    emailVerified: true,
+  };
 }
 
 export function getGoogleOAuthUrl(

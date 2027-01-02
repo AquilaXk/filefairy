@@ -386,6 +386,188 @@ export const internalPaths = {
       },
     },
   },
+  '/api/auth/providers': {
+    get: {
+      ...INTERNAL,
+      summary: 'List Enabled Sign-In Providers',
+      description: 'Reports whether Google OAuth, GitHub OAuth, and WebAuthn passkeys are enabled on this server without exposing client IDs or secrets.',
+      operationId: 'getAuthProviders',
+      security: PUBLIC_ACCESS,
+      responses: {
+        '200': createJsonResponse('Enabled sign-in providers.', {
+          success: { type: 'boolean' },
+          providers: {
+            type: 'object',
+            properties: {
+              google: { type: 'boolean' },
+              github: { type: 'boolean' },
+              passkeys: { type: 'boolean' },
+            },
+          },
+        }),
+      },
+    },
+  },
+  '/api/auth/github/start': {
+    get: {
+      ...INTERNAL,
+      summary: 'Start GitHub OAuth Sign-In',
+      description:
+        'Creates a single-use CSRF state and PKCE (S256) session, binds the state in an HttpOnly SameSite=Lax cookie, and redirects to GitHub (or returns JSON when Accept prefers application/json). Returns 503 when GITHUB_CLIENT_ID or GITHUB_CLIENT_SECRET is unset.',
+      operationId: 'startGitHubOAuth',
+      security: PUBLIC_ACCESS,
+      parameters: [
+        { name: 'locale', in: 'query', required: false, schema: { type: 'string', enum: ['en', 'ko', 'es', 'de', 'fr'] } },
+        { name: 'acceptedTermsVersion', in: 'query', required: false, schema: { type: 'string' } },
+      ],
+      responses: {
+        '200': {
+          ...createJsonResponse('GitHub authorization URL (when JSON is requested).', { success: { type: 'boolean' }, url: { type: 'string' } }),
+          headers: { 'Set-Cookie': { schema: { type: 'string' }, description: 'GitHub OAuth state cookie.' } },
+        },
+        '307': redirectResponse('Redirect to GitHub authorization URL with state cookie.'),
+        '400': createCodedErrorResponse('Outdated terms version.', ['terms_outdated']),
+        '503': createCodedErrorResponse('GitHub sign-in is not configured on this server.', ['oauth_unavailable']),
+        '500': createErrorResponse('The authorization URL could not be made.'),
+      },
+    },
+  },
+  '/api/auth/github/callback': {
+    get: {
+      ...INTERNAL,
+      summary: 'Complete GitHub OAuth Sign-In',
+      description:
+        'Verifies the GitHub OAuth state cookie, consumes the single-use session, exchanges the authorization code with PKCE, requires a verified GitHub email, enforces no-account-takeover linking rules and TOTP 2FA gate, and redirects to the dashboard or sign-in page.',
+      operationId: 'completeGitHubOAuth',
+      security: PUBLIC_ACCESS,
+      parameters: [
+        { name: 'code', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'state', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'error', in: 'query', required: false, schema: { type: 'string' } },
+      ],
+      responses: {
+        '307': redirectResponse('Redirect to the dashboard on success, /auth?twoFactor=1 when 2FA is enabled, or /auth?error=... on refusal.'),
+      },
+    },
+  },
+  '/api/auth/passkeys': {
+    get: {
+      ...INTERNAL,
+      summary: 'List Registered Passkeys',
+      description: 'Returns the signed-in user passkeys (id, label, createdAt, lastUsedAt, transports) without exposing COSE public key material.',
+      operationId: 'listPasskeys',
+      security: SESSION_ONLY,
+      responses: {
+        '200': createJsonResponse('Passkey list.', {
+          success: { type: 'boolean' },
+          passkeys: { type: 'array', items: { type: 'object' } },
+        }),
+        '401': createErrorResponse('Authentication required.'),
+      },
+    },
+  },
+  '/api/auth/passkeys/register/options': {
+    post: {
+      ...INTERNAL,
+      summary: 'Create Passkey Registration Options',
+      description: 'Generates a single-use 32-byte WebAuthn registration challenge bound to the signed-in user, RP ID, and origin (5-minute TTL).',
+      operationId: 'createPasskeyRegistrationOptions',
+      security: SESSION_ONLY,
+      responses: {
+        '200': createJsonResponse('WebAuthn registration options.', {
+          success: { type: 'boolean' },
+          challengeId: { type: 'string' },
+          options: { type: 'object' },
+        }),
+        '400': createErrorResponse('Passkey limit reached.'),
+        '401': createErrorResponse('Authentication required.'),
+        '403': createErrorResponse('Account is suspended.'),
+      },
+    },
+  },
+  '/api/auth/passkeys/register/verify': {
+    post: {
+      ...INTERNAL,
+      summary: 'Verify Passkey Registration',
+      description: 'Consumes the single-use registration challenge, verifies clientDataJSON, attestationObject CBOR, rpIdHash, UP/AT flags, and COSE public key (ES256, RS256, EdDSA), and stores the passkey.',
+      operationId: 'verifyPasskeyRegistration',
+      security: SESSION_ONLY,
+      requestBody: jsonBody(
+        {
+          challengeId: { type: 'string' },
+          label: { type: 'string', maxLength: 64 },
+          credential: { type: 'object' },
+        },
+        ['challengeId', 'credential']
+      ),
+      responses: {
+        '201': createJsonResponse('Passkey registered.', { success: { type: 'boolean' }, passkey: { type: 'object' } }),
+        '400': createCodedErrorResponse('Invalid attestation, label, or passkey limit reached.', ['invalid_json', 'missing_fields', 'invalid_credentials']),
+        '401': createCodedErrorResponse('Authentication required or invalid/expired challenge.', ['invalid_token']),
+        '409': createErrorResponse('Credential is already registered.'),
+      },
+    },
+  },
+  '/api/auth/passkeys/login/options': {
+    post: {
+      ...INTERNAL,
+      summary: 'Create Passkey Sign-In Options',
+      description: 'Generates a rate-limited single-use 32-byte WebAuthn authentication challenge supporting both discoverable/usernameless and email-scoped allowCredentials.',
+      operationId: 'createPasskeyLoginOptions',
+      security: PUBLIC_ACCESS,
+      requestBody: jsonBody({ email: { type: 'string', format: 'email' } }),
+      responses: {
+        '200': createJsonResponse('WebAuthn authentication options.', {
+          success: { type: 'boolean' },
+          challengeId: { type: 'string' },
+          options: { type: 'object' },
+        }),
+        '400': createCodedErrorResponse('Invalid JSON or client address.', ['invalid_json', 'client_address_unknown']),
+        '429': createCodedErrorResponse('Too many passkey requests.', ['login_locked']),
+      },
+    },
+  },
+  '/api/auth/passkeys/login/verify': {
+    post: {
+      ...INTERNAL,
+      summary: 'Verify Passkey Sign-In',
+      description: 'Consumes the single-use login challenge, verifies assertion clientDataJSON, authenticatorData, cryptographic signature, and monotonic signCount rollback protection, and issues a session cookie.',
+      operationId: 'verifyPasskeyLogin',
+      security: PUBLIC_ACCESS,
+      requestBody: jsonBody(
+        {
+          challengeId: { type: 'string' },
+          credential: { type: 'object' },
+        },
+        ['challengeId', 'credential']
+      ),
+      responses: {
+        '200': {
+          ...sessionUserResponse('Signed in with passkey, or returns requiresTwoFactor + challengeToken when 2FA is enabled and UV=false.'),
+        },
+        '400': createCodedErrorResponse('Invalid JSON or missing fields.', ['invalid_json', 'missing_fields', 'client_address_unknown']),
+        '401': createCodedErrorResponse('Invalid challenge, signature, or signature counter rollback.', ['invalid_token', 'invalid_credentials']),
+        '403': createErrorResponse('Account is suspended.'),
+        '429': createCodedErrorResponse('Too many failed attempts.', ['login_locked']),
+      },
+    },
+  },
+  '/api/auth/passkeys/{id}': {
+    delete: {
+      ...INTERNAL,
+      summary: 'Delete Passkey',
+      description: 'Removes a passkey owned by the signed-in user unless it is the sole sign-in credential on the account.',
+      operationId: 'deletePasskey',
+      security: SESSION_ONLY,
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      responses: {
+        '200': createJsonResponse('Passkey deleted.', { success: { type: 'boolean' } }),
+        '400': createErrorResponse('Cannot remove sole sign-in method.'),
+        '401': createErrorResponse('Authentication required.'),
+        '404': createErrorResponse('Passkey not found.'),
+      },
+    },
+  },
   '/api/auth/account': {
     delete: {
       ...INTERNAL,

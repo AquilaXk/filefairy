@@ -879,6 +879,27 @@ const SCHEMA_ENTRIES = [
     secret: true,
     roles: WEB,
   },
+  {
+    name: 'GITHUB_CLIENT_ID',
+    area: 'auth',
+    description:
+      'OAuth client id for GitHub sign-in. Optional; when unset, GitHub sign-in routes answer 503 and the provider is reported as disabled.',
+    kind: { type: 'string' },
+    requiredInProduction: false,
+    requires: { variable: 'GITHUB_CLIENT_SECRET', because: 'to exchange the authorization code for an access token' },
+    secret: false,
+    roles: WEB,
+  },
+  {
+    name: 'GITHUB_CLIENT_SECRET',
+    area: 'auth',
+    description: 'OAuth client secret for GitHub sign-in; required together with GITHUB_CLIENT_ID.',
+    kind: { type: 'credential' },
+    requiredInProduction: false,
+    requires: { variable: 'GITHUB_CLIENT_ID', because: 'to identify the OAuth client' },
+    secret: true,
+    roles: WEB,
+  },
   stringVar(
     'SMTP_HOST',
     'auth',

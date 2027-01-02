@@ -3,6 +3,7 @@ import { webhookDispatcher } from '../api-keys/webhook-dispatcher';
 import { getWebhookSecretStore } from '../api-keys/webhook-secret-store';
 import { credentialsVault } from '../storage/credentials-vault';
 import { isEmailVerified } from './email-verified';
+import { deleteAllPasskeysForUser, deletePasskey, listPasskeysForUser } from './passkey-store';
 import { redisUserStore } from './redis-user-store';
 import { revokeAllUserSessions } from './session';
 import type { UserRecord } from './types';
@@ -38,6 +39,16 @@ export async function revokeStandingAccess(userId: string, createdBefore?: numbe
       ? await credentialsVault.listByUser(userId)
       : (await credentialsVault.list(userId)).filter((credential) => isStanding(credential.createdAt)).map((credential) => credential.id);
   for (const credentialRef of credentialRefs) await credentialsVault.delete(credentialRef, userId);
+  if (createdBefore === undefined) {
+    await deleteAllPasskeysForUser(userId);
+  } else {
+    const passkeys = await listPasskeysForUser(userId);
+    for (const passkey of passkeys) {
+      if (isStanding(passkey.createdAt)) {
+        await deletePasskey(userId, passkey.id);
+      }
+    }
+  }
 }
 
 /** The account is being erased by the purge of unverified accounts (or is gone): it cannot be handed over, and nothing of it was changed. */
@@ -71,7 +82,13 @@ export function isEligibleForUnverifiedHandover(
  * that fails leaves the account unverified, so the next sign-in takes this same path again and cleans again, as the password reset
  * does (`/api/auth/password-reset/confirm`). `linked` is what the sign-in adds to the record.
  */
-export async function handOverUnverifiedAccount(userId: string, linked: Pick<UserRecord, 'acceptedTermsVersion'> & Partial<Pick<UserRecord, 'avatarUrl'>>): Promise<UserRecord> {
+export async function handOverUnverifiedAccount(
+  userId: string,
+  linked: Pick<UserRecord, 'acceptedTermsVersion'> &
+    Partial<Pick<UserRecord, 'avatarUrl' | 'githubId'>> & {
+      provider?: 'google' | 'github';
+    }
+): Promise<UserRecord> {
   // An account the purge has claimed refuses its confirmation, so it is refused here before anything of it is cleaned.
   const current = await redisUserStore.findById(userId);
   if (!current || current.purgingAt !== undefined) throw new AccountBeingErasedError();
@@ -90,8 +107,27 @@ export async function handOverUnverifiedAccount(userId: string, linked: Pick<Use
     throw new AccountBeingErasedError();
   }
   await revokeAllUserSessions(userId);
+  await deleteAllPasskeysForUser(userId);
   await revokeStandingAccess(userId);
-  const handedOver = await redisUserStore.updateUser(userId, { ...linked, provider: 'google', emailVerified: true });
+  const targetProvider = linked.provider ?? 'google';
+  if (targetProvider === 'github' && linked.githubId) {
+    const linkResult = await redisUserStore.linkGithubId(userId, linked.githubId, {
+      acceptedTermsVersion: linked.acceptedTermsVersion,
+      ...(linked.avatarUrl !== undefined ? { avatarUrl: linked.avatarUrl } : {}),
+      provider: 'github',
+      emailVerified: true,
+    });
+    if (linkResult !== 'ok') throw new AccountBeingErasedError();
+    const handedOver = await redisUserStore.findById(userId);
+    if (!handedOver) throw new AccountBeingErasedError();
+    return handedOver;
+  }
+  const handedOver = await redisUserStore.updateUser(userId, {
+    acceptedTermsVersion: linked.acceptedTermsVersion,
+    ...(linked.avatarUrl !== undefined ? { avatarUrl: linked.avatarUrl } : {}),
+    provider: targetProvider,
+    emailVerified: true,
+  });
   if (!handedOver) throw new AccountBeingErasedError();
   return handedOver;
 }

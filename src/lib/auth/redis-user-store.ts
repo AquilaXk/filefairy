@@ -3,7 +3,7 @@ import Redis from 'ioredis';
 import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import { scanClusterSafe } from '../redis/cluster-ops';
-import type { User, UserRecord, UserRecordUpdates, UserTier } from './types';
+import type { AuthProvider, User, UserRecord, UserRecordUpdates, UserTier } from './types';
 import { failClosed } from './store-unavailable';
 import {
   applyUserEmailChange,
@@ -51,6 +51,77 @@ if tonumber(ARGV[3]) > 0 then
 else
   redis.call('SET', KEYS[2], ARGV[2])
 end
+return 1
+`;
+
+/**
+ * Atomically creates a user record with both an email index and a GitHub ID index.
+ * Returns 1 on success, 0 when the email is already taken, or -1 when the GitHub ID is already bound.
+ */
+export const CREATE_USER_WITH_GITHUB_LUA_SCRIPT = `
+-- KEYS[1]: email index key
+-- KEYS[2]: user record key
+-- KEYS[3]: github index key
+-- ARGV[1]: user ID
+-- ARGV[2]: serialized user JSON
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  return 0
+end
+if redis.call('EXISTS', KEYS[3]) == 1 then
+  return -1
+end
+redis.call('SET', KEYS[1], ARGV[1])
+redis.call('SET', KEYS[3], ARGV[1])
+redis.call('SET', KEYS[2], ARGV[2])
+return 1
+`;
+
+/**
+ * Atomically binds a GitHub ID to an existing user record while preserving uniqueness and monotonic sessionVersion.
+ * Returns 1 on success, 0 when the user is missing, or -1 when another account already holds the GitHub ID.
+ */
+export const LINK_GITHUB_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- KEYS[2]: github index key
+-- KEYS[3]: session version counter key
+-- ARGV[1]: user ID
+-- ARGV[2]: github ID
+-- ARGV[3]: serialized partial updates JSON
+-- ARGV[4]: current timestamp (ms)
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 0
+end
+local owner = redis.call('GET', KEYS[2])
+if owner and owner ~= ARGV[1] then
+  return -1
+end
+local user = cjson.decode(raw)
+if user["githubId"] and user["githubId"] ~= ARGV[2] then
+  return -1
+end
+local updates = cjson.decode(ARGV[3])
+if user["erasingAt"] ~= nil then
+  return 0
+end
+if user["purgingAt"] ~= nil and updates["emailVerified"] == true then
+  return 0
+end
+for k, v in pairs(updates) do
+  if v == cjson.null then
+    user[k] = nil
+  else
+    user[k] = v
+  end
+end
+user["githubId"] = ARGV[2]
+local liveVersion = tonumber(redis.call('GET', KEYS[3]))
+if liveVersion and (tonumber(user["sessionVersion"]) or 1) < liveVersion then
+  user["sessionVersion"] = liveVersion
+end
+user["updatedAt"] = tonumber(ARGV[4])
+redis.call('SET', KEYS[2], ARGV[1])
+redis.call('SET', KEYS[1], cjson.encode(user))
 return 1
 `;
 
@@ -163,6 +234,9 @@ if not raw then
 end
 local user = cjson.decode(raw)
 if user["emailVerified"] == true or (user["provider"] == "google" and user["emailVerified"] ~= false) then
+  return 0
+end
+if user["provider"] == "github" and user["emailVerified"] ~= false then
   return 0
 end
 local unverifiedSince = math.max(tonumber(user["createdAt"]) or 0, tonumber(user["unverifiedSince"]) or 0)
@@ -319,8 +393,11 @@ export class RedisUserStore {
   private redisClient: Redis | null = null;
   private readonly distributedUsers: Map<string, UserRecord> = new Map();
   private readonly distributedEmails: Map<string, string> = new Map();
+  private readonly distributedGithubIds: Map<string, string> = new Map();
   private readonly revokedJtis: Map<string, number> = new Map();
   private readonly userSessionVersions: Map<string, number> = new Map();
+  private readonly deleteUserHooks: Array<(userId: string) => Promise<void>> = [];
+  private readonly resetHooks: Array<() => void> = [];
 
   constructor(options: RedisUserStoreOptions = {}) {
     const rawPrefix = options.keyPrefix || 'easyconvert:{user}:';
@@ -436,17 +513,98 @@ export class RedisUserStore {
     return record ? resolveCurrentUserTier(record) : null;
   }
 
+  public onDeleteUser(hook: (userId: string) => Promise<void>): void {
+    this.deleteUserHooks.push(hook);
+  }
+
+  public onResetStore(hook: () => void): void {
+    this.resetHooks.push(hook);
+  }
+
+  public async findByGithubId(githubId: string): Promise<UserRecord | null> {
+    if (!githubId || typeof githubId !== 'string') return null;
+    const normalized = githubId.trim();
+    if (!normalized) return null;
+
+    if (this.redisClient) {
+      let id: string | null;
+      try {
+        id = await this.redisClient.get(`${this.keyPrefix}githubIndex:${normalized}`);
+      } catch (err) {
+        return failClosed('RedisUserStore', 'findByGithubId', err);
+      }
+      if (!id) return null;
+      const record = await this.findById(id);
+      return record && record.githubId === normalized ? record : null;
+    }
+
+    const id = this.distributedGithubIds.get(normalized);
+    const record = id ? this.distributedUsers.get(id) : undefined;
+    if (!record || record.githubId !== normalized) return null;
+    return resolveCurrentUserTier(record);
+  }
+
+  public async linkGithubId(
+    userId: string,
+    githubId: string,
+    updates: UserRecordUpdates = {}
+  ): Promise<'ok' | 'missing' | 'conflict'> {
+    if (!userId || !githubId || typeof githubId !== 'string') return 'missing';
+    const normalizedGithubId = githubId.trim();
+    if (!normalizedGithubId) return 'missing';
+    assertUserTextLengths(updates);
+
+    if (this.redisClient) {
+      try {
+        const result = Number(
+          await this.redisClient.eval(
+            LINK_GITHUB_LUA_SCRIPT,
+            3,
+            `${this.keyPrefix}${userId}`,
+            `${this.keyPrefix}githubIndex:${normalizedGithubId}`,
+            `${this.keyPrefix}session_version:${userId}`,
+            userId,
+            normalizedGithubId,
+            JSON.stringify(updates),
+            String(Date.now())
+          )
+        );
+        if (result === 0) return 'missing';
+        if (result === -1) return 'conflict';
+        return 'ok';
+      } catch (err) {
+        return failClosed('RedisUserStore', 'linkGithubId', err);
+      }
+    }
+
+    const existing = this.distributedUsers.get(userId);
+    if (!existing || existing.erasingAt !== undefined) return 'missing';
+    const owner = this.distributedGithubIds.get(normalizedGithubId);
+    if (owner && owner !== userId) return 'conflict';
+    if (existing.githubId && existing.githubId !== normalizedGithubId) return 'conflict';
+    const updated = applyUserRecordUpdates(
+      existing,
+      { ...updates, githubId: normalizedGithubId },
+      this.userSessionVersions.get(userId)
+    );
+    if (!updated) return 'missing';
+    this.distributedGithubIds.set(normalizedGithubId, userId);
+    this.distributedUsers.set(userId, updated);
+    return 'ok';
+  }
+
   public async createUser(data: {
     email: string;
     name: string;
     avatarUrl?: string;
     tier?: UserTier;
-    provider?: 'email' | 'google';
+    provider?: AuthProvider;
+    githubId?: string;
     passwordHash?: string;
     salt?: string;
     passwordIterations?: number;
     acceptedTermsVersion?: string;
-    /** True when the provider vouches for the address (Google sign-in); an email sign-up proves it by the mailed link. */
+    /** True when the provider vouches for the address (Google or GitHub sign-in); an email sign-up proves it by the mailed link. */
     emailVerified?: boolean;
   }): Promise<UserRecord> {
     const normalizedEmail = normalizeUserEmail(data.email);
@@ -454,6 +612,7 @@ export class RedisUserStore {
       throw new Error('Invalid name: name must be a non-empty string');
     }
     assertUserTextLengths(data);
+    const normalizedGithubId = typeof data.githubId === 'string' && data.githubId.trim().length > 0 ? data.githubId.trim() : undefined;
 
     const now = Date.now();
     const userRecord: UserRecord = {
@@ -463,6 +622,7 @@ export class RedisUserStore {
       avatarUrl: data.avatarUrl,
       tier: data.tier || 'free',
       provider: data.provider || 'email',
+      ...(normalizedGithubId ? { githubId: normalizedGithubId } : {}),
       passwordHash: data.passwordHash,
       salt: data.salt,
       ...(data.passwordIterations === undefined ? {} : { passwordIterations: data.passwordIterations }),
@@ -476,17 +636,30 @@ export class RedisUserStore {
       const emailKey = `${this.keyPrefix}emailIndex:${normalizedEmail}`;
       const userKey = `${this.keyPrefix}${userRecord.id}`;
       try {
-        const result = await this.redisClient.eval(
-          CREATE_USER_LUA_SCRIPT,
-          2,
-          emailKey,
-          userKey,
-          userRecord.id,
-          JSON.stringify(userRecord),
-          0
-        );
+        const result = normalizedGithubId
+          ? await this.redisClient.eval(
+              CREATE_USER_WITH_GITHUB_LUA_SCRIPT,
+              3,
+              emailKey,
+              userKey,
+              `${this.keyPrefix}githubIndex:${normalizedGithubId}`,
+              userRecord.id,
+              JSON.stringify(userRecord)
+            )
+          : await this.redisClient.eval(
+              CREATE_USER_LUA_SCRIPT,
+              2,
+              emailKey,
+              userKey,
+              userRecord.id,
+              JSON.stringify(userRecord),
+              0
+            );
         if (Number(result) === 0) {
           throw new Error('A user with this email address already exists');
+        }
+        if (Number(result) === -1) {
+          throw new Error('A user with this GitHub account already exists');
         }
         return userRecord;
       } catch (err: unknown) {
@@ -500,8 +673,14 @@ export class RedisUserStore {
     if (this.distributedEmails.has(normalizedEmail)) {
       throw new Error('A user with this email address already exists');
     }
+    if (normalizedGithubId && this.distributedGithubIds.has(normalizedGithubId)) {
+      throw new Error('A user with this GitHub account already exists');
+    }
     this.distributedUsers.set(userRecord.id, userRecord);
     this.distributedEmails.set(normalizedEmail, userRecord.id);
+    if (normalizedGithubId) {
+      this.distributedGithubIds.set(normalizedGithubId, userRecord.id);
+    }
     return userRecord;
   }
 
@@ -953,11 +1132,25 @@ export class RedisUserStore {
     const record = await this.findById(id);
     if (!record) return false;
     const email = normalizeUserEmail(record.email);
+    for (const hook of this.deleteUserHooks) {
+      await hook(id);
+    }
     if (this.redisClient) {
-      await this.redisClient.del(`${this.keyPrefix}${id}`, `${this.keyPrefix}emailIndex:${email}`, `${this.keyPrefix}session_version:${id}`);
+      const keysToDelete = [
+        `${this.keyPrefix}${id}`,
+        `${this.keyPrefix}emailIndex:${email}`,
+        `${this.keyPrefix}session_version:${id}`,
+      ];
+      if (record.githubId) {
+        keysToDelete.push(`${this.keyPrefix}githubIndex:${record.githubId}`);
+      }
+      await this.redisClient.del(...keysToDelete);
     }
     this.distributedUsers.delete(id);
     this.distributedEmails.delete(email);
+    if (record.githubId) {
+      this.distributedGithubIds.delete(record.githubId);
+    }
     this.userSessionVersions.delete(id);
     return true;
   }
@@ -977,8 +1170,12 @@ export class RedisUserStore {
   public resetStore(): void {
     this.distributedUsers.clear();
     this.distributedEmails.clear();
+    this.distributedGithubIds.clear();
     this.revokedJtis.clear();
     this.userSessionVersions.clear();
+    for (const hook of this.resetHooks) {
+      hook();
+    }
   }
 }
 

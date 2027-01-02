@@ -8,6 +8,13 @@ export type { AppLocale };
 export type Messages = typeof enMessages & {
   formatDescriptions: Record<string, string>;
   formatCategories: Record<FormatCategory, string>;
+  dashboard: typeof enMessages.dashboard & {
+    header: typeof enMessages.dashboard.header & {
+      providers: typeof enMessages.dashboard.header.providers & {
+        github: string;
+      };
+    };
+  };
 };
 
 type IsPlainRecord<T> = T extends Record<string, unknown>
