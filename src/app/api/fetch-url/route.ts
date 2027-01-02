@@ -2,6 +2,7 @@ import dns from 'node:dns';
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { fetch as undiciFetch } from 'undici';
+import { undiciResponseToWeb } from '@/lib/security/safe-fetch';
 import { getFormatByMimeType } from '@/lib/format-by-mime-type';
 import {
   CUSTOM_HEADER_NAME_REGEX,
@@ -136,15 +137,17 @@ async function fetchFollowingRedirects(
     const timeout = setTimeout(() => controller.abort(), HEADERS_TIMEOUT_MS);
     let res: Response;
     try {
-      res = (await undiciFetch(currentUrl.toString(), {
-        dispatcher: ssrfAgent,
-        signal: AbortSignal.any([controller.signal, signal]),
-        redirect: 'manual',
-        headers: {
-          'User-Agent': 'FileFairy-Universal-Ingestion/1.0',
-          ...currentHeaders,
-        },
-      })) as unknown as Response;
+      res = undiciResponseToWeb(
+        await undiciFetch(currentUrl.toString(), {
+          dispatcher: ssrfAgent,
+          signal: AbortSignal.any([controller.signal, signal]),
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'FileFairy-Universal-Ingestion/1.0',
+            ...currentHeaders,
+          },
+        })
+      );
     } catch (fetchErr: unknown) {
       const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
       if (isSsrfBlockedError(fetchErr) || msg.includes('SSRF blocked') || msg.includes('restricted')) {
@@ -272,7 +275,7 @@ function chunksReadableStream(chunks: Uint8Array[]): ReadableStream<Uint8Array> 
         const next = chunks[index];
         chunks[index] = new Uint8Array(0);
         index += 1;
-        if (next.byteLength > 0) {
+        if (next && next.byteLength > 0) {
           controller.enqueue(next);
           return;
         }

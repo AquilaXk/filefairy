@@ -13,6 +13,7 @@ import {
 } from './dashboard-types';
 import { useFilesAndDlqController } from './useDashboardResources';
 import { warnBrowserFailure } from '@/lib/browser-failure';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { applySessionChange } from '@/lib/viewer-plan';
 import { useDashboardErrorWording } from '../i18n/error-wording';
 import { useReadSequence } from './useReadSequence';
@@ -164,13 +165,11 @@ export function useApiKeysController(
     const isLatest = keysReads.begin();
     try {
       const [keysRes, quotaRes] = await Promise.all([
-        fetch('/api/keys'),
-        fetch('/api/keys/usage'),
+        fetchJsonSafe('/api/keys'),
+        fetchJsonSafe('/api/keys/usage'),
       ]);
-      const [keysData, quotaData]: unknown[] = await Promise.all([
-        keysRes.json().catch(() => null),
-        quotaRes.json().catch(() => null),
-      ]);
+      const keysData = keysRes.data;
+      const quotaData = quotaRes.data;
       if (!isLatest()) return;
       if (!keysRes.ok) onReportError(readWording(keysData, keysRes.status, t('loadKeys')));
       else if (isSuccess(keysData, 'keys')) setApiKeys(keysData.keys as ApiKey[]);
@@ -204,14 +203,12 @@ export function useApiKeysController(
     setCreationState({ phase: 'generating' });
     onReportError(null);
     try {
-      const res = await fetch('/api/keys', {
+      const { ok, status, data } = await fetchJsonSafe('/api/keys', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...request.body, ...(acceptedTerms ? { acceptedTermsVersion: TERMS_VERSION } : {}) }),
+        json: { ...request.body, ...(acceptedTerms ? { acceptedTermsVersion: TERMS_VERSION } : {}) },
       });
-      const data: unknown = await res.json().catch(() => null);
       if (
-        res.ok &&
+        ok &&
         data &&
         typeof data === 'object' &&
         'success' in data &&
@@ -225,7 +222,7 @@ export function useApiKeysController(
         await fetchKeysAndQuota();
         return;
       }
-      onReportError(problemWording(data, res.status, t('createKey')));
+      onReportError(problemWording(data, status, t('createKey')));
       setCreationState({ phase: 'editing' });
     } catch (error) {
       warnBrowserFailure('Creating an API key failed', error);
@@ -355,15 +352,14 @@ export function useDashboardController(initial?: DashboardSnapshot) {
       routerRef.current.push('/auth');
     };
     try {
-      const res = await fetch('/api/auth/me');
+      const { ok, status, data } = await fetchJsonSafe<{ success?: boolean; user?: User }>('/api/auth/me');
       // A store that cannot answer is not a signed-out person: keep the page waiting instead of sending them to sign in.
-      if (res.status === 401 || res.status === 403) {
+      if (status === 401 || status === 403) {
         signOutAndLeave();
         return;
       }
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.success && data.user) {
+      if (!ok) return;
+      if (data?.success && data.user) {
         setSession({ phase: 'authenticated', user: data.user });
       } else {
         signOutAndLeave();

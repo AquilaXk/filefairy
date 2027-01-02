@@ -1,4 +1,5 @@
 import {
+  PDFArray,
   PDFDocument,
   rgb,
   degrees,
@@ -117,14 +118,11 @@ function calculateWatermarkCoordinates(
 }
 
 function reorderContentStreamUnder(page: PDFPage): void {
-  const node = page.node as unknown as {
-    normalizedEntries: () => { Contents?: { size?: () => number; asArray: () => unknown[] } };
-  };
-  const Contents = node.normalizedEntries().Contents;
-  if (Contents && typeof Contents.size === 'function' && Contents.size() > 1) {
-    const arr = Contents.asArray();
-    const last = arr.pop();
-    arr.unshift(last);
+  const { Contents } = page.node.normalizedEntries();
+  if (Contents instanceof PDFArray && Contents.size() > 1) {
+    const last = Contents.get(Contents.size() - 1);
+    Contents.remove(Contents.size() - 1);
+    Contents.insert(0, last);
   }
 }
 

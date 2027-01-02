@@ -85,11 +85,11 @@ export function IntegrationGuide({ sampleKeyDisplay, apiOrigin }: Readonly<Integ
 
     let nextTab: SnippetLanguage | null = null;
     if (event.key === 'ArrowRight') {
-      nextTab = SNIPPET_TABS[(currentIndex + 1) % SNIPPET_TABS.length];
+      nextTab = SNIPPET_TABS[(currentIndex + 1) % SNIPPET_TABS.length] ?? null;
     } else if (event.key === 'ArrowLeft') {
-      nextTab = SNIPPET_TABS[(currentIndex - 1 + SNIPPET_TABS.length) % SNIPPET_TABS.length];
+      nextTab = SNIPPET_TABS[(currentIndex - 1 + SNIPPET_TABS.length) % SNIPPET_TABS.length] ?? null;
     } else if (event.key === 'Home') {
-      nextTab = SNIPPET_TABS[0];
+      nextTab = SNIPPET_TABS[0] ?? null;
     } else if (event.key === 'End') {
       nextTab = SNIPPET_TABS.at(-1) ?? null;
     }

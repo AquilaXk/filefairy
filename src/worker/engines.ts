@@ -510,7 +510,7 @@ async function reencodeRenderedPages(
     }
     const pages = await ZipArchive.loadAsync(rendered.buffer);
     const entryNames = Object.keys(pages.files)
-      .filter((name) => !pages.files[name].dir)
+      .filter((name) => !pages.files[name]?.dir)
       .sort((a, b) => a.localeCompare(b));
     const budget = pageLoopBudget(context.options, entryNames.length, timeout);
     const encoded = new Array<ZipFile>(entryNames.length);
@@ -519,7 +519,9 @@ async function reencodeRenderedPages(
     await runBounded(entryNames.map((entryName, index) => async () => {
       const remaining = budget.remainingMs();
       const stem = entryName.endsWith(renderedSuffix) ? entryName.slice(0, -renderedSuffix.length) : entryName;
-      const page = await pages.files[entryName].async('nodebuffer');
+      const zipEntry = pages.files[entryName];
+      if (!zipEntry) throw new Error(`Rendered page entry "${entryName}" missing from intermediate ZIP.`);
+      const page = await zipEntry.async('nodebuffer');
       const pageBuffer = await encode(page, entryName, remaining);
       totalEncodedBytes += pageBuffer.length;
       assertRasterOutputWithinLimit(totalEncodedBytes, targetExtension, ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE, true);
@@ -627,10 +629,11 @@ async function convertPdfToPostScript(
         await withPageRenderLanes((lanes) => writeEpsPages(epsPages, tempDir, inputPath, (dir, args) => run(dir, inputPath, args, budget, watchSignal), lanes));
         return;
       }
-      if (intervals.length !== 1) {
+      const onlyInterval = intervals[0];
+      if (intervals.length !== 1 || !onlyInterval) {
         throw new InvalidPageRangeError('PostScript output holds one run of consecutive pages: select a single range such as 2-4.');
       }
-      const { start: first, end: last } = intervals[0];
+      const { start: first, end: last } = onlyInterval;
       await run(tempDir, inputPath, ['-f', String(first), '-l', String(last), inputPath, path.join(tempDir, `output.${tgt}`)], pageLoopBudget(options, 1, timeout), watchSignal);
     },
   });
@@ -890,12 +893,14 @@ async function convertTextPdfWithHeadlessOffice(
 
 function utf8WhitespaceSpan(buf: Uint8Array, i: number): number {
   const b0 = buf[i];
+  if (b0 === undefined) return 0;
   if (b0 === 0x20 || (b0 >= 0x09 && b0 <= 0x0d)) return 1;
   const rem = buf.length - i;
   if (b0 === 0xc2 && rem >= 2 && buf[i + 1] === 0xa0) return 2;
   if (rem < 3) return 0;
   const b1 = buf[i + 1];
   const b2 = buf[i + 2];
+  if (b1 === undefined || b2 === undefined) return 0;
   if (b0 === 0xef && b1 === 0xbb && b2 === 0xbf) return 3;
   if (b0 === 0xe3 && b1 === 0x80 && b2 === 0x80) return 3;
   if (b0 === 0xe1 && b1 === 0x9a && b2 === 0x80) return 3;

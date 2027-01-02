@@ -120,7 +120,7 @@ class PpmReader {
 
   private skipComments(): void {
     for (;;) {
-      while (this.at < this.bytes.length && WHITE_SPACE.has(this.bytes[this.at])) this.at++;
+      while (this.at < this.bytes.length && WHITE_SPACE.has(this.bytes[this.at] ?? -1)) this.at++;
       if (this.bytes[this.at] !== 0x23) return;
       while (this.at < this.bytes.length && this.bytes[this.at] !== 0x0a) this.at++;
     }
@@ -129,13 +129,13 @@ class PpmReader {
   token(): string {
     this.skipComments();
     const begin = this.at;
-    while (this.at < this.bytes.length && !WHITE_SPACE.has(this.bytes[this.at]) && this.at - begin < PPM_HEADER_MAX_BYTES) this.at++;
+    while (this.at < this.bytes.length && !WHITE_SPACE.has(this.bytes[this.at] ?? -1) && this.at - begin < PPM_HEADER_MAX_BYTES) this.at++;
     return this.bytes.toString('latin1', begin, this.at);
   }
 
   /** The single white space byte that separates the header from the pixels. */
   endOfHeader(): number {
-    if (this.at >= this.bytes.length || !WHITE_SPACE.has(this.bytes[this.at])) throw malformed('the header is not closed');
+    if (this.at >= this.bytes.length || !WHITE_SPACE.has(this.bytes[this.at] ?? -1)) throw malformed('the header is not closed');
     return this.at + 1;
   }
 }
@@ -335,7 +335,10 @@ export async function runBounded(tasks: ReadonlyArray<() => Promise<void>>, limi
   const lane = async (leading?: Promise<void>): Promise<void> => {
     try {
       await leading;
-      while (failure === undefined && next < tasks.length) await tasks[next++]();
+      while (failure === undefined && next < tasks.length) {
+        const task = tasks[next++];
+        if (task) await task();
+      }
     } catch (error) {
       failure ??= { error };
     }

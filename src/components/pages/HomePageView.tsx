@@ -38,7 +38,7 @@ export default function HomePageView({ dailyLimit, apiOrigin }: Readonly<{ daily
       <Header />
 
       <main id="main-content" className="flex-1">
-        {queue.length > 0 ? (
+        {queue[0] ? (
           <QueueHeader onFilesSelected={handleFilesSelected} sourceFormat={queue[0].sourceFormat} targetFormat={queue[0].targetFormat} />
         ) : (
           <HomeHero onFilesSelected={handleFilesSelected} dailyLimit={dailyLimit} />

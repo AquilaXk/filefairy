@@ -483,6 +483,7 @@ function startPages(doc: PDFKit.PDFDocument, box: PageBox, shrink: number): void
   doc.options.margins = { top: margins.top * shrink, right: margins.right * shrink, bottom: margins.bottom * shrink, left: margins.left * shrink };
   if (shrink > 1) {
     doc.on('pageAdded', () => {
+      // Boundary cast: @types/pdfkit omits internal `page.dictionary.data.MediaBox` needed to resize shrunk pages.
       (doc.page as unknown as PdfkitPage).dictionary.data.MediaBox = [0, 0, box.width, box.height];
       doc.transform(1 / shrink, 0, 0, 1 / shrink, 0, box.height * shrink - box.height);
     });

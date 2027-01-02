@@ -17,14 +17,18 @@ interface ZstdZlib {
   constants: { ZSTD_c_compressionLevel?: number };
 }
 
-function nativeZstd(): ZstdZlib | null {
-  const candidate = zlib as unknown as Partial<ZstdZlib>;
-  const level = candidate.constants?.ZSTD_c_compressionLevel;
-  const hasZstd =
+function isZstdZlib(mod: unknown): mod is ZstdZlib {
+  if (typeof mod !== 'object' || mod === null) return false;
+  const candidate = mod as Partial<ZstdZlib>;
+  return (
     typeof candidate.zstdCompressSync === 'function' &&
     typeof candidate.zstdDecompressSync === 'function' &&
-    typeof level === 'number';
-  return hasZstd ? (zlib as unknown as ZstdZlib) : null;
+    typeof candidate.constants?.ZSTD_c_compressionLevel === 'number'
+  );
+}
+
+function nativeZstd(): ZstdZlib | null {
+  return isZstdZlib(zlib) ? zlib : null;
 }
 
 /** True when this runtime can write ZSTD-compressed pages. */

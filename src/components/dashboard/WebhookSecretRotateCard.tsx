@@ -5,6 +5,7 @@ import { Check, Copy, Loader2, RotateCw, X } from 'lucide-react';
 import { useFormatter, useTranslations } from '#intl';
 import type { ApiKey } from '@/lib/api-keys/types';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { createIdempotencyKey } from '@/lib/idempotency-key';
 import { useDashboardErrorWording } from '../i18n/error-wording';
 
@@ -58,14 +59,13 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
     }
     const idempotencyKey = idempotencyRef.current.key;
     try {
-      const res = await fetch('/api/v1/webhooks/secrets/rotate', {
+      const { ok, status, data } = await fetchJsonSafe('/api/v1/webhooks/secrets/rotate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify(payload),
+        headers: { 'Idempotency-Key': idempotencyKey },
+        json: payload,
       });
-      const data: unknown = await res.json().catch(() => null);
       if (
-        res.ok &&
+        ok &&
         data &&
         typeof data === 'object' &&
         'success' in data &&
@@ -82,7 +82,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
         });
         return;
       }
-      setError(problemWording(data, res.status, t('failed')));
+      setError(problemWording(data, status, t('failed')));
     } catch {
       setError(t('networkError'));
     } finally {

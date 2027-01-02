@@ -35,6 +35,15 @@ export interface WasmSimdExports {
   rgba_quantize: (ptr: number, len: number, rLevels: number, gLevels: number, bLevels: number) => void;
 }
 
+function isWasmSimdExports(exports: WebAssembly.Exports): exports is WebAssembly.Exports & WasmSimdExports {
+  return (
+    typeof exports.rgba_invert === 'function' &&
+    typeof exports.rgba_grayscale === 'function' &&
+    typeof exports.rgba_brightness === 'function' &&
+    typeof exports.rgba_quantize === 'function'
+  );
+}
+
 export function instantiateSimdEngine(memory: WebAssembly.Memory): {
   exports: WasmSimdExports;
 } {
@@ -46,7 +55,10 @@ export function instantiateSimdEngine(memory: WebAssembly.Memory): {
       __indirect_function_table: table,
     },
   });
+  if (!isWasmSimdExports(instance.exports)) {
+    throw new Error('WASM SIMD module is missing expected filter exports.');
+  }
   return {
-    exports: instance.exports as unknown as WasmSimdExports,
+    exports: instance.exports,
   };
 }

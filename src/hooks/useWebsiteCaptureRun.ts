@@ -8,10 +8,12 @@ import {
   serverRefusal,
   type ConversionFailure,
 } from '@/lib/conversion-failure';
+import { fetchJsonSafe, pollUntil } from '@/lib/http/fetch-json';
 
 const INITIAL_POLL_MS = 150;
 const MAX_POLL_MS = 1000;
 const POLL_BACKOFF = 1.5;
+const MAX_CAPTURE_POLL_WAIT_MS = 30 * 60 * 1000;
 
 export interface CompletedCapture {
   filename: string;
@@ -26,24 +28,6 @@ interface CaptureJobSnapshot {
   returnvalue?: unknown;
   failedReason?: unknown;
   failedRefusalCode?: unknown;
-}
-
-function abortPromise(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason ?? new DOMException('Cancelled', 'AbortError'));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal.reason ?? new DOMException('Cancelled', 'AbortError'));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 function normalizeCaptureOptions(options: WebsiteCaptureOptions): WebsiteCaptureOptions {
@@ -121,31 +105,40 @@ export function useWebsiteCaptureRun(targetFormat: 'pdf' | 'png' | 'jpg') {
   }, []);
 
   const pollCaptureJob = useCallback(async (jobId: string, signal: AbortSignal): Promise<CompletedCapture> => {
-    let delayMs = INITIAL_POLL_MS;
-    while (!signal.aborted) {
-      const pollRes = await fetch(`/api/queue/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store', signal });
-      const snapshot = (await pollRes.json().catch(() => ({}))) as CaptureJobSnapshot;
-      if (!pollRes.ok) {
-        throw serverRefusal(snapshot, pollRes.status, 'Failed polling website capture job.');
-      }
-      const state = typeof snapshot.state === 'string' ? snapshot.state : '';
-      if (state === 'completed') {
-        const done = completedFromSnapshot(snapshot);
-        if (!done) throw new ConversionFailureError('Website capture finished without output.', { code: 'conversionFailed' });
-        return done;
-      }
-      if (state === 'failed') throw jobFailure(snapshot);
-      if (state === 'cancelled') throw new DOMException('Cancelled', 'AbortError');
-      if (mountedRef.current && !signal.aborted) {
-        setPhaseLabel(state === 'active' ? 'capturing' : 'queued');
-        if (typeof snapshot.progress === 'number' && Number.isFinite(snapshot.progress)) {
-          setProgress(Math.min(100, Math.max(0, Math.round(snapshot.progress))));
+    return pollUntil<CompletedCapture>(
+      async () => {
+        const pollRes = await fetchJsonSafe<CaptureJobSnapshot>(
+          `/api/queue/jobs/${encodeURIComponent(jobId)}`,
+          { cache: 'no-store', signal }
+        );
+        const snapshot = pollRes.data ?? {};
+        if (!pollRes.ok) {
+          throw serverRefusal(snapshot, pollRes.status, 'Failed polling website capture job.');
         }
+        const state = typeof snapshot.state === 'string' ? snapshot.state : '';
+        if (state === 'completed') {
+          const done = completedFromSnapshot(snapshot);
+          if (!done) throw new ConversionFailureError('Website capture finished without output.', { code: 'conversionFailed' });
+          return { done: true, value: done };
+        }
+        if (state === 'failed') throw jobFailure(snapshot);
+        if (state === 'cancelled') throw new DOMException('Cancelled', 'AbortError');
+        if (mountedRef.current && !signal.aborted) {
+          setPhaseLabel(state === 'active' ? 'capturing' : 'queued');
+          if (typeof snapshot.progress === 'number' && Number.isFinite(snapshot.progress)) {
+            setProgress(Math.min(100, Math.max(0, Math.round(snapshot.progress))));
+          }
+        }
+        return { done: false };
+      },
+      {
+        signal,
+        initialDelayMs: INITIAL_POLL_MS,
+        intervalMs: MAX_POLL_MS,
+        backoffFactor: POLL_BACKOFF,
+        maxWaitMs: MAX_CAPTURE_POLL_WAIT_MS,
       }
-      await abortPromise(delayMs, signal);
-      delayMs = Math.min(Math.round(delayMs * POLL_BACKOFF), MAX_POLL_MS);
-    }
-    throw new DOMException('Cancelled', 'AbortError');
+    );
   }, []);
 
   const start = useCallback(
@@ -166,18 +159,18 @@ export function useWebsiteCaptureRun(targetFormat: 'pdf' | 'png' | 'jpg') {
         const normalizedOptions = normalizeCaptureOptions(options);
         const idempotencyKey =
           typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now());
-        const enqueueRes = await fetch('/api/capture/jobs', {
+        const enqueueRes = await fetchJsonSafe<Record<string, unknown>>('/api/capture/jobs', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-          body: JSON.stringify({
+          headers: { 'Idempotency-Key': idempotencyKey },
+          json: {
             url: targetUrl,
             targetFormat,
             ...(Object.keys(normalizedOptions).length > 0 ? { options: normalizedOptions } : {}),
-          }),
+          },
           signal: controller.signal,
         });
 
-        const enqueueBody = (await enqueueRes.json().catch(() => ({}))) as Record<string, unknown>;
+        const enqueueBody = enqueueRes.data ?? {};
         if (!enqueueRes.ok) {
           throw serverRefusal(enqueueBody, enqueueRes.status, 'Failed starting website capture job.');
         }

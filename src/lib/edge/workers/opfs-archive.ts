@@ -173,7 +173,7 @@ export class TarStreamValidator {
 
 interface GzipStreamPair {
   readable: ReadableStream<Uint8Array>;
-  writable: WritableStream<Uint8Array>;
+  writable: WritableStream<BufferSource>;
 }
 
 /**
@@ -182,7 +182,7 @@ interface GzipStreamPair {
  * than its own size is written piece by piece instead of being held whole.
  */
 class GzipStreamPump {
-  private readonly writer: WritableStreamDefaultWriter<Uint8Array>;
+  private readonly writer: WritableStreamDefaultWriter<BufferSource>;
   private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
   private readonly queue: Uint8Array[] = [];
   private queuedBytes = 0;
@@ -268,7 +268,10 @@ class GzipStreamPump {
   /** Feeds `data` to the stream and yields the output that appears while it is processed. */
   async *write(data: Uint8Array): AsyncGenerator<Uint8Array> {
     for (let at = 0; at < data.byteLength; at += GZIP_FEED_SLICE_BYTES) {
-      yield* this.drain(this.writer.write(data.subarray(at, at + GZIP_FEED_SLICE_BYTES)), false);
+      const slice = data.subarray(at, at + GZIP_FEED_SLICE_BYTES);
+      const chunk: Uint8Array<ArrayBuffer> =
+        slice.buffer instanceof ArrayBuffer ? (slice as Uint8Array<ArrayBuffer>) : new Uint8Array(slice);
+      yield* this.drain(this.writer.write(chunk), false);
     }
   }
 
@@ -313,7 +316,7 @@ function asCorruptGzip(error: unknown): unknown {
 /** tar to gzip: checks the tar as it streams past and writes it as one gzip member. */
 export function createTarGzipTransformer(): ChunkTransformerFn {
   requireGzipStreams();
-  const pump = new GzipStreamPump(new CompressionStream('gzip') as unknown as GzipStreamPair);
+  const pump = new GzipStreamPump(new CompressionStream('gzip'));
   const validator = new TarStreamValidator();
   return async function* (chunk, offset, totalSize) {
     try {
@@ -333,7 +336,7 @@ export function createTarGzipTransformer(): ChunkTransformerFn {
 /** gzip to tar: inflates the stream and checks that what comes out is a complete ustar archive. */
 export function createGunzipTarTransformer(maxOutputBytes: number = OPFS_MAX_DECOMPRESSED_BYTES): ChunkTransformerFn {
   requireGzipStreams();
-  const pump = new GzipStreamPump(new DecompressionStream('gzip') as unknown as GzipStreamPair);
+  const pump = new GzipStreamPump(new DecompressionStream('gzip'));
   const validator = new TarStreamValidator();
   let produced = 0;
 

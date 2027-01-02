@@ -256,7 +256,9 @@ async function downloadCompletedBundle(items: ConversionQueueItem[], prefix: str
   async function* generateEntries(): AsyncGenerator<StreamingZipEntry, void, undefined> {
     try {
       for (; nextYieldIndex < fetched.length; nextYieldIndex++) {
-        const { item, res } = fetched[nextYieldIndex];
+        const entry = fetched[nextYieldIndex];
+        if (!entry) continue;
+        const { item, res } = entry;
         const name = buildUniqueArchiveName(item.name, item.targetFormat, used, resolveCompletedDownloadFilename(item));
         if (res.body) {
           yield { name, data: res.body };
@@ -267,7 +269,7 @@ async function downloadCompletedBundle(items: ConversionQueueItem[], prefix: str
       }
     } finally {
       for (let i = nextYieldIndex; i < fetched.length; i++) {
-        await fetched[i].res.body?.cancel().catch(() => undefined);
+        await fetched[i]?.res.body?.cancel().catch(() => undefined);
       }
     }
   }

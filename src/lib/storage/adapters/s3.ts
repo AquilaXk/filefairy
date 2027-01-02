@@ -25,7 +25,7 @@ import {
   sha256Hex,
   signS3Request,
 } from '../s3-sigv4';
-import { OutboundRequestBlockedError, safeFetch } from '../../security/safe-fetch';
+import { OutboundRequestBlockedError, safeFetch, undiciResponseToWeb } from '../../security/safe-fetch';
 import { escapeXmlText } from '../../text/escape';
 import { isPrivateOrRestrictedHost, isSsrfBlockedError, validateUrlForSsrf } from '../../security/ssrf';
 import { createLogger } from '../../logger';
@@ -442,6 +442,7 @@ function devDispatcher(): Dispatcher {
 
 export function toNodeReadable(stream: NodeJS.ReadableStream | ReadableStream<Uint8Array>): Readable {
   if ('getReader' in stream) {
+    // Boundary cast: lib.dom ReadableStream and node:stream/web ReadableStream are structurally compatible at runtime.
     return Readable.fromWeb(stream as unknown as NodeWebReadableStream<Uint8Array>);
   }
   return stream instanceof Readable ? stream : Readable.from(stream as AsyncIterable<Uint8Array>);
@@ -751,7 +752,7 @@ export class S3StorageAdapter implements IStorageAdapter {
       // The host comes from the server-side allowlist; only the signed path and query come from the request.
       const target = new URL(url);
       const devUrl = `${this.devOrigin}${target.pathname}${target.search}`;
-      return (await undiciFetch(devUrl, { ...init, redirect: 'manual', dispatcher: devDispatcher() })) as unknown as Response;
+      return undiciResponseToWeb(await undiciFetch(devUrl, { ...init, redirect: 'manual', dispatcher: devDispatcher() }));
     }
     return safeFetch(url, init, { maxRedirects: 0 });
   }
@@ -984,7 +985,10 @@ export class S3StorageAdapter implements IStorageAdapter {
   private boundedBody(res: Response, deadlines: RequestDeadlines): Readable {
     const lengthHeader = res.headers.get('content-length');
     const declared = lengthHeader === null ? undefined : Number.parseInt(lengthHeader, 10);
-    const source = Readable.fromWeb(res.body as unknown as NodeWebReadableStream<Uint8Array>);
+    if (!res.body) {
+      throw new StorageServiceError('S3 response did not include a body stream', this.providerName, { retryable: false });
+    }
+    const source = toNodeReadable(res.body);
     let received = 0;
     const lengthError = () =>
       new StorageServiceError(

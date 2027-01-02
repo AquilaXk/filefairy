@@ -6,7 +6,7 @@ import type { FormatDefinition } from 'filefairy-internal';
  * (docs/policy-decisions.md, entry 196). SubStation Alpha is read, not written (FFmpeg writes ASS), and MicroDVD
  * (frames, no frame rate in the file) is read only.
  */
-export const SUBTITLE_DEFINITIONS: Record<string, FormatDefinition> = {
+export const SUBTITLE_DEFINITIONS: Record<'srt' | 'vtt' | 'ass' | 'ssa' | 'sub', FormatDefinition> = {
   srt: {
     id: 'srt',
     name: 'SubRip Subtitles',

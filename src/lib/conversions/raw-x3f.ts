@@ -1308,11 +1308,19 @@ function optionalLayerGains(matrices: Map<string, CamfMatrix>, name: string): nu
  * balance gains per white balance; the SD14/SD15 generation lists one camera-to-XYZ matrix and, per
  * white balance, a 3x3 correction applied to the layer values first, with the layers in raw counts.
  */
+function toMatrix3x3(values: readonly number[]): Matrix3x3 {
+  return [
+    values[0], values[1], values[2],
+    values[3], values[4], values[5],
+    values[6], values[7], values[8],
+  ];
+}
+
 function colourMatrix(variant: SensorVariant, matrices: Map<string, CamfMatrix>, whiteBalance: string, range: number[], isoFactor: number): number[] {
   const combined: number[] = [];
   if (variant === 'huffman') {
-    const toXyz = requireMatrix(matrices, 'CamToXYZ_Flash', XYZ_ELEMENTS, MAX_CALIBRATION_MAGNITUDE) as unknown as Matrix3x3;
-    const correction = requireMatrix(matrices, `WBCorrection_${whiteBalance}`, XYZ_ELEMENTS, MAX_CALIBRATION_MAGNITUDE) as unknown as Matrix3x3;
+    const toXyz = toMatrix3x3(requireMatrix(matrices, 'CamToXYZ_Flash', XYZ_ELEMENTS, MAX_CALIBRATION_MAGNITUDE));
+    const correction = toMatrix3x3(requireMatrix(matrices, `WBCorrection_${whiteBalance}`, XYZ_ELEMENTS, MAX_CALIBRATION_MAGNITUDE));
     const full = multiply3x3(correction, toXyz);
     const toSrgb = multiply3x3(XYZ_D65_TO_SRGB, full);
     const scale = range.reduce((sum, value) => sum + value, 0) / range.length;

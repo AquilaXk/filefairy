@@ -197,11 +197,23 @@ async function parseJsonJobInputs(
     metadataCheck.push({ name, size: stat.size });
   }
   assertToolUploadMetadata(toolName, metadataCheck);
+  const headerRefusal = await verifyStoredToolInputs(toolName, storedRefs, metadataCheck);
+  if (headerRefusal) return headerRefusal;
+  const totalBytes = metadataCheck.reduce((sum, item) => sum + item.size, 0);
+  return { toolName, rawOptions: serializeRawOptions(payload.options), totalBytes, storedRefs };
+}
+
+async function verifyStoredToolInputs(
+  toolName: ApiTool,
+  storedRefs: readonly StoredInputFileRef[],
+  metadataCheck: readonly { name: string; size: number }[]
+): Promise<NextResponse | null> {
   for (let i = 0; i < storedRefs.length; i += 1) {
     const item = metadataCheck[i];
+    const ref = storedRefs[i];
+    if (!item || !ref) continue;
     const ext = expectedToolInputExtension(toolName, item.name);
     if (ext === undefined) continue;
-    const ref = storedRefs[i];
     const header = await readObjectHeader(s3Storage, ref.key);
     if (!header || header.length === 0) {
       return codedRefusal(400, 'empty_file', `The file "${item.name}" is empty.`);
@@ -212,8 +224,7 @@ async function parseJsonJobInputs(
       throw new WebToolRefusal(400, 'spoofed_file', error instanceof Error ? error.message : 'The file does not match its extension.');
     }
   }
-  const totalBytes = metadataCheck.reduce((sum, item) => sum + item.size, 0);
-  return { toolName, rawOptions: serializeRawOptions(payload.options), totalBytes, storedRefs };
+  return null;
 }
 
 async function cleanupTemporaryUploads(refs: readonly StoredInputFileRef[] | undefined): Promise<void> {

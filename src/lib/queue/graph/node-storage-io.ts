@@ -12,6 +12,7 @@ import {
   type LinkImportMeter,
 } from '../../api-keys/anonymous-upload-budget';
 import { maxFileBytes, planOfCaller, type Plan } from '../../plan-limits';
+import { buildCustomerStorageCredentials } from '../../storage/credential-builder';
 import { credentialsVault, type CustomerStorageCredentials } from '../../storage/credentials-vault';
 import { createStorageAdapter } from '../../storage/adapters';
 import { AzureBlobStorageAdapter } from '../../storage/adapters/azure-blob';
@@ -181,7 +182,7 @@ const KIND_OF_OPERATION: Readonly<Record<StorageNode['op'], StorageKind>> = {
 async function resolveCredentials(node: StorageNode, jobId: string, owner: string | undefined): Promise<CustomerStorageCredentials> {
   const kind = KIND_OF_OPERATION[node.op];
   const inline = openStorageNodeCredentials(node, jobId);
-  if (inline) return { ...inline, type: kind } as unknown as CustomerStorageCredentials;
+  if (inline) return buildCustomerStorageCredentials(kind, inline);
   const notFound = () => new StorageCredentialNotFoundError(`The saved credential of node "${node.op}" was not found, has expired, or is not a ${kind} credential of this account.`);
   if (!node.credentialRef || !owner) throw notFound();
   const saved = await credentialsVault.get(node.credentialRef, owner);

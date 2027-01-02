@@ -44,10 +44,9 @@ async function performIntegrationDelete(cfg: IntegrationDeleteConfig): Promise<v
   cfg.setBusy((prev) => [...prev, cfg.id]);
   cfg.onReportError(null);
   try {
-    const res = await fetch(cfg.url, { method: 'DELETE' });
-    if (!res.ok && res.status !== 404) {
-      const data: unknown = await res.json().catch(() => null);
-      cfg.onReportError(cfg.problemWording(data, res.status, cfg.fallbackError));
+    const { ok, status, data } = await fetchJsonSafe(cfg.url, { method: 'DELETE' });
+    if (!ok && status !== 404) {
+      cfg.onReportError(cfg.problemWording(data, status, cfg.fallbackError));
       return;
     }
     await cfg.refresh();
@@ -149,14 +148,12 @@ export function useDashboardIntegrations(
       setCreatingCred(true);
       onReportError(null);
       try {
-        const res = await fetch('/api/v1/storage/credentials', {
+        const { ok, status, data } = await fetchJsonSafe('/api/v1/storage/credentials', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
+          json: input,
         });
-        const data: unknown = await res.json().catch(() => null);
-        if (!res.ok) {
-          onReportError(problemWording(data, res.status, t('createCredential')));
+        if (!ok) {
+          onReportError(problemWording(data, status, t('createCredential')));
           return false;
         }
         await fetchAll();
@@ -193,14 +190,12 @@ export function useDashboardIntegrations(
       setCreatingSignedUrl(true);
       onReportError(null);
       try {
-        const res = await fetch('/api/v1/signed-urls', {
+        const { ok, status, data } = await fetchJsonSafe<Record<string, unknown>>('/api/v1/signed-urls', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
+          json: input,
         });
-        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-        if (!res.ok) {
-          onReportError(problemWording(data, res.status, t('createSignedUrl')));
+        if (!ok) {
+          onReportError(problemWording(data, status, t('createSignedUrl')));
           return false;
         }
         if (
@@ -253,14 +248,12 @@ export function useDashboardIntegrations(
       setCreatingHash(true);
       onReportError(null);
       try {
-        const res = await fetch('/api/v1/sandbox/hashes', {
+        const { ok, status, data } = await fetchJsonSafe('/api/v1/sandbox/hashes', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ hash, ...(label ? { label } : {}) }),
+          json: { hash, ...(label ? { label } : {}) },
         });
-        const data: unknown = await res.json().catch(() => null);
-        if (!res.ok) {
-          onReportError(problemWording(data, res.status, t('createHash')));
+        if (!ok) {
+          onReportError(problemWording(data, status, t('createHash')));
           return false;
         }
         await fetchAll();

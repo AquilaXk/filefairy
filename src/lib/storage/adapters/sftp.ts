@@ -380,9 +380,8 @@ export class SftpStorageAdapter implements IStorageAdapter {
       try {
         await streamPipeline(nodeStream, limitTransform, outStream);
       } catch (err) {
-        const destroyable = nodeStream as unknown as { destroy?: () => void };
-        if (typeof destroyable.destroy === 'function') {
-          destroyable.destroy();
+        if ('destroy' in nodeStream && typeof (nodeStream as { destroy?: unknown }).destroy === 'function') {
+          (nodeStream as { destroy: () => void }).destroy();
         }
         outStream.destroy();
         try {

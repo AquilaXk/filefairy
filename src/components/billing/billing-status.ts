@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import type { SubscriptionSize } from '@/lib/billing/credits';
 import type { PublicBillingConfig } from '@/lib/billing/types';
 
@@ -29,10 +30,11 @@ const STATUS_TIMEOUT_MS = 5000;
 /** The status of billing, or null when it could not be read (the page then treats paid plans as not on sale). */
 async function readBillingStatus(): Promise<BillingStatus | null> {
   try {
-    const res = await fetch(STATUS_ENDPOINT, { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
-    if (!res.ok) return null;
-    const body = (await res.json()) as BillingStatus & { success?: boolean };
-    return body.success && body.enabled === true ? body : { enabled: false };
+    const res = await fetchJsonSafe<BillingStatus & { success?: boolean }>(STATUS_ENDPOINT, {
+      timeoutMs: STATUS_TIMEOUT_MS,
+    });
+    if (!res.ok || !res.data) return null;
+    return res.data.success && res.data.enabled === true ? res.data : { enabled: false };
   } catch {
     return null;
   }
@@ -68,12 +70,11 @@ export function useBillingStatus(): BillingStatus | null {
 
 /** Asks for a link to the provider's portal and goes there; resolves with the refusal's answer when there is none. */
 export async function openBillingPortal(): Promise<{ payload: unknown; status: number } | undefined> {
-  const res = await fetch('/api/billing/portal', { method: 'POST' });
-  const payload: unknown = await res.json().catch(() => null);
+  const { ok, status, data: payload } = await fetchJsonSafe('/api/billing/portal', { method: 'POST' });
   const url = (payload as { url?: unknown } | null)?.url;
-  if (res.ok && typeof url === 'string') {
+  if (ok && typeof url === 'string') {
     window.location.assign(url);
     return undefined;
   }
-  return { payload, status: res.status };
+  return { payload, status };
 }

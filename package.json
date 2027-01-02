@@ -25,6 +25,7 @@
     "build:packages": "node scripts/build-feature-package.mjs --all",
     "start": "next start",
     "typecheck": "npm run build:packages && tsc --noEmit",
+    "typecheck:strict-boundaries": "tsx scripts/typecheck-strict-boundaries.ts",
     "lint": "next lint",
     "check": "node scripts/run-check.mjs",
     "ci:local-check": "bash scripts/ci-local-check.sh --changed",

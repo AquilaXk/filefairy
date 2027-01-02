@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
-import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
+import { undiciResponseToWeb } from '../security/safe-fetch';
 import { readConfigVar } from '../config';
 import {
   StorageAdapterError,
@@ -585,14 +585,16 @@ export class S3ObjectClient {
     const deadlines = this.startDeadlines(request.signal);
     let res: Response;
     try {
-      res = (await undiciFetch(signed.url, {
-        method: request.method,
-        headers: signed.headers,
-        body: request.body,
-        duplex: request.body instanceof Readable ? 'half' : undefined,
-        redirect: 'manual',
-        signal: deadlines.signal,
-      } as UndiciRequestInit)) as unknown as Response;
+      res = undiciResponseToWeb(
+        await undiciFetch(signed.url, {
+          method: request.method,
+          headers: signed.headers,
+          body: request.body,
+          duplex: request.body instanceof Readable ? 'half' : undefined,
+          redirect: 'manual',
+          signal: deadlines.signal,
+        } as UndiciRequestInit)
+      );
     } catch (err) {
       deadlines.clear();
       if (request.signal?.aborted) {
@@ -667,7 +669,10 @@ export class S3ObjectClient {
     deadlines.endCeiling();
     const lengthHeader = res.headers.get('content-length');
     const declared = lengthHeader === null ? undefined : Number.parseInt(lengthHeader, 10);
-    const source = Readable.fromWeb(res.body as unknown as NodeWebReadableStream<Uint8Array>);
+    if (!res.body) {
+      throw new StorageServiceError('S3 object response did not include a body stream', this.providerName, { retryable: false });
+    }
+    const source = toNodeReadable(res.body);
     let received = 0;
     const lengthError = () =>
       new StorageServiceError(

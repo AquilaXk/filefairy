@@ -267,7 +267,7 @@ export class GcsStorageAdapter implements IStorageAdapter {
         });
       }
 
-      const bodyStream = res.body as unknown as NodeJS.ReadableStream;
+      const bodyStream: NodeJS.ReadableStream = res.body;
       streaming = true;
       const closeDispatcher = () => {
         try {

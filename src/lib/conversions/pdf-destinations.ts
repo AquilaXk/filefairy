@@ -104,6 +104,11 @@ export class PdfDestinations {
     return this.declared.has(name);
   }
 
+  private pdfkit(): PdfkitDestinations {
+    // Boundary cast: @types/pdfkit omits internal `_ctm` and `_root` fields needed for named destinations.
+    return this.doc as unknown as PdfkitDestinations;
+  }
+
   /** Puts the names at the top left of a line on the current page, (`left`, `top`) from the top left of the page. */
   place(names: readonly string[], left: number, top: number): void {
     if (names.length === 0) return;
@@ -114,7 +119,7 @@ export class PdfDestinations {
     }
     // pdfkit takes the point from the top of the page and does not apply the transformation that a shrunk page is drawn
     // with (pdf-blocks.ts), so the point is put through it here: pdfkit then stores `y` itself.
-    const pdfkit = this.doc as unknown as PdfkitDestinations;
+    const pdfkit = this.pdfkit();
     const [a, b, c, d, e, f] = pdfkit._ctm;
     const x = a * left + c * top + e;
     const y = b * left + d * top + f;
@@ -124,7 +129,7 @@ export class PdfDestinations {
   /** Writes the name tree. Call it once, after the last page is drawn and before the document ends. */
   finish(): void {
     if (this.places.size === 0) return;
-    const catalog = (this.doc as unknown as PdfkitDestinations)._root.data.Names.data;
+    const catalog = this.pdfkit()._root.data.Names.data;
     const recorded = catalog.Dests as { get(key: string): unknown[] | undefined };
     const entries: Array<{ bytes: Buffer; name: string; destination: unknown[] }> = [];
     for (const [name, key] of this.places) {

@@ -418,7 +418,9 @@ async function installedEngineVersionEntries(id: EngineId, versionsRoot = ENGINE
   }
   if (byVersion.size === 0) return [];
   const ordered = [...byVersion.values()].sort((first, second) => compareEngineVersions(second.version, first.version));
-  const latestVersion = ordered[0].version;
+  const latest = ordered[0];
+  if (!latest) return [];
+  const latestVersion = latest.version;
   const defaultVersion = primaryVersion !== undefined && byVersion.has(primaryVersion) ? primaryVersion : latestVersion;
   return ordered.map((entry) => ({
     version: entry.version,

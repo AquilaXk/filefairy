@@ -50,6 +50,7 @@ export function createTranslator<NestedKey extends AllNamespaceKeys | undefined 
       return template;
     }
     return formatIcuToString(parseIcuMessage(template), locale, values);
+    // Boundary cast: callable function object is populated with `.rich`/`.has`/`.raw` immediately below.
   }) as unknown as Translator<NestedKey>;
 
   translate.rich = (key: string, values?: RichTranslationValues) => {

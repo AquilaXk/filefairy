@@ -104,7 +104,7 @@ export default function FileSourceButton({
     const next = nextItemIndex(event.key, items.indexOf(document.activeElement as HTMLButtonElement), items.length);
     if (next === null) return;
     event.preventDefault();
-    items[next].focus();
+    items[next]?.focus();
   };
 
   const choose = (action: () => void) => () => {

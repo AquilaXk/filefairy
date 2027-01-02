@@ -8,6 +8,7 @@ import { AuthShell } from '@/components/auth/AuthShell';
 import { AuthErrorNotice, AuthSuccessNotice } from '@/components/auth/AuthNotices';
 import { CONTROL_HEIGHT } from '@/components/auth/AuthForms';
 import { useAuthErrorWording } from '@/components/i18n/error-wording';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 
 const LINK_CLASS = 'inline-flex min-h-6 items-center font-medium text-accent-ink hover:underline rounded-xs';
 
@@ -26,15 +27,14 @@ export default function ForgotPasswordPageView() {
     setError(null);
     setSending(true);
     try {
-      const res = await fetch('/api/auth/password-reset/request', {
+      const { status, data } = await fetchJsonSafe('/api/auth/password-reset/request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, locale }),
+        json: { email, locale },
       });
-      if (res.status === 202) {
+      if (status === 202) {
         setSent(true);
       } else {
-        setError(authErrorWording(await res.json().catch(() => ({})), res.status));
+        setError(authErrorWording(data ?? {}, status));
       }
     } catch {
       setError(t('connection'));

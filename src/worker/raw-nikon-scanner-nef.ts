@@ -238,8 +238,9 @@ function selectFullResDirectory(directories: readonly ParsedDirectory[], little:
   const subIfds = directories.filter((dir) => dir.isSubIfd);
   const fullSubIfd = subIfds.find((dir) => isFullResolutionDirectory(dir, little));
   if (fullSubIfd !== undefined) return fullSubIfd;
-  if (subIfds.length === 0 && directories.length > 0 && isFullResolutionDirectory(directories[0], little)) {
-    return directories[0];
+  const firstDir = directories[0];
+  if (subIfds.length === 0 && firstDir !== undefined && isFullResolutionDirectory(firstDir, little)) {
+    return firstDir;
   }
   return null;
 }
@@ -285,7 +286,7 @@ function validateRgbDirectoryStrips(
   for (let i = 0; i < offsets.length; i += 1) {
     const offset = offsets[i];
     const byteCount = counts[i];
-    if (byteCount <= 0) return { truncated: 'an uncompressed image strip is empty' };
+    if (offset === undefined || byteCount === undefined || byteCount <= 0) return { truncated: 'an uncompressed image strip is empty' };
     if (offset + byteCount > reader.size) return { truncated: 'its image data runs past the end of the file' };
     totalBytes += byteCount;
     if (totalBytes > expectedPixelBytes) return { truncated: 'its strip byte counts exceed the declared image dimensions' };
@@ -345,6 +346,7 @@ export function inspectNikonScannerRgbNef(filePath: string): NikonScannerRgbNefI
     const directories = collectDirectories(reader, firstOffset);
     if (directories === null || directories.length === 0) return null;
     const ifd0 = directories[0];
+    if (!ifd0) return null;
     if (!isNikonScannerIdentity(reader, ifd0)) return null;
     if (hasBayerOrDngDirectory(directories, reader.little)) return null;
 

@@ -81,13 +81,12 @@ export function useDashboardJobs(
       setCancellingJobIds((prev) => (prev.includes(jobId) ? prev : [...prev, jobId]));
       onReportError(null);
       try {
-        const res = await fetch(`/api/v1/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
-        const data: unknown = await res.json().catch(() => null);
-        if (!res.ok) {
-          if (res.status === 404) {
+        const { ok, status, data } = await fetchJsonSafe(`/api/v1/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+        if (!ok) {
+          if (status === 404) {
             setJobs((prev) => prev.filter((job) => job.jobId !== jobId));
           } else {
-            onReportError(problemWording(data, res.status, t('cancelJob')));
+            onReportError(problemWording(data, status, t('cancelJob')));
           }
           return;
         }

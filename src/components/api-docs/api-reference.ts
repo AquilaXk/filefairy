@@ -54,6 +54,7 @@ const docOperationCache = new Map<string, DocOperation>();
 let cachedProblemDetails: { key: string; fields: DocField[] } | undefined;
 
 function getOpenApiContext(): { spec: OpenApiSpec; schemas: SchemaMap } {
+  // Boundary cast: buildOpenApiDocument returns a deep literal object narrower than the recursive OpenApiSpec index types.
   const spec = buildOpenApiDocument() as unknown as OpenApiSpec;
   const schemas: SchemaMap = spec.components?.schemas ?? {};
   return { spec, schemas };

@@ -19,6 +19,21 @@ export interface PollFeedback {
   result: WatchedSourcePollResult;
 }
 
+function parseWatchedSourcePollResult(data: Record<string, unknown> | null): WatchedSourcePollResult | null {
+  if (!data || data.polled !== true) return null;
+  const triggeredJobIds = Array.isArray(data.triggeredJobIds)
+    ? data.triggeredJobIds.filter((item): item is string => typeof item === 'string')
+    : [];
+  return {
+    polled: true,
+    seeded: data.seeded === true,
+    discovered: typeof data.discovered === 'number' ? data.discovered : 0,
+    triggeredJobIds,
+    skipped: typeof data.skipped === 'number' ? data.skipped : 0,
+    ...(typeof data.lastError === 'string' ? { lastError: data.lastError } : {}),
+  };
+}
+
 export function useDashboardAutomation(
   enabled: boolean,
   onReportError: (error: string | null) => void
@@ -98,14 +113,12 @@ export function useDashboardAutomation(
       setCreatingPreset(true);
       onReportError(null);
       try {
-        const res = await fetch('/api/v1/presets', {
+        const { ok, status, data } = await fetchJsonSafe('/api/v1/presets', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
+          json: input,
         });
-        const data: unknown = await res.json().catch(() => null);
-        if (!res.ok) {
-          onReportError(problemWording(data, res.status, t('createPreset')));
+        if (!ok) {
+          onReportError(problemWording(data, status, t('createPreset')));
           return false;
         }
         await fetchAll();
@@ -126,10 +139,9 @@ export function useDashboardAutomation(
       setBusyPresetIds((prev) => [...prev, id]);
       onReportError(null);
       try {
-        const res = await fetch(`/api/v1/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        if (!res.ok && res.status !== 404) {
-          const data: unknown = await res.json().catch(() => null);
-          onReportError(problemWording(data, res.status, t('deletePreset')));
+        const { ok, status, data } = await fetchJsonSafe(`/api/v1/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!ok && status !== 404) {
+          onReportError(problemWording(data, status, t('deletePreset')));
           return;
         }
         await fetchAll();
@@ -148,14 +160,12 @@ export function useDashboardAutomation(
       setCreatingWatch(true);
       onReportError(null);
       try {
-        const res = await fetch('/api/v1/watched-sources', {
+        const { ok, status, data } = await fetchJsonSafe('/api/v1/watched-sources', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
+          json: input,
         });
-        const data: unknown = await res.json().catch(() => null);
-        if (!res.ok) {
-          onReportError(problemWording(data, res.status, t('createWatch')));
+        if (!ok) {
+          onReportError(problemWording(data, status, t('createWatch')));
           return false;
         }
         await fetchAll();
@@ -176,14 +186,12 @@ export function useDashboardAutomation(
       setBusyWatchIds((prev) => [...prev, id]);
       onReportError(null);
       try {
-        const res = await fetch(`/api/v1/watched-sources/${encodeURIComponent(id)}`, {
+        const { ok, status, data } = await fetchJsonSafe(`/api/v1/watched-sources/${encodeURIComponent(id)}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: nextEnabled }),
+          json: { enabled: nextEnabled },
         });
-        const data: unknown = await res.json().catch(() => null);
-        if (!res.ok) {
-          onReportError(problemWording(data, res.status, t('updateWatch')));
+        if (!ok) {
+          onReportError(problemWording(data, status, t('updateWatch')));
           return;
         }
         await fetchAll();
@@ -202,14 +210,17 @@ export function useDashboardAutomation(
       setBusyWatchIds((prev) => [...prev, id]);
       onReportError(null);
       try {
-        const res = await fetch(`/api/v1/watched-sources/${encodeURIComponent(id)}/poll`, { method: 'POST' });
-        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-        if (!res.ok) {
-          onReportError(problemWording(data, res.status, t('pollWatch')));
+        const { ok, status, data } = await fetchJsonSafe<Record<string, unknown>>(
+          `/api/v1/watched-sources/${encodeURIComponent(id)}/poll`,
+          { method: 'POST' }
+        );
+        if (!ok) {
+          onReportError(problemWording(data, status, t('pollWatch')));
           return;
         }
-        if (data && data.polled === true) {
-          setPollFeedback({ id, result: data as unknown as WatchedSourcePollResult });
+        const pollResult = parseWatchedSourcePollResult(data);
+        if (pollResult) {
+          setPollFeedback({ id, result: pollResult });
         }
         await fetchAll();
       } catch (error) {
@@ -227,10 +238,11 @@ export function useDashboardAutomation(
       setBusyWatchIds((prev) => [...prev, id]);
       onReportError(null);
       try {
-        const res = await fetch(`/api/v1/watched-sources/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        if (!res.ok && res.status !== 404) {
-          const data: unknown = await res.json().catch(() => null);
-          onReportError(problemWording(data, res.status, t('deleteWatch')));
+        const { ok, status, data } = await fetchJsonSafe(`/api/v1/watched-sources/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
+        if (!ok && status !== 404) {
+          onReportError(problemWording(data, status, t('deleteWatch')));
           return;
         }
         await fetchAll();

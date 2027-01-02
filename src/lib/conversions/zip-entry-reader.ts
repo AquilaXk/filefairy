@@ -36,9 +36,18 @@ export interface ZipEntryReadOptions {
   budget?: InflateBudget;
 }
 
-function declaredSize(entry: ZipEntryLike): number | undefined {
-  const declared = (entry as unknown as { _data?: { uncompressedSize?: unknown } })._data?.uncompressedSize;
+export function declaredZipEntrySize(entry: unknown): number | undefined {
+  if (typeof entry !== 'object' || entry === null || !('_data' in entry)) return undefined;
+  const data = (entry as { _data?: unknown })._data;
+  if (typeof data !== 'object' || data === null || !('uncompressedSize' in data)) return undefined;
+  const declared = (data as { uncompressedSize?: unknown }).uncompressedSize;
   return typeof declared === 'number' && Number.isFinite(declared) ? declared : undefined;
+}
+
+function destroyStreamIfPossible(stream: object): void {
+  if ('destroy' in stream && typeof (stream as { destroy?: unknown }).destroy === 'function') {
+    (stream as { destroy: () => void }).destroy();
+  }
 }
 
 /**
@@ -51,7 +60,7 @@ export function scanZipEntry(entry: ZipEntryLike, consume: (chunk: Buffer) => vo
   const budgetRemaining = options.budget ? options.budget.remaining : Number.POSITIVE_INFINITY;
   const entryCap = options.maxBytes ?? MAX_ZIP_ENTRY_BYTES;
   const cap = Math.min(entryCap, budgetRemaining);
-  const declared = declaredSize(entry);
+  const declared = declaredZipEntrySize(entry);
   const overLimit = (): DecompressionLimitError =>
     new DecompressionLimitError(
       budgetRemaining < entryCap
@@ -69,7 +78,7 @@ export function scanZipEntry(entry: ZipEntryLike, consume: (chunk: Buffer) => vo
       if (settled) return;
       settled = true;
       stream.pause();
-      (stream as unknown as { destroy?: () => void }).destroy?.();
+      destroyStreamIfPossible(stream);
       reject(error);
     };
     stream.on('data', (chunk: Buffer) => {
@@ -110,7 +119,7 @@ export function scanZipEntry(entry: ZipEntryLike, consume: (chunk: Buffer) => vo
 
 /** The decoded bytes of `entry`, read under the caps of {@link scanZipEntry}. */
 export async function readZipEntryBytes(entry: ZipEntryLike, options: ZipEntryReadOptions = {}): Promise<Buffer> {
-  const declared = declaredSize(entry);
+  const declared = declaredZipEntrySize(entry);
   const chunks: Buffer[] = [];
   // With a declared size the bytes go straight into one buffer, so a large part is not held twice while it is joined.
   let target: Buffer | undefined;

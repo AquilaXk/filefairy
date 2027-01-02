@@ -1248,6 +1248,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const parsed: ParsedCliArgs = { help: false, version: false };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
+    if (token === undefined) continue;
     if (token === '-h' || token === '--help') {
       parsed.help = true;
       continue;
@@ -1324,8 +1325,10 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
   const rawSecrets: (string | undefined)[] = [env.FILEFAIRY_API_KEY];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
-    if (token === '--api-key' && argv[index + 1] !== undefined && !argv[index + 1].startsWith('-')) {
-      rawSecrets.push(argv[index + 1]);
+    if (token === undefined) continue;
+    const nextToken = argv[index + 1];
+    if (token === '--api-key' && nextToken !== undefined && !nextToken.startsWith('-')) {
+      rawSecrets.push(nextToken);
     } else if (token.startsWith('--api-key=')) {
       rawSecrets.push(token.slice('--api-key='.length));
     }

@@ -162,19 +162,24 @@ function page(reader: SketchReader, args: SkValue[]): void {
 
 // ---- objects ----
 
-function rectangle(reader: SketchReader, args: SkValue[]): void {
+function matrix6Of(args: readonly SkValue[]): SkMatrix | null {
   const m = numbersOf(args, 6);
+  return m ? [m[0], m[1], m[2], m[3], m[4], m[5]] : null;
+}
+
+function rectangle(reader: SketchReader, args: SkValue[]): void {
+  const m = matrix6Of(args);
   if (!m) {
     reader.dropStyle();
     return;
   }
   const radius1 = fraction(args[FIRST_RECTANGLE_RADIUS], 0);
   const radius2 = fraction(args[FIRST_RECTANGLE_RADIUS + 1], 0);
-  reader.addRectangle(m as unknown as SkMatrix, radius1, radius2);
+  reader.addRectangle(m, radius1, radius2);
 }
 
 function ellipse(reader: SketchReader, args: SkValue[]): void {
-  const m = numbersOf(args, 6);
+  const m = matrix6Of(args);
   if (!m) {
     reader.dropStyle();
     return;
@@ -184,7 +189,7 @@ function ellipse(reader: SketchReader, args: SkValue[]): void {
   const kindValue = args[ARC_KIND_ARGUMENT];
   const kind = (isNumber(kindValue) && kindValue >= 0 && kindValue <= MAX_ARC_KIND ? Math.trunc(kindValue) : MAX_ARC_KIND) as EllipseKind;
   const range = isNumber(start) && isNumber(end) ? { start, end, kind } : null;
-  reader.addEllipse(m as unknown as SkMatrix, range);
+  reader.addEllipse(m, range);
 }
 
 function textAlignments(args: readonly SkValue[]): { h: number; v: number } {

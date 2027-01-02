@@ -180,7 +180,7 @@ export function versionDirectoryBinaries(id: EngineId, directory: string): Engin
 export function resolveBinaryFor(name: BinaryKey): string | null {
   const selected = activeBinaryOverride(BINARY_ENV_VARS[name]);
   if (selected !== undefined) return resolveBinary([], selected);
-  return resolveBinary(BINARY_PATHS[name], readConfigVar(BINARY_ENV_VARS[name]));
+  return resolveBinary(BINARY_PATHS[name] ?? [], readConfigVar(BINARY_ENV_VARS[name]));
 }
 
 /**

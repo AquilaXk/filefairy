@@ -793,6 +793,7 @@ export function shapedLineHeight(line: LayoutLine, lineGap: number): number {
 
 /** The parts of pdfkit's text layout that its type definitions lack: setting text with the callback that receives each line. */
 interface PdfkitText {
+  _fontSize: number;
   _text(text: string, x: number | PDFKit.Mixins.TextOptions, y: number | undefined, options: PDFKit.Mixins.TextOptions | undefined, lineCallback: (text: string, options: unknown, wrapper: unknown) => void): void;
   _line(text: string, options: unknown, wrapper: unknown): void;
 }
@@ -943,8 +944,13 @@ export class PdfUnicodeTextWriter {
     return content.some((segment) => hasComplexTextScript(segment.text));
   }
 
+  private pdfkit(): PdfkitText {
+    // Boundary cast: @types/pdfkit omits internal `_fontSize`, `_text`, and `_line` hooks used for custom font runs.
+    return this.doc as unknown as PdfkitText;
+  }
+
   private currentFontSize(): number {
-    return (this.doc as unknown as { _fontSize: number })._fontSize;
+    return this.pdfkit()._fontSize;
   }
 
   /** The segment as text for the shaping engine, with the offsets of its anchors and jumps moved to the shapable text, which may be shorter or longer. */
@@ -1064,7 +1070,7 @@ export class PdfUnicodeTextWriter {
    */
   private drawRuns(runs: readonly PdfFontRun[], options: PdfWriterTextOptions, where: { x?: number; y?: number; left: number }): void {
     const baseSize = this.currentFontSize();
-    const pdfkit = this.doc as unknown as PdfkitText;
+    const pdfkit = this.pdfkit();
     let current = runs[0];
     let consumed = 0;
     let waiting: PdfAnchor[] = [];

@@ -369,15 +369,17 @@ class SharpHelperProcess {
   }
 
   private setHandlesReferenced(referenced: boolean): void {
-    const handles: Array<{ ref?: () => void; unref?: () => void } | null | undefined> = [
+    const handles: readonly unknown[] = [
       this.child,
-      this.child.stdin as unknown as { ref?: () => void; unref?: () => void },
-      this.child.stdout as unknown as { ref?: () => void; unref?: () => void },
-      this.child.stderr as unknown as { ref?: () => void; unref?: () => void },
+      this.child.stdin,
+      this.child.stdout,
+      this.child.stderr,
     ];
-    for (const handle of handles) {
-      if (referenced) handle?.ref?.();
-      else handle?.unref?.();
+    for (const item of handles) {
+      if (typeof item !== 'object' || item === null) continue;
+      const handle = item as { ref?: () => void; unref?: () => void };
+      if (referenced) handle.ref?.();
+      else handle.unref?.();
     }
   }
 

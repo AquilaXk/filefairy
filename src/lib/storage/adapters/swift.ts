@@ -427,7 +427,7 @@ export class SwiftStorageAdapter implements IStorageAdapter {
             retryable: isRetryableHttpStatus(res.statusCode),
           });
         }
-        const bodyStream = res.body as unknown as NodeJS.ReadableStream;
+        const bodyStream: NodeJS.ReadableStream = res.body;
         streaming = true;
         const closeDispatcher = () => {
           try {
@@ -453,8 +453,14 @@ export class SwiftStorageAdapter implements IStorageAdapter {
   ): Promise<StorageAdapterMetadata> {
     assertValidUploadSize(options?.size, this.providerName);
     encodeSwiftObjectKey(remotePath, this.credPrefix, this.providerName);
-    const nodeStream: NodeJS.ReadableStream =
-      'getReader' in stream ? Readable.fromWeb(stream as import('node:stream/web').ReadableStream) : stream;
+    let nodeStream: Readable;
+    if ('getReader' in stream) {
+      nodeStream = Readable.fromWeb(stream as import('node:stream/web').ReadableStream);
+    } else if (stream instanceof Readable) {
+      nodeStream = stream;
+    } else {
+      nodeStream = Readable.from(stream as AsyncIterable<Uint8Array>);
+    }
 
     const session = await this.getSession(false);
     const url = this.objectUrl(session.storageUrl, remotePath);
@@ -473,7 +479,7 @@ export class SwiftStorageAdapter implements IStorageAdapter {
       const res = await guardedRequest(url, {
         method: 'PUT',
         headers,
-        body: nodeStream as unknown as Readable,
+        body: nodeStream,
         dispatcher,
       });
       if (res.statusCode === 401 || res.statusCode === 403) {

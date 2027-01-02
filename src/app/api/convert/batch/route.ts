@@ -525,7 +525,9 @@ async function runBatchWorkers(ctx: BatchWorkerRunContext): Promise<void> {
     while (nextIndex < planned.length) {
       if (abortError !== null || batchAbort.signal.aborted) return;
       const idx = nextIndex++;
-      const { file, extension, targetFormat } = planned[idx];
+      const plannedItem = planned[idx];
+      if (!plannedItem) return;
+      const { file, extension, targetFormat } = plannedItem;
 
       try {
         const arrayBuffer = await file.arrayBuffer();
@@ -667,12 +669,13 @@ function assembleBatchOutputs(
 
   for (let i = 0; i < planned.length; i++) {
     const res = results[i];
-    if (!res) continue;
+    const plannedItem = planned[i];
+    if (!res || !plannedItem) continue;
     if (res.status === 'success') {
       const finalName = deduplicateBatchFilename(res.filename, usedNames);
       entries.push({ filename: finalName, payload: res.payload });
       warningEntries.push({ filename: finalName, warnings: res.warnings, emptyOutput: res.emptyOutput });
-      successfulPlanned.push(planned[i]);
+      successfulPlanned.push(plannedItem);
       processingMs.push(res.durationMs);
     } else {
       failures.push({ filename: res.filename, error: res.error });
@@ -808,6 +811,7 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
       if (!cleanupDir) {
         throw new Error('Batch scratch workspace lost directory ownership before response streaming.');
       }
+      // Boundary cast: NextResponse accepts Node Readable streams at runtime though BodyInit only lists DOM streams.
       return new NextResponse(createAutoCleanupFileStream(built.zipPath, cleanupDir) as unknown as BodyInit, {
         status: 200,
         headers,

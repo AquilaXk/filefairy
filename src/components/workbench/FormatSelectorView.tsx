@@ -88,7 +88,7 @@ export function FormatSelectorBody({
   }, [activeCategory]);
 
   const handleSearchKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' && search.trim() && displayedFormats.length > 0) {
+    if (event.key === 'Enter' && search.trim() && displayedFormats[0]) {
       event.preventDefault();
       onChoose(displayedFormats[0].id);
     } else if (event.key === 'ArrowDown' && displayedFormats.length > 0) {
@@ -109,7 +109,7 @@ export function FormatSelectorBody({
     if (target === null) return;
     event.preventDefault();
     if (target === 'search') inputRef.current?.focus();
-    else buttons[target].focus();
+    else buttons[target]?.focus();
   };
 
   const showCategories = !search.trim() && categories.length > 1;

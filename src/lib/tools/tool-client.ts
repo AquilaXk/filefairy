@@ -3,6 +3,9 @@ import { serverRefusal } from '../conversion-failure';
 import { SINGLE_REQUEST_FILE_MAX_BYTES, UPLOAD_PART_MAX_BYTES } from '../plan-limits';
 import { isWatermarkTool, MAX_TOOL_FILES, type WebTool, type WebToolOptions } from './tool-names';
 import type { StoredToolJobResult } from './tool-job-store';
+import { fetchJsonSafe, PollTimeoutError, pollUntil } from '../http/fetch-json';
+
+const MAX_TOOL_POLL_WAIT_MS = 30 * 60 * 1000;
 
 /** A file of a tool's answer, ready to download from `url`. */
 export interface ToolResultFile {
@@ -177,7 +180,7 @@ async function uploadToolPartChunk(
   slice: Blob,
   signal?: AbortSignal
 ): Promise<{ partNumber: number; etag: string }> {
-  const chunkRes = await fetch(
+  const chunkRes = await fetchJsonSafe<Record<string, unknown>>(
     `${MULTIPART_URL}?action=chunk&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`,
     {
       method: 'POST',
@@ -186,7 +189,7 @@ async function uploadToolPartChunk(
       signal,
     }
   );
-  const chunkBody = (await chunkRes.json().catch(() => ({}))) as Record<string, unknown>;
+  const chunkBody = chunkRes.data ?? {};
   if (!chunkRes.ok) throw serverRefusal(chunkBody, chunkRes.status, `Failed uploading part ${partNumber}.`);
   return { partNumber, etag: String(chunkBody.etag ?? '') };
 }
@@ -194,18 +197,18 @@ async function uploadToolPartChunk(
 async function uploadToolFileInParts(file: File, signal?: AbortSignal): Promise<{ key: string; name: string }> {
   let activeUploadId: string | undefined;
   try {
-    const initRes = await fetch(`${MULTIPART_URL}?action=initiate`, {
+    const initRes = await fetchJsonSafe<Record<string, unknown>>(`${MULTIPART_URL}?action=initiate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      json: {
         filename: file.name,
         mimeType: file.type || 'application/octet-stream',
         totalSize: file.size,
         partSize: UPLOAD_PART_MAX_BYTES,
-      }),
+      },
       signal,
     });
-    const initBody = (await initRes.json().catch(() => ({}))) as Record<string, unknown>;
+    const initBody = initRes.data ?? {};
     if (!initRes.ok) throw serverRefusal(initBody, initRes.status, 'Failed starting multipart upload.');
     const uploadId = String(initBody.uploadId ?? '');
     if (!uploadId) throw new ConversionFailedError('Multipart upload did not return an uploadId.');
@@ -227,13 +230,13 @@ async function uploadToolFileInParts(file: File, signal?: AbortSignal): Promise<
       parts.push(receipt ?? (await uploadToolPartChunk(uploadId, partNumber, slice, signal)));
     }
 
-    const completeRes = await fetch(`${MULTIPART_URL}?action=complete`, {
+    const completeRes = await fetchJsonSafe<Record<string, unknown>>(`${MULTIPART_URL}?action=complete`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ uploadId, parts }),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      json: { uploadId, parts },
       signal,
     });
-    const completeBody = (await completeRes.json().catch(() => ({}))) as Record<string, unknown>;
+    const completeBody = completeRes.data ?? {};
     if (!completeRes.ok) throw serverRefusal(completeBody, completeRes.status, 'Failed completing multipart upload.');
     activeUploadId = undefined;
     const key = String(completeBody.key ?? '');
@@ -253,31 +256,43 @@ async function uploadToolFileInParts(file: File, signal?: AbortSignal): Promise<
 }
 
 async function pollToolJob(jobId: string, signal?: AbortSignal): Promise<ToolResult> {
-  let delay = 100;
   try {
-    while (!signal?.aborted) {
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      const res = await fetch(`/api/tools/jobs/${encodeURIComponent(jobId)}`, { signal });
-      if (!res.ok) throw serverRefusal(await res.json().catch(() => ({})), res.status, 'Failed polling tool job.');
-      const data = (await res.json()) as {
-        status: string;
-        result?: ToolResultFile;
-        toolResult?: StoredToolJobResult;
-        error?: string;
-      };
-      if (data.status === 'completed') {
-        if (data.toolResult) return toClientToolResult(data.toolResult);
-        if (data.result) return { kind: 'file', file: data.result };
+    return await pollUntil<ToolResult>(
+      async () => {
+        const res = await fetchJsonSafe<{
+          status?: string;
+          result?: ToolResultFile;
+          toolResult?: StoredToolJobResult;
+          error?: string;
+        }>(`/api/tools/jobs/${encodeURIComponent(jobId)}`, { signal });
+        if (!res.ok) throw serverRefusal(res.data ?? {}, res.status, 'Failed polling tool job.');
+        const data = res.data ?? {};
+        if (data.status === 'completed') {
+          if (data.toolResult) return { done: true, value: toClientToolResult(data.toolResult) };
+          if (data.result) return { done: true, value: { kind: 'file', file: data.result } };
+        }
+        if (data.status === 'failed' || data.status === 'cancelled') {
+          throw new ConversionFailedError(data.error || 'Tool job failed.');
+        }
+        return { done: false };
+      },
+      {
+        signal,
+        delayBeforeFirst: true,
+        initialDelayMs: 100,
+        intervalMs: 1000,
+        backoffFactor: 1.5,
+        roundDelay: false,
+        maxWaitMs: MAX_TOOL_POLL_WAIT_MS,
+        onAbort: () => new ConversionFailedError('Tool job cancelled.'),
       }
-      if (data.status === 'failed' || data.status === 'cancelled') {
-        throw new ConversionFailedError(data.error || 'Tool job failed.');
-      }
-      delay = Math.min(delay * 1.5, 1000);
-    }
-    throw new ConversionFailedError('Tool job cancelled.');
+    );
   } catch (err) {
     if (signal?.aborted) {
       void fetch(`/api/tools/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE', keepalive: true }).catch(() => undefined);
+    }
+    if (err instanceof PollTimeoutError) {
+      throw new ConversionFailedError('Tool job timed out.');
     }
     throw err;
   }
@@ -294,17 +309,16 @@ async function runMultipartToolJob(
     for (const file of files) {
       uploaded.push(await uploadToolFileInParts(file, signal));
     }
-    const res = await fetch('/api/tools/jobs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tool, files: uploaded, options }),
-      signal,
-    });
-    const body = (await res.json().catch(() => ({}))) as {
+    const res = await fetchJsonSafe<{
       id?: string;
       result?: ToolResultFile;
       toolResult?: StoredToolJobResult;
-    };
+    }>('/api/tools/jobs', {
+      method: 'POST',
+      json: { tool, files: uploaded, options },
+      signal,
+    });
+    const body = res.data ?? {};
     if (!res.ok) throw serverRefusal(body, res.status, 'The tool job failed on the server.');
     if (body.toolResult) return toClientToolResult(body.toolResult);
     if (body.result) return { kind: 'file', file: body.result };

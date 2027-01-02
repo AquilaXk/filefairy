@@ -124,6 +124,7 @@ async function openCachedWebStream(storageKey: string): Promise<ReadableStream<U
       ? await Promise.resolve(storageProvider.openReadStream(storageKey))
       : await Promise.resolve(storageProvider.getObjectStream?.(storageKey) ?? null);
   if (!nodeStream) return null;
+  // Boundary cast: node:stream/web ReadableStream and lib.dom ReadableStream share the runtime Web Streams surface.
   return Readable.toWeb(nodeStream as Readable) as unknown as ReadableStream<Uint8Array>;
 }
 

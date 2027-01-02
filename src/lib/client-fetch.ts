@@ -1,32 +1,41 @@
 import { warnBrowserFailure } from './browser-failure';
+import {
+  FetchJsonError,
+  fetchJson,
+  fetchJsonSafe,
+  isAbortError,
+  sanitizeUrlPath,
+  type FetchJsonErrorKind,
+  type FetchJsonFailureLog,
+  type FetchJsonOptions,
+  type FetchJsonSafeOptions,
+  type SafeJsonResult,
+} from './http/fetch-json';
 
-export interface SafeJsonResult<T = unknown> {
-  ok: boolean;
-  status: number;
-  data: T | null;
-}
+export {
+  FetchJsonError,
+  fetchJson,
+  fetchJsonSafe,
+  isAbortError,
+  sanitizeUrlPath,
+  type FetchJsonErrorKind,
+  type FetchJsonFailureLog,
+  type FetchJsonOptions,
+  type FetchJsonSafeOptions,
+  type SafeJsonResult,
+};
 
 /**
- * Checks whether an error was thrown because an `AbortController` cancelled an in-flight browser `fetch`.
+ * Browser-safe `fetchJson` wrapper that routes non-abort failures to `warnBrowserFailure` (policy #141)
+ * unless the caller supplies its own `onError` handler.
  */
-export function isAbortError(error: unknown): boolean {
-  return (
-    (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError') ||
-    (error instanceof Error && error.name === 'AbortError')
-  );
-}
-
-/**
- * Fetches JSON from a browser endpoint with optional `AbortSignal`, safely parsing JSON bodies even on non-2xx
- * responses without throwing on empty or non-JSON payloads.
- */
-export async function fetchJsonSafe<T = unknown>(
-  url: string,
-  init?: RequestInit
-): Promise<SafeJsonResult<T>> {
-  const res = init ? await fetch(url, init) : await fetch(url);
-  const data = (await res.json().catch(() => null)) as T | null;
-  return { ok: res.ok, status: res.status, data };
+export function fetchClientJson<T = unknown>(url: string, options?: FetchJsonOptions<T>): Promise<T> {
+  const onError =
+    options?.onError ??
+    ((info: FetchJsonFailureLog) => {
+      warnBrowserFailure(info.context ?? `Request to ${info.urlPath} failed`, info.message);
+    });
+  return fetchJson<T>(url, { ...options, onError });
 }
 
 /**

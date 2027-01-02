@@ -180,14 +180,14 @@ async function retryAuthorizedNode(
   const modeMismatch = sandboxModeMismatchResponse(Boolean(state.sandbox), callerSandbox, jobId, instanceUri);
   if (modeMismatch) return modeMismatch;
 
-  if (!Object.hasOwn(state.nodes, nodeId)) {
+  const targetNode = Object.hasOwn(state.nodes, nodeId) ? state.nodes[nodeId] : undefined;
+  if (!targetNode) {
     return nodeNotFoundResponse(jobId, nodeId, instanceUri);
   }
   if (state.status !== 'running') {
     return graphTerminalConflict(jobId, state.status, instanceUri);
   }
 
-  const targetNode = state.nodes[nodeId];
   if (targetNode.status !== 'failed' && targetNode.status !== 'cancelled') {
     return createProblemDetailsResponse(
       409,

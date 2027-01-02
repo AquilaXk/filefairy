@@ -260,7 +260,7 @@ export function registerSessionCleanupOnPageExit(
   rootDir?: OpfsDirectoryLike
 ): () => void {
   const g = typeof globalThis !== 'undefined' ? (globalThis as { window?: EventTarget }) : undefined;
-  const target = g?.window ?? (typeof self !== 'undefined' ? (self as unknown as EventTarget) : undefined);
+  const target: EventTarget | undefined = g?.window ?? (typeof self !== 'undefined' ? self : undefined);
   if (!target || typeof target.addEventListener !== 'function') {
     return () => {};
   }

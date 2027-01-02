@@ -34,6 +34,13 @@ function disconnectCachedQueueSamplerClient(): void {
   }
 }
 
+function toRedisHealthClient(client: Redis): RedisHealthClient {
+  return {
+    ping: () => client.ping(),
+    info: (section?: string) => (section !== undefined ? client.info(section) : client.info()),
+  };
+}
+
 function getQueueSamplerClient(): RedisHealthClient | null {
   if (!hasDistinctRedisRoles()) {
     disconnectCachedQueueSamplerClient();
@@ -41,7 +48,7 @@ function getQueueSamplerClient(): RedisHealthClient | null {
   }
   const key = resolveRedisUrlForRole('queue') ?? 'default';
   if (cachedQueueSamplerClient && cachedQueueSamplerClient.key === key && cachedQueueSamplerClient.client.status !== 'end') {
-    return cachedQueueSamplerClient.client as unknown as RedisHealthClient;
+    return toRedisHealthClient(cachedQueueSamplerClient.client);
   }
   disconnectCachedQueueSamplerClient();
   try {
@@ -53,7 +60,7 @@ function getQueueSamplerClient(): RedisHealthClient | null {
       })
     );
     cachedQueueSamplerClient = { key, client };
-    return client as unknown as RedisHealthClient;
+    return toRedisHealthClient(client);
   } catch {
     return null;
   }

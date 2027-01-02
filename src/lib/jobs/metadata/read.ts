@@ -36,7 +36,8 @@ export type MetadataGroup = Record<string, MetadataValue>;
 export interface MetadataReport {
   schemaVersion: typeof METADATA_SCHEMA_VERSION;
   File: MetadataGroup;
-  [group: string]: MetadataGroup | number;
+  Streams?: MetadataGroup[];
+  [group: string]: MetadataGroup | MetadataGroup[] | number | undefined;
 }
 
 const MIB = 1024 * 1024;
@@ -356,7 +357,7 @@ async function readMedia(buf: Buffer, ext: string, report: MetadataReport, signa
       if (typeof value === 'string') put(media, capitalised(name), name.endsWith('time') || name === 'date' ? isoDateToExif(value) : value);
     }
     report.Media = media;
-    if (streams.length > 0) report.Streams = streams.map(streamEntry) as unknown as MetadataGroup;
+    if (streams.length > 0) report.Streams = streams.map(streamEntry);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -5,6 +5,7 @@ import { useTranslations } from '#intl';
 import type { ApiKeyEditPayload } from '@/components/dashboard/ApiKeyDialogs';
 import { useDashboardErrorWording } from '@/components/i18n/error-wording';
 import { warnBrowserFailure } from '@/lib/browser-failure';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { createIdempotencyKey } from '@/lib/idempotency-key';
 
 export function useApiKeyEditAndRotate({
@@ -35,14 +36,12 @@ export function useApiKeyEditAndRotate({
     setEditPending(true);
     setEditError(null);
     try {
-      const res = await fetch(`/api/keys/${encodeURIComponent(id)}`, {
+      const { ok, status, data } = await fetchJsonSafe(`/api/keys/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        json: payload,
       });
-      const data: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        setEditError(problemWording(data, res.status, t('editKey')));
+      if (!ok) {
+        setEditError(problemWording(data, status, t('editKey')));
         return;
       }
       setEditingKeyId(null);
@@ -70,13 +69,15 @@ export function useApiKeyEditAndRotate({
     setRotatePending(true);
     setRotateError(null);
     try {
-      const res = await fetch(`/api/keys/${encodeURIComponent(id)}/rotate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({ gracePeriodSeconds }),
-      });
-      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      if (res.ok && data?.success === true && typeof data.secretKey === 'string') {
+      const { ok, status, data } = await fetchJsonSafe<Record<string, unknown>>(
+        `/api/keys/${encodeURIComponent(id)}/rotate`,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idempotencyKey },
+          json: { gracePeriodSeconds },
+        }
+      );
+      if (ok && data?.success === true && typeof data.secretKey === 'string') {
         rotateIdempotencyRef.current = null;
         setRotatingKeyId(null);
         const grace = typeof data.graceExpiresAt === 'number' ? data.graceExpiresAt : 0;
@@ -84,7 +85,7 @@ export function useApiKeyEditAndRotate({
         await fetchKeysAndQuota();
         return;
       }
-      setRotateError(problemWording(data, res.status, t('rotateKey')));
+      setRotateError(problemWording(data, status, t('rotateKey')));
     } catch (error) {
       warnBrowserFailure('Rotating API key failed', error);
       setRotateError(t('rotateKeyNetwork'));

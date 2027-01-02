@@ -124,11 +124,12 @@ export function localizeSlugCopy(t: SlugCopyTranslator, parsed: ParsedSlug, loca
     case 'pair': {
       const [src, tgt] = [copy.src.toUpperCase(), copy.tgt.toUpperCase()];
       const names = { src: t('files.format', { name: src }), tgt, tgtFiles: t('files.format', { name: tgt }) };
-      const sourceCategory = CLIENT_FORMAT_REGISTRY[source].category;
-      const extractsAudio = sourceCategory === 'video' && CLIENT_FORMAT_REGISTRY[target].category === 'audio';
-      const subjects = OPTION_INTRO_CATEGORIES.has(sourceCategory)
-        ? optionSubjects(source, target).map((subject) => t(`subjects.${subject}`))
-        : [];
+      const sourceCategory = CLIENT_FORMAT_REGISTRY[source]?.category;
+      const extractsAudio = sourceCategory === 'video' && CLIENT_FORMAT_REGISTRY[target]?.category === 'audio';
+      const subjects =
+        sourceCategory !== undefined && OPTION_INTRO_CATEGORIES.has(sourceCategory)
+          ? optionSubjects(source, target).map((subject) => t(`subjects.${subject}`))
+          : [];
       const description = introOf(
         t(extractsAudio ? 'pair.lead.extractAudio' : 'pair.lead.convert', names),
         relatedTargets(source, target),

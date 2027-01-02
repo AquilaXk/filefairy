@@ -1,6 +1,7 @@
 import { GraphStateCorruptError } from '../../types';
+import { toSchedulerJobGraph, type RawTaskNode } from '../../jobs/graph';
 import { openWebhookSecretOrLog } from '../../security/sealed-webhook-secret';
-import type { JobGraph } from './types';
+import type { FailurePolicy, JobGraph } from './types';
 import type { GraphExecutionState, GraphNodeState, GraphStatus, NodeExecutionStatus } from './scheduler-types';
 
 /**
@@ -135,6 +136,7 @@ export function parseGraphDefinition(graphId: string, text: string | undefined):
   if (parsed.failurePolicy !== undefined && !GRAPH_POLICIES.has(parsed.failurePolicy as string)) {
     throw corrupt(graphId, 'field "graph" has an unknown "failurePolicy"');
   }
+  const rawNodes: Record<string, RawTaskNode> = {};
   for (const [nodeId, node] of Object.entries(parsed.nodes)) {
     if (!isPlainObject(node) || typeof node.op !== 'string') {
       throw corrupt(graphId, `graph node "${nodeId}" has no "op"`);
@@ -144,8 +146,13 @@ export function parseGraphDefinition(graphId: string, text: string | undefined):
         throw corrupt(graphId, `graph node "${nodeId}" reads "${input}", which is not a node of the graph`);
       }
     }
+    rawNodes[nodeId] = { ...node, id: typeof node.id === 'string' ? node.id : nodeId };
   }
-  return parsed as unknown as JobGraph;
+  try {
+    return toSchedulerJobGraph(rawNodes, parsed.failurePolicy as FailurePolicy | undefined);
+  } catch (err) {
+    throw corrupt(graphId, err instanceof Error ? err.message : 'graph contains an unknown node operation');
+  }
 }
 
 /** A JSON list a script or the outputs hash returned (`{}` is how `cjson` encodes an empty list). */

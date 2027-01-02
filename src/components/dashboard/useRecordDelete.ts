@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { useDashboardErrorWording } from '../i18n/error-wording';
 
 const HTTP_NOT_FOUND = 404;
@@ -45,16 +46,15 @@ export function useRecordDelete({
     setPending(id, true);
     onReportError(null);
     try {
-      const res = await fetch(url(id), { method: 'DELETE' });
-      if (res.ok || res.status === HTTP_NOT_FOUND) {
-        const wasGone = !res.ok;
+      const { ok, status, data } = await fetchJsonSafe(url(id), { method: 'DELETE' });
+      if (ok || status === HTTP_NOT_FOUND) {
+        const wasGone = !ok;
         if (wasGone) onReportError(goneSentence);
         onRemoved(id, wasGone);
         await refetch();
         return null;
       }
-      const data: unknown = await res.json().catch(() => null);
-      const sentence = errorWording(data, res.status, failedSentence);
+      const sentence = errorWording(data, status, failedSentence);
       if (reportFailure) onReportError(sentence);
       return sentence;
     } catch (error) {

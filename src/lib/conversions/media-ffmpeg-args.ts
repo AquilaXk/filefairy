@@ -745,7 +745,7 @@ async function addAudioArguments(ctx: BuildContext, stage: AudioStageInput): Pro
       const mappedAudio = (stage.mapping.inputLayout?.streams ?? []).filter((s) => s.type === 'audio');
       assertAudioCodecsFitCopyContainer(tgt, mappedAudio);
       outputArgs.push('-c:a', 'copy');
-      if (needsAacAdtsToAsc(ctx.input.format, tgt, mappedAudio as unknown as import('./media-ffprobe').InputStream[])) {
+      if (needsAacAdtsToAsc(ctx.input.format, tgt, mappedAudio)) {
         outputArgs.push('-bsf:a', 'aac_adtstoasc');
       }
     } else {

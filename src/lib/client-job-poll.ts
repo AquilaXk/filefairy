@@ -1,6 +1,7 @@
 'use client';
 
-import { fetchJsonSafe, reportClientFetchError } from './client-fetch';
+import { fetchJsonSafe, isAbortError, reportClientFetchError } from './client-fetch';
+import { PollTimeoutError, pollUntil } from './http/fetch-json';
 
 export interface PollJobStatusOptions {
   jobId: string;
@@ -15,21 +16,6 @@ export interface PollJobStatusOptions {
     body?: Record<string, unknown> | null;
   }) => void;
   errorLabel?: string;
-}
-
-function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(true);
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 /**
@@ -48,36 +34,50 @@ export async function pollJobUntilSettled(options: PollJobStatusOptions): Promis
     errorLabel = 'Polling job status failed',
   } = options;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const continued = await sleepAbortable(intervalMs, signal);
-    if (!continued || signal.aborted) return;
-
-    try {
-      const res = await fetchJsonSafe<Record<string, unknown>>(
-        `/api/v1/jobs/${encodeURIComponent(jobId)}`,
-        { signal }
-      );
-      if (signal.aborted) return;
-      if (!res.ok || !res.data) {
-        onSettled({ outcome: 'http_error', httpStatus: res.status, body: res.data });
-        return;
+  try {
+    await pollUntil<void>(
+      async () => {
+        try {
+          const res = await fetchJsonSafe<Record<string, unknown>>(
+            `/api/v1/jobs/${encodeURIComponent(jobId)}`,
+            { signal }
+          );
+          if (signal.aborted) return { done: true, value: undefined };
+          if (!res.ok || !res.data) {
+            onSettled({ outcome: 'http_error', httpStatus: res.status, body: res.data });
+            return { done: true, value: undefined };
+          }
+          const jobStatus = typeof res.data.status === 'string' ? res.data.status : 'waiting';
+          if (jobStatus === 'completed') {
+            onSettled({ outcome: 'completed', status: jobStatus, body: res.data });
+            return { done: true, value: undefined };
+          }
+          if (jobStatus === 'failed' || jobStatus === 'cancelled') {
+            onSettled({ outcome: 'failed', status: jobStatus, body: res.data });
+            return { done: true, value: undefined };
+          }
+          onUpdate({ status: jobStatus, body: res.data });
+          return { done: false };
+        } catch (error) {
+          if (!reportClientFetchError(errorLabel, error)) {
+            return { done: true, value: undefined };
+          }
+          return { done: false };
+        }
+      },
+      {
+        signal,
+        intervalMs,
+        maxAttempts,
+        delayBeforeFirst: true,
       }
-      const jobStatus = typeof res.data.status === 'string' ? res.data.status : 'waiting';
-      if (jobStatus === 'completed') {
-        onSettled({ outcome: 'completed', status: jobStatus, body: res.data });
-        return;
-      }
-      if (jobStatus === 'failed' || jobStatus === 'cancelled') {
-        onSettled({ outcome: 'failed', status: jobStatus, body: res.data });
-        return;
-      }
-      onUpdate({ status: jobStatus, body: res.data });
-    } catch (error) {
-      if (!reportClientFetchError(errorLabel, error)) return;
+    );
+  } catch (error) {
+    if (error instanceof PollTimeoutError && !signal.aborted) {
+      onSettled({ outcome: 'timeout' });
+      return;
     }
-  }
-
-  if (!signal.aborted) {
-    onSettled({ outcome: 'timeout' });
+    if (signal.aborted || isAbortError(error)) return;
+    throw error;
   }
 }

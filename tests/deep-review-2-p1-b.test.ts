@@ -690,7 +690,7 @@ describe('Deep Review 2 P1-b fixes (P1-13 ~ P1-23 + P1-04/05/08/09/10 residuals)
         }
         return total;
       };
-      expect(countDoubleCasts(path.join(ROOT, 'src'))).toBeLessThanOrEqual(128);
+      expect(countDoubleCasts(path.join(ROOT, 'src'))).toBeLessThanOrEqual(32);
     });
 
     it('polls sequentially with abort support in pollJobUntilSettled and propagates unavailable keys in requestPreparedServerBundle', async () => {

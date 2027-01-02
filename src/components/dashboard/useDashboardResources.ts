@@ -5,6 +5,7 @@ import type { PublicWebhookSubscriptionRecord, WebhookDeliveryLogEntry } from '@
 import type { DashboardSnapshot } from '@/lib/dashboard/snapshot-types';
 import type { FileWithRemaining } from './dashboard-types';
 import { warnBrowserFailure } from '@/lib/browser-failure';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { useDashboardErrorWording } from '../i18n/error-wording';
 import { useReadSequence } from './useReadSequence';
 import { useRecordDelete } from './useRecordDelete';
@@ -39,11 +40,10 @@ export function useFilesAndDlqController(
     const isLatest = filesReads.begin();
     setFilesLoading(true);
     try {
-      const res = await fetch('/api/account/files');
-      const data: unknown = await res.json().catch(() => null);
+      const { ok, status, data } = await fetchJsonSafe('/api/account/files');
       if (!isLatest()) return;
-      if (!res.ok) {
-        onReportError(readWording(data, res.status, t('loadFiles')));
+      if (!ok) {
+        onReportError(readWording(data, status, t('loadFiles')));
         return;
       }
       if (data && typeof data === 'object' && 'files' in data && Array.isArray(data.files)) {
@@ -61,11 +61,10 @@ export function useFilesAndDlqController(
     const isLatest = dlqReads.begin();
     setDlqLoading(true);
     try {
-      const res = await fetch('/api/webhooks/dlq');
-      const data: unknown = await res.json().catch(() => null);
+      const { ok, status, data } = await fetchJsonSafe('/api/webhooks/dlq');
       if (!isLatest()) return;
-      if (!res.ok) {
-        onReportError(readWording(data, res.status, t('loadDlq')));
+      if (!ok) {
+        onReportError(readWording(data, status, t('loadDlq')));
         return;
       }
       if (data && typeof data === 'object' && 'entries' in data && Array.isArray(data.entries)) {
@@ -82,10 +81,9 @@ export function useFilesAndDlqController(
   const fetchWebhookSubscriptions = useCallback(async () => {
     const isLatest = subscriptionsReads.begin();
     try {
-      const res = await fetch('/api/v1/webhooks');
-      const data: unknown = await res.json().catch(() => null);
+      const { ok, data } = await fetchJsonSafe('/api/v1/webhooks');
       if (!isLatest()) return;
-      if (res.ok && data && typeof data === 'object' && 'webhooks' in data && Array.isArray(data.webhooks)) {
+      if (ok && data && typeof data === 'object' && 'webhooks' in data && Array.isArray(data.webhooks)) {
         setWebhookSubscriptions(data.webhooks as PublicWebhookSubscriptionRecord[]);
       }
     } catch (error) {
@@ -96,10 +94,9 @@ export function useFilesAndDlqController(
   const fetchWebhookDeliveries = useCallback(async () => {
     const isLatest = deliveriesReads.begin();
     try {
-      const res = await fetch('/api/webhooks/deliveries?limit=50');
-      const data: unknown = await res.json().catch(() => null);
+      const { ok, data } = await fetchJsonSafe('/api/webhooks/deliveries?limit=50');
       if (!isLatest()) return;
-      if (res.ok && data && typeof data === 'object' && 'deliveries' in data && Array.isArray(data.deliveries)) {
+      if (ok && data && typeof data === 'object' && 'deliveries' in data && Array.isArray(data.deliveries)) {
         setWebhookDeliveries(data.deliveries as WebhookDeliveryLogEntry[]);
       }
     } catch (error) {
@@ -159,9 +156,11 @@ export function useFilesAndDlqController(
     setDlqFeedback(null);
     onReportError(null);
     try {
-      const res = await fetch(`/api/webhooks/dlq/${id}/replay`, { method: 'POST' });
-      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      setDlqFeedback(res.ok && data?.success ? t('replaySucceeded') : readWording(data, res.status, t('replayFailed')));
+      const { ok, status, data } = await fetchJsonSafe<Record<string, unknown>>(
+        `/api/webhooks/dlq/${id}/replay`,
+        { method: 'POST' }
+      );
+      setDlqFeedback(ok && data?.success ? t('replaySucceeded') : readWording(data, status, t('replayFailed')));
       await fetchDlqEntries();
     } catch (error) {
       warnBrowserFailure('Sending a webhook again failed', error);
@@ -185,11 +184,10 @@ export function useFilesAndDlqController(
   const handleClearDlq = async () => {
     onReportError(null);
     try {
-      const res = await fetch('/api/webhooks/dlq', { method: 'DELETE' });
-      if (!res.ok) {
-        const data: unknown = await res.json().catch(() => null);
+      const { ok, status, data } = await fetchJsonSafe('/api/webhooks/dlq', { method: 'DELETE' });
+      if (!ok) {
         onReportError(
-          problemWording(data, res.status, t('clearDlq'))
+          problemWording(data, status, t('clearDlq'))
         );
         return;
       }
@@ -206,14 +204,12 @@ export function useFilesAndDlqController(
     setWebhookFeedback(null);
     onReportError(null);
     try {
-      const res = await fetch('/api/v1/webhooks', {
+      const { ok, status, data } = await fetchJsonSafe('/api/v1/webhooks', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        json: input,
       });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data || typeof data !== 'object' || !('webhook' in data) || !('secret' in data)) {
-        onReportError(problemWording(data, res.status, t('createWebhookSubscription')));
+      if (!ok || !data || typeof data !== 'object' || !('webhook' in data) || !('secret' in data)) {
+        onReportError(problemWording(data, status, t('createWebhookSubscription')));
         return false;
       }
       const record = data.webhook as PublicWebhookSubscriptionRecord;
@@ -235,14 +231,12 @@ export function useFilesAndDlqController(
     setWebhookFeedback(null);
     onReportError(null);
     try {
-      const res = await fetch(`/api/v1/webhooks/${encodeURIComponent(id)}`, {
+      const { ok, status, data } = await fetchJsonSafe(`/api/v1/webhooks/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
+        json: patch,
       });
-      if (!res.ok) {
-        const data: unknown = await res.json().catch(() => null);
-        onReportError(problemWording(data, res.status, t('updateWebhookSubscription')));
+      if (!ok) {
+        onReportError(problemWording(data, status, t('updateWebhookSubscription')));
         return;
       }
       await refreshWebhooks();
@@ -259,9 +253,11 @@ export function useFilesAndDlqController(
     setWebhookFeedback(null);
     onReportError(null);
     try {
-      const res = await fetch(`/api/v1/webhooks/${encodeURIComponent(id)}/test`, { method: 'POST' });
-      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      const delivered = Boolean(res.ok && data?.delivered);
+      const { ok, data } = await fetchJsonSafe<Record<string, unknown>>(
+        `/api/v1/webhooks/${encodeURIComponent(id)}/test`,
+        { method: 'POST' }
+      );
+      const delivered = Boolean(ok && data?.delivered);
       setWebhookFeedback(delivered ? t('testWebhookAccepted') : t('testWebhookFailed'));
       await refreshWebhooks();
     } catch (error) {
@@ -277,10 +273,11 @@ export function useFilesAndDlqController(
     setWebhookFeedback(null);
     onReportError(null);
     try {
-      const res = await fetch(`/api/v1/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok && res.status !== 404) {
-        const data: unknown = await res.json().catch(() => null);
-        onReportError(problemWording(data, res.status, t('deleteWebhookSubscription')));
+      const { ok, status, data } = await fetchJsonSafe(`/api/v1/webhooks/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!ok && status !== 404) {
+        onReportError(problemWording(data, status, t('deleteWebhookSubscription')));
         return;
       }
       await refreshWebhooks();

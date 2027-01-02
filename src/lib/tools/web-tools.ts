@@ -992,7 +992,7 @@ const WEB_TOOL_RUNNERS: Readonly<Record<ApiTool, WebToolRunner>> = {
     runSingleOutputTool(() => runFlattenPdfTool(first.buffer, base, access)),
   'verify-pdf-signature': async ({ first, signal }) => ({
     kind: 'json',
-    payload: (await runVerifyPdfSignatureTool(first.buffer, signal)) as unknown as Record<string, unknown>,
+    payload: { ...(await runVerifyPdfSignatureTool(first.buffer, signal)) },
   }),
   'crop-pdf': ({ first, base, options, access }) =>
     runSingleOutputTool(() => runCropPdfTool(first.buffer, base, options, access)),

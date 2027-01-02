@@ -61,11 +61,11 @@ export function DashboardHeader({
 
     let nextTab: DashboardTab | null = null;
     if (event.key === 'ArrowRight') {
-      nextTab = tabs[(currentIndex + 1) % tabs.length].id;
+      nextTab = tabs[(currentIndex + 1) % tabs.length]?.id ?? null;
     } else if (event.key === 'ArrowLeft') {
-      nextTab = tabs[(currentIndex - 1 + tabs.length) % tabs.length].id;
+      nextTab = tabs[(currentIndex - 1 + tabs.length) % tabs.length]?.id ?? null;
     } else if (event.key === 'Home') {
-      nextTab = tabs[0].id;
+      nextTab = tabs[0]?.id ?? null;
     } else if (event.key === 'End') {
       nextTab = tabs.at(-1)?.id ?? null;
     }

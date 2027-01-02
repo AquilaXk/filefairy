@@ -3,6 +3,7 @@ import {
   Headers as UndiciHeaders,
   type Dispatcher,
   type RequestInit as UndiciRequestInit,
+  type Response as UndiciResponse,
 } from 'undici';
 import { createSsrfSafeAgent, validateUrlForSsrf } from './ssrf';
 
@@ -71,6 +72,14 @@ export async function assertPublicOutboundUrl(input: string): Promise<void> {
 }
 
 /**
+ * Adapts an undici `Response` to the standard Fetch `Response` type.
+ * Boundary cast: undici implements the WHATWG Fetch Response surface at runtime but uses a distinct nominal type from lib.dom.
+ */
+export function undiciResponseToWeb(response: UndiciResponse): Response {
+  return response as unknown as Response;
+}
+
+/**
  * Fetches a user-supplied URL without reaching internal networks. Every hop is validated before
  * it is requested and pinned again at connect time. GET and HEAD follow at most
  * `maxRedirects` redirects; any other method fails on a redirect instead of resending its body.
@@ -96,13 +105,15 @@ export async function safeFetch(
 
   for (let redirects = 0; ; redirects++) {
     await assertPublicHttpUrl(current);
-    const response = (await undiciFetch(current, {
-      ...init,
-      method,
-      headers,
-      dispatcher,
-      redirect: 'manual',
-    })) as unknown as Response;
+    const response = undiciResponseToWeb(
+      await undiciFetch(current, {
+        ...init,
+        method,
+        headers,
+        dispatcher,
+        redirect: 'manual',
+      })
+    );
     if (response.status < REDIRECT_MIN_STATUS || response.status > REDIRECT_MAX_STATUS) {
       return response;
     }

@@ -111,8 +111,11 @@ export async function popplerTextPages(options: WorkerEngineOptions, pageCount: 
   if (selection === undefined) return EVERY_PAGE;
   const selected = resolvePageIntervals(selection.page, selection.pages, await pageCount(), pageOutOfBounds);
   if (selected === undefined) return EVERY_PAGE;
-  const first = selected[0].start;
-  const last = selected[selected.length - 1].end;
+  const firstInterval = selected[0];
+  const lastInterval = selected[selected.length - 1];
+  if (!firstInterval || !lastInterval) return EVERY_PAGE;
+  const first = firstInterval.start;
+  const last = lastInterval.end;
   return {
     args: ['-f', String(first), '-l', String(last)],
     keepSelected: (outputPath) => {

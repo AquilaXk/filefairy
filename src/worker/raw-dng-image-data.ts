@@ -121,7 +121,7 @@ const READ_TAGS: ReadonlySet<number> = new Set(Object.values(TAG));
 const TYPE = { short: 3, long: 4, rational: 5, sshort: 8, slong: 9, srational: 10, float: 11, double: 12 } as const;
 /** Bytes per value of each type as LibRaw counts them; a type above 18 counts as type 0. */
 const UNIT_BYTES = [1, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4, 2, 8, 8, 8, 8];
-const unitBytes = (type: number): number => UNIT_BYTES[type] ?? UNIT_BYTES[0];
+const unitBytes = (type: number): number => UNIT_BYTES[type] ?? 1;
 
 type Real = (bytes: Buffer, little: boolean) => number;
 const signed16: Real = (bytes, little) => (little ? bytes.readInt16LE(0) : bytes.readInt16BE(0));
@@ -137,7 +137,7 @@ const REALS: ReadonlyMap<number, [number, Real]> = new Map<number, [number, Real
   [TYPE.float, [4, (bytes, little) => (little ? bytes.readFloatLE(0) : bytes.readFloatBE(0))]],
   [TYPE.double, [8, (bytes, little) => (little ? bytes.readDoubleLE(0) : bytes.readDoubleBE(0))]],
 ]);
-const BYTE_REAL: [number, Real] = [1, (bytes) => bytes[0]];
+const BYTE_REAL: [number, Real] = [1, (bytes) => bytes[0] ?? 0];
 /** Strip and tile arrays: SHORT or LONG. */
 const ARRAY_VALUE_BYTES: ReadonlyMap<number, number> = new Map([[TYPE.short, 2], [TYPE.long, 4]]);
 
@@ -237,7 +237,7 @@ function reals(reader: TiffReader, entry: Entry, count: number): number[] {
   return Array.from({ length: count }, (_, index) => real(reader.readPadded(entry.at + index * bytes, bytes), reader.little));
 }
 
-const firstInt = (reader: TiffReader, entry: Entry | undefined): number => (entry === undefined ? 0 : ints(reader, entry, 1)[0]);
+const firstInt = (reader: TiffReader, entry: Entry | undefined): number => (entry === undefined ? 0 : (ints(reader, entry, 1)[0] ?? 0));
 
 /** The entries of the tags read from the directory at `at`, in file order, and its next offset; null when LibRaw reads none from it. */
 function readEntries(reader: TiffReader, at: number): { entries: Array<[number, Entry]>; next: number } | null {
@@ -261,7 +261,7 @@ function readEntries(reader: TiffReader, at: number): { entries: Array<[number, 
 /** LibRaw's pixel aspect from a DefaultScale entry, or null when it ignores the entry. */
 function pixelAspectOf(reader: TiffReader, entry: Entry): number | null {
   const [horizontal, vertical] = reals(reader, entry, 2).map(Math.fround);
-  if (!(horizontal > MIN_SCALE && vertical > MIN_SCALE)) return null;
+  if (horizontal === undefined || vertical === undefined || !(horizontal > MIN_SCALE && vertical > MIN_SCALE)) return null;
   const aspect = Math.fround(horizontal / vertical);
   return aspect > SQUARE_BELOW && aspect < SQUARE_ABOVE ? 1 : aspect;
 }
@@ -414,7 +414,7 @@ function isRawImage(reader: TiffReader, directory: Directory): boolean {
   const photometric = entries.get(TAG.photometric);
   const photometricValue = photometric === undefined ? 0 : get2(reader, photometric.at);
   return width >= 1 && width <= MAX_SIDE && height >= 1 && height <= MAX_SIDE
-    && (kind === undefined ? 0 : Math.trunc(reals(reader, kind, 1)[0])) === 0
+    && (kind === undefined ? 0 : Math.trunc(reals(reader, kind, 1)[0] ?? 0)) === 0
     && (photometricValue === PHOTOMETRIC_CFA || photometricValue === PHOTOMETRIC_LINEAR_RAW);
 }
 
@@ -427,6 +427,7 @@ function rawSize(reader: TiffReader, raw: Directory): ImageSize | null {
   const area = raw.entries.get(TAG.activeArea);
   if (area === undefined) return { width: raw.width, height: raw.height };
   const [top, left, bottom, right] = ints(reader, area, 4);
+  if (top === undefined || left === undefined || bottom === undefined || right === undefined) return null;
   const [height, width] = [bottom - top, right - left];
   if (height < 0 || height > MAX_SIDE || width < 0 || width > MAX_SIDE) return null;
   return { width: width || raw.width, height: height || raw.height };
@@ -436,7 +437,7 @@ function rawSize(reader: TiffReader, raw: Directory): ImageSize | null {
 function turned(reader: TiffReader, directories: Directory[]): boolean {
   for (const { entries } of directories) {
     const orientation = entries.get(TAG.orientation);
-    const flip = orientation === undefined ? 0 : FLIP_OF_ORIENTATION[get2(reader, orientation.at) & 7];
+    const flip = orientation === undefined ? 0 : (FLIP_OF_ORIENTATION[get2(reader, orientation.at) & 7] ?? 0);
     if (flip !== 0) return (flip & FLIP_TURNS) !== 0;
   }
   return false;
@@ -475,7 +476,7 @@ function imageData(reader: TiffReader, raw: Directory): DngRawImageData {
     const starts = arrayValues(reader, offsets, first, length);
     const sizes = arrayValues(reader, counts, first, length);
     if (sizes.includes(0)) return 'unreadable-layout';
-    if (sizes.some((size, index) => starts[index] + size > reader.size)) return 'outside-file';
+    if (sizes.some((size, index) => (starts[index] ?? 0) + size > reader.size)) return 'outside-file';
   }
   return 'whole';
 }
@@ -588,7 +589,9 @@ export function assertRawSensorPixels(filePath: string): void {
       const area = directory.entries.get(TAG.activeArea);
       if (area !== undefined) {
         const [top, left, bottom, right] = ints(reader, area, 4);
-        checkSize((right - left) || directory.width, (bottom - top) || directory.height);
+        if (top !== undefined && left !== undefined && bottom !== undefined && right !== undefined) {
+          checkSize((right - left) || directory.width, (bottom - top) || directory.height);
+        }
       }
     }
   } finally {

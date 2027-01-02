@@ -245,10 +245,11 @@ class OnnxLayoutHelper {
   private setStreamRef(keepAlive: boolean): void {
     if (keepAlive) this.process.ref();
     else this.process.unref();
-    for (const stream of [this.process.stdout, this.process.stdin, this.process.stderr]) {
-      const handle = stream as unknown as { ref?: () => void; unref?: () => void } | null;
-      if (keepAlive) handle?.ref?.();
-      else handle?.unref?.();
+    for (const stream of [this.process.stdout, this.process.stdin, this.process.stderr] as readonly unknown[]) {
+      if (typeof stream !== 'object' || stream === null) continue;
+      const handle = stream as { ref?: () => void; unref?: () => void };
+      if (keepAlive) handle.ref?.();
+      else handle.unref?.();
     }
   }
 
