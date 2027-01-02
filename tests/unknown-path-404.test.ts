@@ -70,7 +70,7 @@ const NO_PAGE: Record<string, readonly string[]> = {
   'a word that names a category the registry does not have': ['word-converter', 'excel-converter', 'powerpoint-converter', 'photo-converter', 'picture-converter', 'music-converter'],
   'the OCR page under a name other than its own': ['ocr', 'ocr-pdf', 'pdf-to-ocr', 'ocr-to-pdf'],
   'a utility page of a format its operation does not run': [
-    'merge-xyz', 'merge-docx', 'merge-jpg', 'merge-txt', 'compress-gif', 'compress-docx', 'compress-xyz', 'compress-webp', 'merge-', 'compress-',
+    'merge-xyz', 'merge-docx', 'merge-jpg', 'merge-txt', 'compress-bmp', 'compress-docx', 'compress-xyz', 'compress-tiff', 'merge-', 'compress-',
   ],
   'the unit converter, which the site no longer has': ['unit-converter', 'lbs-to-kg', 'kg-to-lbs', 'feet-to-meters', 'meters-to-feet'],
   'a name that lowercases to a page name only by Unicode rules (the Kelvin sign is the capital of k)': ['lbs-to-\u212Ag', '\u212Ag-to-lbs', 'm\u212Av-to-mp4', 'm\u212Av-converter'],

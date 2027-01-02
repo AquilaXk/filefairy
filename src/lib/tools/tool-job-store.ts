@@ -1,7 +1,7 @@
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { isAnonymousUserId } from '@/lib/auth/anonymous-identity';
 import { isClusterRedis } from '@/lib/redis/cluster-ops';
-import type { WebTool } from './tool-names';
+import type { ApiTool } from './tool-names';
 
 export interface StoredToolEntry {
   name: string;
@@ -13,12 +13,13 @@ export interface StoredToolEntry {
 
 export type StoredToolJobResult =
   | { kind: 'file'; file: { name: string; size: number; url: string; key?: string } }
-  | { kind: 'entries'; entries: StoredToolEntry[] };
+  | { kind: 'entries'; entries: StoredToolEntry[] }
+  | { kind: 'json'; payload: Record<string, unknown> };
 
 export interface ToolJobState {
   id: string;
   userId: string;
-  tool: WebTool;
+  tool: ApiTool;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   progress: number;
   inputKeys?: string[];

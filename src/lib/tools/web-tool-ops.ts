@@ -1206,3 +1206,21 @@ export function extractPrefillMetadataFields(report: MetadataReport): Record<str
   }
   return fields;
 }
+
+export {
+  archiveCreateOptionsOf,
+  archiveExtractOptionsOf,
+  cropPdfOptionsOf,
+  nupPdfOptionsOf,
+  pageNumbersOptionsOf,
+  runArchiveCreateTool,
+  runArchiveExtractTool,
+  runCropPdfTool,
+  runFlattenPdfTool,
+  runLinearizePdfTool,
+  runNupPdfTool,
+  runPageNumbersTool,
+  runRepairPdfTool,
+  runVerifyPdfSignatureTool,
+  WEB_TOOL_ARCHIVE_CREATE_FORMATS,
+} from './web-tool-pdf-archive-ops';

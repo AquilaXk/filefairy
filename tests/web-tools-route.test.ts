@@ -710,7 +710,7 @@ describe('the options of a run', () => {
   it('copies only the keys of the tool: an engine control or a key of another tool never reaches an engine', () => {
     expect(parseToolOptions('rotate', JSON.stringify({ rotate: { rotation: 90, pages: '1', password: 'x', timeoutMs: 1 }, split: { ranges: '1' }, format: '7z', signal: 1 }))).toEqual({ rotate: { rotation: 90, pages: '1' } });
     expect(parseToolOptions('split', JSON.stringify({ split: { ranges: '1-2', password: 'x' }, rotate: { rotation: 90 } }))).toEqual({ split: { ranges: '1-2', everyNPages: undefined } });
-    expect(parseToolOptions('archive-create', JSON.stringify({ format: '7z', password: 'x', collisionPolicy: 'overwrite' }))).toEqual({ format: '7z' });
+    expect(parseToolOptions('archive-create', JSON.stringify({ format: '7z', password: 'x', collisionPolicy: 'overwrite', rotate: { rotation: 90 } }))).toEqual({ format: '7z', password: 'x' });
     expect(parseToolOptions('merge', JSON.stringify({ passwords: ['x'], confirmEditRights: true }))).toEqual({});
   });
 

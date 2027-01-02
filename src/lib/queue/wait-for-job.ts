@@ -48,7 +48,7 @@ import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from '
 import { DATA_URI_MAX_BYTES } from '../api/file-size-limit';
 import { stagedInputKey, userConversionPrefix } from '../storage/key-namespace';
 import { toolResultStorageKeys, type StoredToolEntry, type StoredToolJobResult } from '../tools/tool-job-store';
-import type { WebTool } from '../tools/tool-names';
+import type { ApiTool } from '../tools/tool-names';
 import { pollWatchedSource } from '../watched-sources';
 import {
   runWebTool,
@@ -69,7 +69,7 @@ import {
  */
 
 /** Resolves the format family used to select a resource-class queue for a web tool run. */
-export function webToolResourceFormat(tool: WebTool, firstFilename?: string): string {
+export function webToolResourceFormat(tool: ApiTool, firstFilename?: string): string {
   const ext = extractFormatFromFilename(firstFilename);
   const def = ext ? getFormatByExtension(ext) : undefined;
   if (tool === 'archive-create') return 'zip';
@@ -626,7 +626,7 @@ export type SyncWebToolResult =
   | { kind: 'stored-entries'; entries: StoredToolEntry[] };
 
 export async function dispatchSyncWebTool(params: {
-  tool: WebTool;
+  tool: ApiTool;
   files: WebToolFile[];
   options: WebToolOptions;
   userId: string;
@@ -722,6 +722,12 @@ export async function dispatchSyncWebTool(params: {
       } finally {
         await stored.release?.().catch(() => undefined);
       }
+    }
+    if (toolResult.kind === 'json') {
+      if (params.signal?.aborted) {
+        throw params.signal.reason ?? new Error('The operation was aborted.');
+      }
+      return { kind: 'json', payload: toolResult.payload };
     }
     if (params.signal?.aborted) {
       resultKeysToErase = toolResult.entries.map((entry) => entry.key);

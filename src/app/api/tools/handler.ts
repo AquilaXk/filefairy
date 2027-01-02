@@ -30,7 +30,7 @@ import {
   parseToolOptions,
   readWatermarkImageAttachment,
   WebToolRefusal,
-  type WebTool,
+  type ApiTool,
   type WebToolFile,
 } from '@/lib/tools/web-tools';
 
@@ -55,6 +55,11 @@ async function answerOf(output: SyncWebToolResult, caller: User): Promise<{ resp
         retainedKeys: entries.map((entry) => entry.key),
       };
     }
+    case 'json':
+      return {
+        response: NextResponse.json(output.payload),
+        retainedKeys: [],
+      };
     case 'file':
       return {
         response: new NextResponse(new Uint8Array(output.buffer), {
@@ -101,7 +106,7 @@ function toolErrorResponse(error: unknown, instanceUri: string): NextResponse {
 }
 
 /** Runs the tool of a request whose unit is reserved; the unit is charged once, and only when the run succeeded. */
-async function runTool(req: NextRequest, caller: User, tool: WebTool, unit: ReservedUnit, instanceUri: string, trace: ConversionTrace): Promise<NextResponse> {
+async function runTool(req: NextRequest, caller: User, tool: ApiTool, unit: ReservedUnit, instanceUri: string, trace: ConversionTrace): Promise<NextResponse> {
   let releaseSlot: (() => void) | undefined;
   // The run that is still going when the answer is sent (a deadline, a disconnect): the slot stays held until it settles.
   let running: Promise<unknown> = Promise.resolve();
@@ -172,7 +177,7 @@ async function runTool(req: NextRequest, caller: User, tool: WebTool, unit: Rese
 }
 
 /** The POST handler of the route of `tool` (`/api/tools/<tool>`), for the route file of that tool. */
-export function toolPost(tool: WebTool) {
+export function toolPost(tool: ApiTool) {
   return withinSingleRequest(admittingNewFiles(async function POST(req: NextRequest) {
     const instanceUri = req.nextUrl?.pathname || `/api/tools/${tool}`;
     return loggingOutcomes('tools', async (request, trace) => {

@@ -140,10 +140,10 @@ describe('metadata.write expanded formats (WebP, TIFF, MP4, MP3)', () => {
       expect((report.EXIF as Record<string, unknown>).Make).toBeUndefined();
       expect(report.XMP).toMatchObject({ Title: 'Badge' });
 
-      // Existing XMP packet must not be silently overwritten
-      await expect(writeMetadata(step1.buffer, 'badge.webp', { 'XMP:Description': 'Overwrite' })).rejects.toBeInstanceOf(
-        MetadataWriteUnsupportedError
-      );
+      // Existing XMP packet is merged rather than overwritten
+      const step3 = await writeMetadata(step1.buffer, 'badge.webp', { 'XMP:Description': 'Merged Description' });
+      const report3 = await readMetadata(step3.buffer, 'badge.webp');
+      expect(report3.XMP).toMatchObject({ Title: 'Badge', Description: 'Merged Description' });
     });
 
     it('fails closed on corrupted or non-WebP containers', async () => {
@@ -205,10 +205,10 @@ describe('metadata.write expanded formats (WebP, TIFF, MP4, MP3)', () => {
       expect((report2.EXIF as Record<string, unknown>).Artist).toBeUndefined();
       expect(report2.EXIF).toMatchObject({ Copyright: '2026 Archive' });
 
-      // Existing XMP refusal
-      await expect(writeMetadata(written.buffer, 'scan.tif', { 'XMP:Description': 'Overwrite' })).rejects.toBeInstanceOf(
-        MetadataWriteUnsupportedError
-      );
+      // Existing XMP packet merges without losing earlier XMP properties
+      const mergedTiff = await writeMetadata(written.buffer, 'scan.tif', { 'XMP:Description': 'Merged Scan' });
+      const report3 = await readMetadata(mergedTiff.buffer, 'scan.tif');
+      expect(report3.XMP).toMatchObject({ Title: 'Archival Plate', Subject: ['archival', 'plate'], Description: 'Merged Scan' });
     });
 
     it('rejects malformed or EXIF-only TIFF headers without image dimensions fail-closed', async () => {

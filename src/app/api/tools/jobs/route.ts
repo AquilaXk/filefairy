@@ -38,7 +38,12 @@ import { readObjectHeader } from '@/lib/storage/object-header';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
 import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from '@/lib/queue/worker-presence';
 import { publicErrorFailureMessage, typedFailureProblem } from '@/lib/api/typed-failure-response';
-import { isWatermarkTool, MAX_TOOL_FILES, WEB_TOOLS, type WebTool } from '@/lib/tools/tool-names';
+import {
+  ALL_API_TOOLS,
+  isWatermarkTool,
+  MAX_TOOL_FILES,
+  type ApiTool,
+} from '@/lib/tools/tool-names';
 import { loadQueuedToolFiles, storeQueuedToolOutput } from '@/lib/tools/queued-tool-runner';
 import {
   attachToolJobInputs,
@@ -79,7 +84,7 @@ interface StoredInputFileRef {
 }
 
 interface ParsedToolJobInputs {
-  toolName: WebTool;
+  toolName: ApiTool;
   rawOptions: string | undefined;
   attachments?: ToolOptionAttachments;
   totalBytes: number;
@@ -100,8 +105,8 @@ async function parseMultipartJobInputs(
   if (body.malformed) return codedRefusal(400, 'multipart_required', 'Invalid multipart request.');
 
   const rawTool = formText(body.form, 'tool') || 'merge';
-  const toolName = rawTool as WebTool;
-  if (!WEB_TOOLS.includes(toolName)) {
+  const toolName = rawTool as ApiTool;
+  if (!(ALL_API_TOOLS as readonly string[]).includes(toolName)) {
     return codedRefusal(400, 'unsupported_tool', `Unsupported tool: "${rawTool}".`);
   }
 
@@ -149,8 +154,8 @@ async function parseJsonJobInputs(
   }
 
   const rawTool = typeof payload.tool === 'string' && payload.tool ? payload.tool : 'merge';
-  const toolName = rawTool as WebTool;
-  if (!WEB_TOOLS.includes(toolName)) {
+  const toolName = rawTool as ApiTool;
+  if (!(ALL_API_TOOLS as readonly string[]).includes(toolName)) {
     return codedRefusal(400, 'unsupported_tool', `Unsupported tool: "${rawTool}".`);
   }
   const bodyBytes = Buffer.byteLength(read.text, 'utf8');

@@ -7,7 +7,7 @@ import { editExif, editTiffMetadata, ExifFormatError, ExifValueError, readTiffXm
 import { ImageContainerError, readEmbeddedBlocks, withEmbeddedBlocks } from './image-blocks';
 import { MetadataFieldError, MetadataWriteUnsupportedError } from './errors';
 import { writeMediaMetadata } from './media';
-import { buildXmp, WRITABLE_XMP_FIELDS } from './xmp';
+import { buildXmp, mergeXmpPacket, WRITABLE_XMP_FIELDS, XmpFormatError } from './xmp';
 import { createLogger } from '../../logger';
 
 const log = createLogger('jobs/metadata/write');
@@ -139,7 +139,7 @@ function parseImageEdits(edits: MetadataEdits): {
 function wrapImageMetadataError(error: unknown): never {
   if (error instanceof ExifValueError) throw new MetadataFieldError(error.message);
   if (error instanceof RangeError) throw new MetadataFieldError(error.message);
-  if (error instanceof ExifFormatError || error instanceof ImageContainerError) {
+  if (error instanceof ExifFormatError || error instanceof ImageContainerError || error instanceof XmpFormatError) {
     throw new MetadataWriteUnsupportedError(`${error.message} Its metadata is not changed.`);
   }
   throw error;
@@ -153,10 +153,7 @@ function writeImage(buf: Buffer, container: 'jpeg' | 'png' | 'webp', edits: Meta
     const blocks: Partial<{ exif: Buffer; xmp: Buffer }> = {};
     if (Object.keys(exifEdits).length > 0) blocks.exif = editExif(existing.exif, exifEdits as ExifEdits);
     if (Object.keys(xmpFields).length > 0) {
-      if (existing.xmp !== null) {
-        throw new MetadataWriteUnsupportedError('The picture already carries an XMP packet; writing XMP into it would drop properties the packet holds beyond the ones set. Write EXIF fields, or use a file without XMP.');
-      }
-      const packet = buildXmp(xmpFields);
+      const packet = existing.xmp !== null ? mergeXmpPacket(existing.xmp, xmpFields) : buildXmp(xmpFields);
       if (packet !== null) blocks.xmp = packet;
     }
     return withEmbeddedBlocks(buf, container, blocks);
@@ -172,10 +169,7 @@ function writeTiff(buf: Buffer, edits: MetadataEdits): Buffer {
     const existingXmp = readTiffXmp(buf);
     let packet: Buffer | undefined;
     if (Object.keys(xmpFields).length > 0) {
-      if (existingXmp !== null) {
-        throw new MetadataWriteUnsupportedError('The picture already carries an XMP packet; writing XMP into it would drop properties the packet holds beyond the ones set. Write EXIF fields, or use a file without XMP.');
-      }
-      const built = buildXmp(xmpFields);
+      const built = existingXmp !== null ? mergeXmpPacket(existingXmp, xmpFields) : buildXmp(xmpFields);
       if (built !== null) packet = built;
     }
     return editTiffMetadata(buf, exifEdits as ExifEdits, packet);

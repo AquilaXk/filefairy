@@ -125,6 +125,9 @@ function toClientToolResult(stored: StoredToolJobResult): ToolResult {
   if (stored.kind === 'file') {
     return { kind: 'file', file: stored.file };
   }
+  if (stored.kind === 'json') {
+    return { kind: 'entries', entries: [] };
+  }
   return {
     kind: 'entries',
     entries: stored.entries.map((entry) => ({

@@ -22,8 +22,8 @@ import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
  * job is enqueued, and the executor refuses the node too if validation was bypassed.
  */
 const ARTIFACT_TTL_MS = 60 * 60 * 1000;
-const WEBP_HEADER = Buffer.from('RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x00', 'latin1');
-const GIF_HEADER = Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1');
+const BMP_HEADER = Buffer.from('BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00', 'latin1');
+const ICO_HEADER = Buffer.from([0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00]);
 
 function nodeJob(
   inputArtifacts: string[],
@@ -99,8 +99,8 @@ describe('optimize fails closed for formats without an optimiser', () => {
   }
 
   it.each([
-    ['webp', 'pic.webp', WEBP_HEADER, 'image/webp'],
-    ['gif', 'pic.gif', GIF_HEADER, 'image/gif'],
+    ['bmp', 'pic.bmp', BMP_HEADER, 'image/bmp'],
+    ['ico', 'pic.ico', ICO_HEADER, 'image/x-icon'],
   ])('answers a 422 problem for %s at submission and enqueues nothing', async (format, filename, bytes, mime) => {
     const { res, json, quotaUnchanged } = await submitOptimize(filename, bytes, mime);
 
@@ -119,8 +119,8 @@ describe('optimize fails closed for formats without an optimiser', () => {
   });
 
   it('refuses the node in the executor when validation is bypassed and stores no output', async () => {
-    const artifactPath = 'intermediate/g_opt_bypass/src.webp';
-    await s3Storage.saveObject(artifactPath, WEBP_HEADER, 'image/webp', 'src.webp', ARTIFACT_TTL_MS);
+    const artifactPath = 'intermediate/g_opt_bypass/src.bmp';
+    await s3Storage.saveObject(artifactPath, BMP_HEADER, 'image/bmp', 'src.bmp', ARTIFACT_TTL_MS);
     const job = nodeJob([artifactPath]);
 
     const error = await processGraphNodeJob(job, undefined, s3Storage).then(
@@ -129,15 +129,15 @@ describe('optimize fails closed for formats without an optimiser', () => {
     );
 
     expect(error).toBeInstanceOf(UnsupportedOptionError);
-    expect((error as Error).message).toContain('optimize is not available for webp');
+    expect((error as Error).message).toContain('optimize is not available for bmp');
     expect((error as Error).message).toContain(`Supported formats: ${OPTIMIZABLE_FORMATS.join(', ')}.`);
     const stored = await s3Storage.getObject(artifactPath);
-    expect(createHash('sha256').update(stored!.buffer).digest('hex')).toBe(createHash('sha256').update(WEBP_HEADER).digest('hex'));
-    expect(await s3Storage.getObject(nodeOutputKey('intermediate', job.data.graphId as string, 'n1', 0, 'src.webp'))).toBeUndefined();
+    expect(createHash('sha256').update(stored!.buffer).digest('hex')).toBe(createHash('sha256').update(BMP_HEADER).digest('hex'));
+    expect(await s3Storage.getObject(nodeOutputKey('intermediate', job.data.graphId as string, 'n1', 0, 'src.bmp'))).toBeUndefined();
   });
 
   it('registers exactly the formats validation accepts', () => {
-    expect([...OPTIMIZERS.keys()]).toEqual(['pdf', 'png', 'jpg', 'jpeg']);
+    expect([...OPTIMIZERS.keys()]).toEqual(['pdf', 'png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg']);
     expect([...OPTIMIZERS.keys()]).toEqual([...OPTIMIZABLE_FORMATS]);
   });
 

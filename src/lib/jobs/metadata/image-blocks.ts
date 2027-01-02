@@ -34,6 +34,7 @@ const PNG_CHUNK_OVERHEAD = 12;
 const MAX_PNG_CHUNKS = 8192;
 const PNG_EXIF = 'eXIf';
 const PNG_TEXT = 'iTXt';
+const PNG_ZTXT = 'zTXt';
 const PNG_DATA = 'IDAT';
 const PNG_END = 'IEND';
 const PNG_HEADER = 'IHDR';
@@ -148,6 +149,20 @@ function xmpOfItxt(data: Buffer): string | null {
   }
 }
 
+/** The zTXt text of the XMP packet: keyword, a 0, compression method (0 = deflate), then zlib-compressed text. */
+function xmpOfZtxt(data: Buffer): string | null {
+  const keywordEnd = data.indexOf(0);
+  if (keywordEnd < 0 || data.toString('latin1', 0, keywordEnd) !== PNG_XMP_KEYWORD) return null;
+  if (keywordEnd + 2 > data.length || data[keywordEnd + 1] !== 0) {
+    throw new ImageContainerError('The XMP packet of the PNG is damaged.');
+  }
+  try {
+    return zlib.inflateSync(data.subarray(keywordEnd + 2), { maxOutputLength: 1024 * 1024 }).toString('utf8');
+  } catch {
+    throw new ImageContainerError('The XMP packet of the PNG is damaged.');
+  }
+}
+
 /** The blocks of a JPEG, PNG, or WebP file; null for a block it has not. */
 export function readEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png' | 'webp'): EmbeddedBlocks {
   if (container === 'jpeg') {
@@ -172,13 +187,17 @@ export function readEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png' | 'we
   return { exif: found.exif ? tiffBlockOf(found.exif.data) : null, xmp: found.xmp?.text ?? null };
 }
 
-/** The eXIf chunk and the XMP iTXt chunk of a PNG, wherever they stand in it (before the picture data or after it). Reader and writer both take them from here. */
+/** The eXIf chunk and the XMP iTXt/zTXt chunk of a PNG, wherever they stand in it (before the picture data or after it). Reader and writer both take them from here. */
 function pngBlocksOf(chunks: readonly PngChunk[]): { exif?: PngChunk; xmp?: PngChunk & { text: string } } {
   const exif = chunks.find((chunk) => chunk.type === PNG_EXIF);
   for (const chunk of chunks) {
-    if (chunk.type !== PNG_TEXT) continue;
-    const text = xmpOfItxt(chunk.data);
-    if (text !== null) return { exif, xmp: { ...chunk, text } };
+    if (chunk.type === PNG_TEXT) {
+      const text = xmpOfItxt(chunk.data);
+      if (text !== null) return { exif, xmp: { ...chunk, text } };
+    } else if (chunk.type === PNG_ZTXT) {
+      const text = xmpOfZtxt(chunk.data);
+      if (text !== null) return { exif, xmp: { ...chunk, text } };
+    }
   }
   return { exif };
 }

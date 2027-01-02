@@ -7,4 +7,15 @@ export { splitPdfPages, extractPdfPages, deletePdfPages, reorderPdfPages, rotate
 export { compressPdf, PDF_OPTIMIZE_PROFILES, DEFAULT_PDF_OPTIMIZE_PROFILE, type PdfCompressResult } from './compress';
 export { signPdf, validatePdfSignOptions, getOpensslBinaryPath, type PdfSignRun } from './sign';
 export { redactPdf, validatePdfRedactOptions, type PdfRedactRun } from './redact';
+export { stampPdfPageNumbers, PDF_PAGE_NUMBER_POSITIONS, type PdfPageNumberOptions, type PdfPageNumberPosition } from './page-numbers';
+export { repairPdf, linearizePdf } from './repair-linearize';
+export { flattenPdf } from './flatten';
+export {
+  verifyPdfSignatures,
+  type PdfSignatureVerificationEntry,
+  type PdfSignatureVerificationReport,
+  type VerifyPdfSignaturesRun,
+} from './verify-signature';
+export { cropPdf, type PdfCropOptions } from './crop';
+export { imposeNupPdf, type PdfNupCount, type PdfNupOptions, type PdfNupOrientation, type PdfNupPageSize } from './nup';
 export { pickPdfOpOptions } from './utils';

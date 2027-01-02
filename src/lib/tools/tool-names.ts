@@ -1,4 +1,7 @@
 import type { PdfRedactOptions, PdfSignOptions } from '../pdf-postprocess-types';
+import type { PdfCropOptions } from '../conversions/pdf-postprocess/crop';
+import type { PdfNupOptions } from '../conversions/pdf-postprocess/nup';
+import type { PdfPageNumberOptions } from '../conversions/pdf-postprocess/page-numbers';
 
 // No imports beyond type-only declarations: OpenAPI, routes, and client components read these constants cleanly.
 
@@ -35,8 +38,23 @@ export const WEB_TOOLS = [
 ] as const;
 export type WebTool = (typeof WEB_TOOLS)[number];
 
+/** Backend PDF operations exposed at `/api/tools/<tool>` without dedicated storefront pages. */
+export const BACKEND_PDF_TOOLS = [
+  'page-numbers',
+  'repair-pdf',
+  'linearize-pdf',
+  'flatten-pdf',
+  'verify-pdf-signature',
+  'crop-pdf',
+  'nup-pdf',
+] as const;
+export type BackendPdfTool = (typeof BACKEND_PDF_TOOLS)[number];
+
+export const ALL_API_TOOLS = [...WEB_TOOLS, ...BACKEND_PDF_TOOLS] as const;
+export type ApiTool = WebTool | BackendPdfTool;
+
 /** True for the PDF, image, and video watermark web tools that share watermark options and image attachments. */
-export function isWatermarkTool(tool: WebTool): boolean {
+export function isWatermarkTool(tool: ApiTool): boolean {
   return tool === 'watermark' || tool === 'watermark-image' || tool === 'watermark-video';
 }
 
@@ -76,6 +94,10 @@ export type CropPosition =
 export interface WebToolOptions {
   /** Archive create: the format of the archive. */
   format?: string;
+  /** Archive create: compression level (1..9). */
+  compressionLevel?: number;
+  /** Archive extract: optional entry paths or glob patterns to selectively extract. */
+  entries?: string[];
   split?: { ranges?: string; everyNPages?: number };
   rotate?: {
     rotation?: 90 | 180 | 270;
@@ -150,6 +172,9 @@ export interface WebToolOptions {
   crop?: { width?: number; height?: number; left?: number; top?: number; position?: CropPosition };
   trim?: { start?: string | number; end?: string | number };
   extractAudio?: { format?: 'aac' | 'aiff' | 'flac' | 'm4a' | 'mp3' | 'ogg' | 'opus' | 'wav' | 'wma' };
+  pageNumbers?: PdfPageNumberOptions & { password?: string; confirmEditRights?: boolean };
+  cropPdf?: PdfCropOptions & { password?: string; confirmEditRights?: boolean };
+  nup?: PdfNupOptions & { password?: string; confirmEditRights?: boolean };
   password?: string;
   confirmEditRights?: boolean;
   pages?: string;

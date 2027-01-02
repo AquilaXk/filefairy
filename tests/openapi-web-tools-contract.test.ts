@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GET as getOpenApiSpec } from '../src/app/api/openapi.json/route';
-import { isWatermarkTool, WEB_TOOLS } from '../src/lib/tools/tool-names';
+import { BACKEND_PDF_TOOLS, isWatermarkTool, WEB_TOOLS } from '../src/lib/tools/tool-names';
 
 /** The OpenAPI document of the web tool routes (`/api/tools/<tool>`) against the tools the route runs. */
 
@@ -52,8 +52,24 @@ describe('the web tool routes in the OpenAPI document', () => {
       'application/x-7z-compressed',
       'application/x-bzip2',
       'application/x-tar',
+      'application/x-xz',
       'application/zip',
+      'application/zstd',
     ]);
+  });
+
+  it.each(BACKEND_PDF_TOOLS)('documents backend PDF route /api/tools/%s with internal contract and headers', async (tool) => {
+    const spec = (await (await getOpenApiSpec()).json()) as { paths: Record<string, { post?: Operation }> };
+    const operation = spec.paths[`/api/tools/${tool}`]?.post;
+    expect(operation, tool).toBeDefined();
+    expect(operation?.['x-internal']).toBe(true);
+    expect(operation?.security).toContainEqual({});
+    expect(Object.keys(operation?.responses ?? {}).sort()).toEqual([
+      '200', '400', '401', '411', '413', '415', '422', '429', '499', '500', '503', '504',
+    ]);
+    const headers = operation?.responses['200']?.headers;
+    expect(headers?.['X-Processing-Time-Ms']?.schema, tool).toEqual({ type: 'integer', minimum: 0 });
+    expect(headers?.['Idempotent-Replayed']?.schema, tool).toEqual({ type: 'string', enum: ['true'] });
   });
 
   it('names the offline quota store among the answers, as /api/convert does', async () => {

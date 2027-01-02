@@ -48,7 +48,13 @@ export type PdfEditOperation =
   | 'compress'
   | 'metadata'
   | 'sign'
-  | 'redact';
+  | 'redact'
+  | 'page-numbers'
+  | 'repair'
+  | 'linearize'
+  | 'flatten'
+  | 'crop'
+  | 'nup';
 
 /** Plain-language names of the rights qpdf reports, used in the message that tells the caller what is forbidden. */
 const RIGHT_LABELS: Readonly<Record<string, string>> = {
@@ -77,6 +83,12 @@ const OPERATION_VERBS: Readonly<Record<PdfEditOperation, string>> = {
   metadata: 'metadata change',
   sign: 'signing',
   redact: 'redaction',
+  'page-numbers': 'page numbering',
+  repair: 'repair',
+  linearize: 'linearization',
+  flatten: 'flattening',
+  crop: 'cropping',
+  nup: 'N-up imposition',
 };
 
 export interface PdfAccess {
@@ -92,6 +104,7 @@ export interface PdfAccess {
 function neededRights(operation: PdfEditOperation, capabilities: Readonly<Record<string, boolean>>): string[][] {
   switch (operation) {
     case 'watermark':
+    case 'page-numbers':
       return [['modifyother'], ['modifyannotations']];
     case 'merge':
     case 'split':
@@ -99,10 +112,15 @@ function neededRights(operation: PdfEditOperation, capabilities: Readonly<Record
     case 'delete':
     case 'reorder':
     case 'rotate':
+    case 'crop':
+    case 'nup':
       return [['modifyassembly', 'modifyother']];
     case 'compress':
     case 'metadata':
     case 'redact':
+    case 'repair':
+    case 'linearize':
+    case 'flatten':
       return [['modifyother']];
     case 'sign':
       return [['modifyother'], ['modifyforms']];

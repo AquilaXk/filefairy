@@ -5,6 +5,7 @@ import { OPTIMIZABLE_FORMATS, optimizeUnavailableMessage } from '../jobs/optimiz
 import { compressPdf, DEFAULT_PDF_OPTIMIZE_PROFILE, PDF_OPTIMIZE_PROFILES } from './pdf-postprocess/compress';
 import { assertEncodedImageWithinLimit } from './image-input-limits';
 import { optimisePng } from './png-optimise';
+import { optimizeSvgBuffer } from './svg-optimise';
 
 /** What the job lets one optimiser run use: its abort signal, and the time left to the job deadline. */
 export interface OptimizerRun {
@@ -27,6 +28,27 @@ const JPEG_QUALITY_BY_PROFILE: Readonly<Record<PdfOptimizeProfile, number>> = {
   print: 88,
   web: 80,
   max: 65,
+};
+
+const WEBP_QUALITY_BY_PROFILE: Readonly<Record<PdfOptimizeProfile, number>> = {
+  archive: 92,
+  print: 88,
+  web: 80,
+  max: 65,
+};
+
+const AVIF_QUALITY_BY_PROFILE: Readonly<Record<PdfOptimizeProfile, number>> = {
+  archive: 80,
+  print: 70,
+  web: 60,
+  max: 45,
+};
+
+const GIF_SETTINGS_BY_PROFILE: Readonly<Record<PdfOptimizeProfile, { colours: number; dither: number }>> = {
+  archive: { colours: 256, dither: 1.0 },
+  print: { colours: 256, dither: 0.8 },
+  web: { colours: 128, dither: 0.7 },
+  max: { colours: 64, dither: 0.5 },
 };
 
 const PNG_PALETTE_QUALITY_BY_PROFILE: Readonly<Partial<Record<PdfOptimizeProfile, number>>> = {
@@ -139,15 +161,120 @@ const optimizeJpeg: OptimizerFunction = async (buffer, options, run) => {
   }
 };
 
+/**
+ * WebP: sharp WebP optimization (`effort: 6`) with profile-selected quality (or explicit `options.quality`),
+ * preserving ICC profiles and animation frames (`animated: true`). Never grows the input.
+ */
+const optimizeWebp: OptimizerFunction = async (buffer, options, run) => {
+  run.signal.throwIfAborted();
+  const profile = resolveImageProfile(options);
+  const quality = resolveOptionalQuality(options) ?? WEBP_QUALITY_BY_PROFILE[profile];
+  await assertEncodedImageWithinLimit(buffer);
+  run.signal.throwIfAborted();
+
+  try {
+    let pipeline = sharp(buffer, { failOn: 'error', animated: true }).keepIccProfile();
+    if (profile === 'archive') {
+      pipeline = pipeline.keepExif();
+    } else {
+      pipeline = pipeline.rotate();
+    }
+    const candidate = await pipeline
+      .webp({ quality, effort: 6, smartSubsample: true })
+      .toBuffer();
+    return candidate.length > 0 && candidate.length < buffer.length
+      ? { buffer: candidate, optimized: true }
+      : { buffer, optimized: false };
+  } catch (err) {
+    if (run.signal.aborted) throw run.signal.reason ?? err;
+    throw new ConversionFailedError(`WebP optimization failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+};
+
+/**
+ * AVIF: sharp AVIF optimization with profile-selected quality (or explicit `options.quality`),
+ * preserving ICC profiles. Never grows the input.
+ */
+const optimizeAvif: OptimizerFunction = async (buffer, options, run) => {
+  run.signal.throwIfAborted();
+  const profile = resolveImageProfile(options);
+  const quality = resolveOptionalQuality(options) ?? AVIF_QUALITY_BY_PROFILE[profile];
+  await assertEncodedImageWithinLimit(buffer);
+  run.signal.throwIfAborted();
+
+  try {
+    let pipeline = sharp(buffer, { failOn: 'error' }).keepIccProfile();
+    if (profile === 'archive') {
+      pipeline = pipeline.keepExif();
+    } else {
+      pipeline = pipeline.rotate();
+    }
+    const candidate = await pipeline
+      .avif({ quality, effort: 5 })
+      .toBuffer();
+    return candidate.length > 0 && candidate.length < buffer.length
+      ? { buffer: candidate, optimized: true }
+      : { buffer, optimized: false };
+  } catch (err) {
+    if (run.signal.aborted) throw run.signal.reason ?? err;
+    throw new ConversionFailedError(`AVIF optimization failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+};
+
+/**
+ * GIF: animated or still GIF recompression via sharp/libvips (`effort: 10`) with profile-selected
+ * palette colours and dithering. Never grows the input.
+ */
+const optimizeGif: OptimizerFunction = async (buffer, options, run) => {
+  run.signal.throwIfAborted();
+  const profile = resolveImageProfile(options);
+  const explicitQuality = resolveOptionalQuality(options);
+  const preset = GIF_SETTINGS_BY_PROFILE[profile];
+  const colours =
+    explicitQuality !== undefined
+      ? Math.max(16, Math.min(256, Math.round((explicitQuality / 100) * 256)))
+      : preset.colours;
+  await assertEncodedImageWithinLimit(buffer);
+  run.signal.throwIfAborted();
+
+  try {
+    const candidate = await sharp(buffer, { failOn: 'error', animated: true })
+      .gif({ effort: 10, colours, dither: preset.dither })
+      .toBuffer();
+    return candidate.length > 0 && candidate.length < buffer.length
+      ? { buffer: candidate, optimized: true }
+      : { buffer, optimized: false };
+  } catch (err) {
+    if (run.signal.aborted) throw run.signal.reason ?? err;
+    throw new ConversionFailedError(`GIF optimization failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+};
+
+/**
+ * SVG: clean-room bounded lossless SVG optimizer stripping comments, metadata, editor namespaces,
+ * empty `<defs/>`, redundant whitespace, and excessive float precision outside protected tags.
+ */
+const optimizeSvg: OptimizerFunction = async (buffer, options, run) => {
+  run.signal.throwIfAborted();
+  resolveImageProfile(options);
+  resolveOptionalQuality(options);
+  return optimizeSvgBuffer(buffer, run.signal);
+};
+
 /** The optimiser of each format in `OPTIMIZABLE_FORMATS`, which graph validation consults at submission. */
 const OPTIMIZER_ENTRIES: ReadonlyArray<readonly [string, OptimizerFunction]> = [
   ['pdf', optimizePdf],
   ['png', optimizePng],
   ['jpg', optimizeJpeg],
   ['jpeg', optimizeJpeg],
+  ['webp', optimizeWebp],
+  ['avif', optimizeAvif],
+  ['gif', optimizeGif],
+  ['svg', optimizeSvg],
 ];
 
 export const OPTIMIZERS: OptimizerRegistry = new Map(OPTIMIZER_ENTRIES);
+export const DEFAULT_OPTIMIZERS: OptimizerRegistry = OPTIMIZERS;
 
 export function getOptimizer(format: string, registry: OptimizerRegistry = OPTIMIZERS): OptimizerFunction {
   const normalized = (format || '').trim().replace(/^\./, '').toLowerCase();

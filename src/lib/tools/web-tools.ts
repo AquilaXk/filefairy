@@ -1,8 +1,5 @@
 import path from 'node:path';
 import {
-  create7zArchiveAsync,
-  createTarArchive,
-  createZipArchive,
   reorderPdfPages,
   rotatePdfPages,
   splitPdfPages,
@@ -10,13 +7,9 @@ import {
 import { IMAGE_WATERMARK_FORMATS } from '../conversions/image-watermark';
 import { VIDEO_WATERMARK_FORMATS } from '../conversions/video-watermark';
 import { ARCHIVE_SECURITY_LIMITS } from '../conversions/archive';
-import { ARCHIVE_COMPRESSION_LEVEL_DEFAULT } from '../conversions/archive-compression-level';
-import { gzipInBlocks } from '../conversions/deflate-blocks';
-import { compressBzip2Async } from '../conversions/bzip2';
 import type { ArchiveExtractionLimits } from '../conversions/archive-extraction-safety';
 import { mergePdfBuffers } from '../jobs';
-import { ARCHIVE_CREATE_FORMATS, METADATA_WRITE_FORMATS } from '../jobs/graph-operations';
-import { extractGraphArchiveEntries } from '../queue/graph/node-executor';
+import { METADATA_WRITE_FORMATS } from '../jobs/graph-operations';
 import { sanitizeNodeOutputFilename } from '../queue/graph/node-jobs';
 import { SINGLE_REQUEST_FILE_MAX_BYTES } from '../plan-limits';
 import { getFormatByExtension } from '../registry';
@@ -31,35 +24,49 @@ import {
   MAX_TOOL_OPTIONS_CHARS,
   MAX_TOOL_OUTPUT_BYTES,
   MIN_MERGE_FILES,
-  type WebTool,
+  type ApiTool,
   type WebToolOptions,
 } from './tool-names';
 import {
+  archiveCreateOptionsOf,
+  archiveExtractOptionsOf,
   createThumbnailOptionsOf,
   cropImageOptionsOf,
+  cropPdfOptionsOf,
   editMetadataOptionsOf,
   EXTRACT_AUDIO_INPUT_EXTENSIONS,
   extractAudioOptionsOf,
   IMAGE_UTILITY_EXTENSIONS,
   MEDIA_PACKAGE_INPUT_EXTENSIONS,
   mediaPackageOptionsOf,
+  nupPdfOptionsOf,
+  pageNumbersOptionsOf,
   parseWatermarkImageFields,
   redactPdfOptionsOf,
   REMOVE_EXIF_EXTENSIONS,
   removeExifOptionsOf,
   reorderPagesOptionsOf,
   resizeImageOptionsOf,
+  runArchiveCreateTool,
+  runArchiveExtractTool,
   runCreateThumbnailTool,
   runCropImageTool,
+  runCropPdfTool,
   runEditMetadataTool,
   runExtractAudioTool,
+  runFlattenPdfTool,
   runImageWatermarkTool,
+  runLinearizePdfTool,
   runMediaPackageTool,
+  runNupPdfTool,
+  runPageNumbersTool,
   runRedactPdfTool,
   runRemoveExifTool,
+  runRepairPdfTool,
   runResizeImageTool,
   runSignPdfTool,
   runTrimMediaTool,
+  runVerifyPdfSignatureTool,
   runVideoWatermarkTool,
   signPdfOptionsOf,
   TRIM_AUDIO_EXTENSIONS,
@@ -134,7 +141,8 @@ export interface ExtractedEntry {
 
 export type WebToolOutput =
   | { kind: 'file'; filename: string; mimeType: string; buffer: Buffer }
-  | { kind: 'entries'; entries: ExtractedEntry[] };
+  | { kind: 'entries'; entries: ExtractedEntry[] }
+  | { kind: 'json'; payload: Record<string, unknown> };
 
 const ARCHIVE_INPUT_EXTENSIONS = [
   'zip',
@@ -158,10 +166,9 @@ const ARCHIVE_INPUT_EXTENSIONS = [
 const COMPOUND_ARCHIVE_EXTENSIONS = ['.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst'] as const;
 const PDF_EXTENSION = 'pdf';
 const OPAQUE_MIME_TYPE = 'application/octet-stream';
-const DEFAULT_ARCHIVE_FORMAT = 'zip';
 
 /** The tools that take exactly one file. */
-const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
+const SINGLE_FILE_TOOLS: ReadonlySet<ApiTool> = new Set<ApiTool>([
   'archive-extract',
   'split',
   'rotate',
@@ -184,6 +191,13 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'trim-video',
   'trim-audio',
   'extract-audio',
+  'page-numbers',
+  'repair-pdf',
+  'linearize-pdf',
+  'flatten-pdf',
+  'verify-pdf-signature',
+  'crop-pdf',
+  'nup-pdf',
 ]);
 
 function extensionOfName(name: string): string {
@@ -202,7 +216,7 @@ function archiveExtensionOf(name: string): string | undefined {
   return (ARCHIVE_INPUT_EXTENSIONS as readonly string[]).includes(ext) ? ext : undefined;
 }
 
-function refuseFileCount(tool: WebTool, count: number): void {
+function refuseFileCount(tool: ApiTool, count: number): void {
   if (count === 0) throw new WebToolRefusal(HTTP_BAD_REQUEST, 'file_required', 'Missing required "files" in multipart request.');
   if (SINGLE_FILE_TOOLS.has(tool)) {
     if (count > 1) throw new WebToolRefusal(HTTP_BAD_REQUEST, 'too_many_files', `This tool takes one file; the request has ${count}.`);
@@ -218,7 +232,7 @@ function refuseFileCount(tool: WebTool, count: number): void {
 
 const pdfExtensionOf = (name: string): string | undefined => (extensionOfName(name) === PDF_EXTENSION ? PDF_EXTENSION : undefined);
 
-function expectedExtension(tool: WebTool, name: string): { extension?: string; kind: string } {
+function expectedExtension(tool: ApiTool, name: string): { extension?: string; kind: string } {
   if (tool === 'archive-extract') {
     return {
       extension: archiveExtensionOf(name),
@@ -303,12 +317,12 @@ function expectedExtension(tool: WebTool, name: string): { extension?: string; k
 }
 
 /** Expected format extension used for magic-byte spoof checking on `tool`, or undefined for `archive-create` or unsupported names. */
-export function expectedToolInputExtension(tool: WebTool, name: string): string | undefined {
+export function expectedToolInputExtension(tool: ApiTool, name: string): string | undefined {
   if (tool === 'archive-create') return undefined;
   return expectedExtension(tool, name).extension;
 }
 
-function refuseUnreadableInput(tool: WebTool, file: WebToolFile): void {
+function refuseUnreadableInput(tool: ApiTool, file: WebToolFile): void {
   if (file.buffer.length === 0) {
     throw new WebToolRefusal(HTTP_BAD_REQUEST, 'empty_file', `The file "${file.name}" is empty.`);
   }
@@ -316,6 +330,10 @@ function refuseUnreadableInput(tool: WebTool, file: WebToolFile): void {
   const { extension, kind } = expectedExtension(tool, file.name);
   if (extension === undefined) {
     throw new WebToolRefusal(HTTP_BAD_REQUEST, 'unsupported_input', `The file "${file.name}" is not ${kind}.`);
+  }
+  if (tool === 'repair-pdf') {
+    // Allow PDF salvage even when leading junk precedes `%PDF-`; `repairPdf` checks the first 1024 bytes fail-closed.
+    return;
   }
   try {
     assertNotSpoofedFile(file.buffer, extension, file.name);
@@ -325,7 +343,7 @@ function refuseUnreadableInput(tool: WebTool, file: WebToolFile): void {
 }
 
 /** Refuses an upload list whose file count, aggregate byte size, or filenames violate tool limits before allocating file buffers. */
-export function assertToolUploadMetadata(tool: WebTool, uploads: readonly { name: string; size: number }[]): void {
+export function assertToolUploadMetadata(tool: ApiTool, uploads: readonly { name: string; size: number }[]): void {
   refuseFileCount(tool, uploads.length);
   const total = uploads.reduce((sum, file) => sum + file.size, 0);
   if (total > SINGLE_REQUEST_FILE_MAX_BYTES) {
@@ -344,7 +362,7 @@ export function assertToolUploadMetadata(tool: WebTool, uploads: readonly { name
 }
 
 /** Refuses a run whose files are the wrong number, the wrong kind, empty or together over the size of one request. */
-export function assertToolInput(tool: WebTool, files: readonly WebToolFile[]): void {
+export function assertToolInput(tool: ApiTool, files: readonly WebToolFile[]): void {
   refuseFileCount(tool, files.length);
   const total = files.reduce((sum, file) => sum + file.buffer.length, 0);
   if (total > SINGLE_REQUEST_FILE_MAX_BYTES) {
@@ -635,7 +653,7 @@ function resolveParsedTarget(value: unknown, fallback: Record<string, unknown>, 
   return isPlainObject(value) ? value : fallback;
 }
 
-function emptyOptionsForTool(tool: WebTool): WebToolOptions {
+function emptyOptionsForTool(tool: ApiTool): WebToolOptions {
   if (tool === 'rotate') return rotateOptionsOf(undefined, {});
   if (tool === 'create-thumbnail') return createThumbnailOptionsOf({}, refuseOptions);
   if (tool === 'media-package') return mediaPackageOptionsOf({}, refuseOptions);
@@ -647,19 +665,14 @@ function emptyOptionsForTool(tool: WebTool): WebToolOptions {
   if (tool === 'crop-image') return cropImageOptionsOf({ width: 512, height: 512 }, refuseOptions);
   if (tool === 'trim-video' || tool === 'trim-audio') return trimMediaOptionsOf({ start: '00:00:00' }, refuseOptions);
   if (tool === 'extract-audio') return extractAudioOptionsOf({}, refuseOptions);
+  if (tool === 'crop-pdf') return cropPdfOptionsOf({}, { password: undefined, confirmEditRights: false }, pageSpecOf, refuseOptions);
   return {};
 }
 
 type ToolOptionParser = (parsed: Record<string, unknown>) => WebToolOptions;
 
-const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
-  'archive-create': (parsed) => {
-    const format = parsed.format ?? DEFAULT_ARCHIVE_FORMAT;
-    if (typeof format !== 'string' || !ARCHIVE_CREATE_FORMATS.has(format)) {
-      refuseOptions(`"format" must be one of ${[...ARCHIVE_CREATE_FORMATS].join(', ')}.`);
-    }
-    return { format };
-  },
+const TOOL_OPTION_PARSERS: Record<ApiTool, ToolOptionParser> = {
+  'archive-create': (parsed) => archiveCreateOptionsOf(parsed, refuseOptions),
   split: (parsed) => splitOptionsOf(parsed.split, parsed),
   rotate: (parsed) => rotateOptionsOf(parsed.rotate, parsed),
   protect: (parsed) => protectOptionsOf(parsed.protect, parsed),
@@ -720,13 +733,44 @@ const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
     const target = resolveParsedTarget(parsed.extractAudio ?? parsed['extract-audio'], parsed, 'extractAudio');
     return extractAudioOptionsOf(target, refuseOptions);
   },
-  'archive-extract': (parsed) => {
-    const password = optionalBoundedPassword(parsed.password, 'password');
-    return password !== undefined ? { password } : {};
-  },
+  'archive-extract': (parsed) => archiveExtractOptionsOf(parsed, refuseOptions),
   merge: (parsed) => {
     const password = optionalBoundedPassword(parsed.password, 'password');
     return password !== undefined ? { password } : {};
+  },
+  'page-numbers': (parsed) => {
+    const target = resolveParsedTarget(parsed.pageNumbers ?? parsed['page-numbers'], parsed, 'pageNumbers');
+    return pageNumbersOptionsOf(target, pdfAccessOptionsOf(target, parsed), pageSpecOf, refuseOptions);
+  },
+  'repair-pdf': (parsed) => {
+    const { password, confirmEditRights } = pdfAccessOptionsOf(parsed, parsed);
+    return {
+      ...(password !== undefined ? { password } : {}),
+      ...(confirmEditRights ? { confirmEditRights: true } : {}),
+    };
+  },
+  'linearize-pdf': (parsed) => {
+    const { password, confirmEditRights } = pdfAccessOptionsOf(parsed, parsed);
+    return {
+      ...(password !== undefined ? { password } : {}),
+      ...(confirmEditRights ? { confirmEditRights: true } : {}),
+    };
+  },
+  'flatten-pdf': (parsed) => {
+    const { password, confirmEditRights } = pdfAccessOptionsOf(parsed, parsed);
+    return {
+      ...(password !== undefined ? { password } : {}),
+      ...(confirmEditRights ? { confirmEditRights: true } : {}),
+    };
+  },
+  'verify-pdf-signature': () => ({}),
+  'crop-pdf': (parsed) => {
+    const target = resolveParsedTarget(parsed.cropPdf ?? parsed.crop ?? parsed['crop-pdf'], parsed, 'cropPdf');
+    return cropPdfOptionsOf(target, pdfAccessOptionsOf(target, parsed), pageSpecOf, refuseOptions);
+  },
+  'nup-pdf': (parsed) => {
+    const target = resolveParsedTarget(parsed.nup ?? parsed['nup-pdf'], parsed, 'nup');
+    return nupPdfOptionsOf(target, pdfAccessOptionsOf(target, parsed), refuseOptions);
   },
 };
 
@@ -752,7 +796,7 @@ export async function readWatermarkImageAttachment(form: FormData): Promise<Tool
  * copied, so nothing else the body names reaches an engine.
  */
 export function parseToolOptions(
-  tool: WebTool,
+  tool: ApiTool,
   raw: string | undefined,
   attachments?: ToolOptionAttachments
 ): WebToolOptions {
@@ -780,18 +824,6 @@ export function parseToolOptions(
 
 const mimeTypeOfName = (name: string): string => getFormatByExtension(extensionOfName(name))?.mimeType ?? OPAQUE_MIME_TYPE;
 
-async function createArchive(files: readonly WebToolFile[], format: string, signal?: AbortSignal): Promise<WebToolOutput> {
-  const entries = files.map((file) => ({ filename: file.name, buffer: file.buffer }));
-  const filename = `archive.${format}`;
-  const mimeType = getFormatByExtension(format)?.mimeType ?? OPAQUE_MIME_TYPE;
-  if (format === 'zip') return fileOutput(filename, mimeType, (await createZipArchive(entries, {}, filename)).buffer);
-  if (format === '7z') return fileOutput(filename, mimeType, (await create7zArchiveAsync(entries, {}, filename, { signal })).buffer);
-  const tar = createTarArchive(entries, {}, 'archive.tar').buffer;
-  if (format === 'tar.gz') return fileOutput(filename, mimeType, await gzipInBlocks(tar, ARCHIVE_COMPRESSION_LEVEL_DEFAULT));
-  if (format === 'tar.bz2') return fileOutput(filename, mimeType, await compressBzip2Async(tar, { signal }));
-  return fileOutput(filename, mimeType, tar);
-}
-
 /** The caps of an extraction for an answer: the entries and the inflated bytes the answer lists, counted as they are unpacked. */
 export const WEB_EXTRACTION_LIMITS: ArchiveExtractionLimits = {
   MAX_FILES: MAX_EXTRACTED_ENTRIES,
@@ -804,9 +836,9 @@ function tooLargeToList(): WebToolRefusal {
 }
 
 /** The files of an archive, unpacked under the caps of the answer; a TAR that passes them is a 413 as the other formats are. */
-async function unpacked(archive: WebToolFile, password?: string, signal?: AbortSignal): Promise<{ filename: string; buffer: Buffer }[]> {
+async function unpacked(archive: WebToolFile, options: WebToolOptions, signal?: AbortSignal): Promise<{ filename: string; buffer: Buffer }[]> {
   try {
-    return await extractGraphArchiveEntries(archive.name, archive.buffer, { password, signal }, WEB_EXTRACTION_LIMITS);
+    return await runArchiveExtractTool(archive, options, WEB_EXTRACTION_LIMITS, signal);
   } catch (error) {
     if (error instanceof ConversionFailedError && error.message.startsWith('Archive bomb detected')) throw tooLargeToList();
     throw error;
@@ -837,7 +869,7 @@ function listedEntries(extracted: readonly { filename: string; buffer: Buffer }[
   });
 }
 
-function nestedPdfAccessOf(tool: WebTool, options: WebToolOptions): { password?: string; confirmEditRights?: boolean } | undefined {
+function nestedPdfAccessOf(tool: ApiTool, options: WebToolOptions): { password?: string; confirmEditRights?: boolean } | undefined {
   if (tool === 'extract-pages') return options.extractPages;
   if (tool === 'delete-pages') return options.deletePages;
   if (tool === 'reorder-pages') return options.reorder;
@@ -845,10 +877,13 @@ function nestedPdfAccessOf(tool: WebTool, options: WebToolOptions): { password?:
   if (tool === 'sign-pdf') return options.sign;
   if (tool === 'redact-pdf') return options.redact;
   if (tool === 'edit-metadata') return options.metadata;
+  if (tool === 'page-numbers') return options.pageNumbers;
+  if (tool === 'crop-pdf') return options.cropPdf;
+  if (tool === 'nup-pdf') return options.nup;
   return undefined;
 }
 
-function resolveWebToolPdfAccess(tool: WebTool, options: WebToolOptions, signal?: AbortSignal) {
+function resolveWebToolPdfAccess(tool: ApiTool, options: WebToolOptions, signal?: AbortSignal) {
   const toolAccess = nestedPdfAccessOf(tool, options);
   const confirmEditRights =
     options.confirmEditRights === true || toolAccess?.confirmEditRights === true || options.unlock?.confirmEditRights === true
@@ -879,11 +914,11 @@ async function runSingleOutputTool(
   return fileOutput(out.filename, out.mimeType, out.buffer);
 }
 
-function resolveToolExt(tool: WebTool, name: string): string {
+function resolveToolExt(tool: ApiTool, name: string): string {
   return expectedExtension(tool, name).extension ?? extensionOfName(name);
 }
 
-const WEB_TOOL_RUNNERS: Readonly<Record<WebTool, WebToolRunner>> = {
+const WEB_TOOL_RUNNERS: Readonly<Record<ApiTool, WebToolRunner>> = {
   merge: async ({ files, access, signal }) =>
     fileOutput(
       'merged.pdf',
@@ -896,10 +931,10 @@ const WEB_TOOL_RUNNERS: Readonly<Record<WebTool, WebToolRunner>> = {
       })
     ),
   'archive-create': ({ files, options, signal }) =>
-    createArchive(files, options.format ?? DEFAULT_ARCHIVE_FORMAT, signal),
+    runSingleOutputTool(() => runArchiveCreateTool(files, options, signal)),
   'archive-extract': async ({ first, options, signal }) => ({
     kind: 'entries',
-    entries: listedEntries(await unpacked(first, options.password, signal)),
+    entries: listedEntries(await unpacked(first, options, signal)),
   }),
   split: async ({ first, base, options, access, signal }) =>
     fileOutput(`${base}-split.zip`, 'application/zip', await splitPdfPages(first.buffer, options.split, access, base, signal)),
@@ -947,13 +982,29 @@ const WEB_TOOL_RUNNERS: Readonly<Record<WebTool, WebToolRunner>> = {
     runSingleOutputTool(() => runTrimMediaTool(first.buffer, first.name, resolveToolExt('trim-audio', first.name), options, signal)),
   'extract-audio': ({ first, options, signal }) =>
     runSingleOutputTool(() => runExtractAudioTool(first.buffer, first.name, resolveToolExt('extract-audio', first.name), options, signal)),
+  'page-numbers': ({ first, base, options, access }) =>
+    runSingleOutputTool(() => runPageNumbersTool(first.buffer, base, options, access)),
+  'repair-pdf': ({ first, base, access }) =>
+    runSingleOutputTool(() => runRepairPdfTool(first.buffer, base, access)),
+  'linearize-pdf': ({ first, base, access }) =>
+    runSingleOutputTool(() => runLinearizePdfTool(first.buffer, base, access)),
+  'flatten-pdf': ({ first, base, access }) =>
+    runSingleOutputTool(() => runFlattenPdfTool(first.buffer, base, access)),
+  'verify-pdf-signature': async ({ first, signal }) => ({
+    kind: 'json',
+    payload: (await runVerifyPdfSignatureTool(first.buffer, signal)) as unknown as Record<string, unknown>,
+  }),
+  'crop-pdf': ({ first, base, options, access }) =>
+    runSingleOutputTool(() => runCropPdfTool(first.buffer, base, options, access)),
+  'nup-pdf': ({ first, base, options, access }) =>
+    runSingleOutputTool(() => runNupPdfTool(first.buffer, base, options, access)),
 };
 
 /**
  * Runs `tool` on `files`, already checked by `assertToolInput`, with the code of the job graph node of the same name.
  */
 export async function runWebTool(
-  tool: WebTool,
+  tool: ApiTool,
   files: readonly WebToolFile[],
   options: WebToolOptions,
   signal?: AbortSignal
@@ -964,4 +1015,4 @@ export async function runWebTool(
   return WEB_TOOL_RUNNERS[tool]({ files, first, base, options, access, signal });
 }
 
-export { WEB_TOOLS, type WebTool, type WebToolOptions } from './tool-names';
+export { ALL_API_TOOLS, BACKEND_PDF_TOOLS, WEB_TOOLS, type ApiTool, type BackendPdfTool, type WebTool, type WebToolOptions } from './tool-names';

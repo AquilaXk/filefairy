@@ -20,14 +20,14 @@ import {
 } from '../shared';
 import { formatBytes } from '@/lib/format-bytes';
 import {
+  ALL_API_TOOLS,
   isWatermarkTool,
   MAX_EXTRACTED_BYTES,
   MAX_EXTRACTED_ENTRIES,
   MAX_TOOL_FILES,
   MAX_TOOL_OPTIONS_CHARS,
   MAX_TOOL_OUTPUT_BYTES,
-  WEB_TOOLS,
-  type WebTool,
+  type ApiTool,
 } from '@/lib/tools/tool-names';
 import { SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
@@ -43,11 +43,51 @@ const TOOL_FILES_PROPERTY = (description: string) => ({
   description: `${description} Up to ${formatBytes(SINGLE_REQUEST_FILE_MAX_BYTES)} in total, the most one request carries.`,
 });
 
-/** What a tool answers with: the media types of the file, or the JSON listing of an unpacked archive. */
-type ToolAnswer = { description: string; mediaTypes: string[] } | { description: string; listing: true };
+/** What a tool answers with: the media types of the file, the JSON listing of an unpacked archive, or a JSON report. */
+type ToolAnswer =
+  | { description: string; mediaTypes: string[] }
+  | { description: string; listing: true }
+  | { description: string; jsonSchema: Record<string, unknown> };
 
-/** What each web tool takes and answers, in the order of `WEB_TOOLS`. */
-const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; description: string; files: string; options: string; answer: ToolAnswer }> = {
+const VERIFY_SIGNATURE_REPORT_SCHEMA = {
+  type: 'object',
+  required: ['valid', 'signatureCount', 'signatures'],
+  properties: {
+    valid: { type: 'boolean' },
+    signatureCount: { type: 'integer', minimum: 0 },
+    signatures: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: [
+          'byteRangeValid',
+          'integrityValid',
+          'signer',
+          'issuer',
+          'validFrom',
+          'validTo',
+          'subFilter',
+          'coversWholeDocument',
+          'reason',
+        ],
+        properties: {
+          byteRangeValid: { type: 'boolean' },
+          integrityValid: { type: 'boolean' },
+          signer: { type: 'string', nullable: true },
+          issuer: { type: 'string', nullable: true },
+          validFrom: { type: 'string', nullable: true },
+          validTo: { type: 'string', nullable: true },
+          subFilter: { type: 'string', nullable: true },
+          coversWholeDocument: { type: 'boolean' },
+          reason: { type: 'string', nullable: true },
+        },
+      },
+    },
+  },
+};
+
+/** What each API tool takes and answers, in the order of `ALL_API_TOOLS`. */
+const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; description: string; files: string; options: string; answer: ToolAnswer }> = {
   merge: {
     summary: 'Merge PDFs (Web Application)',
     operationId: 'toolMergeInternal',
@@ -59,20 +99,28 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
   'archive-create': {
     summary: 'Create an Archive (Web Application)',
     operationId: 'toolArchiveCreateInternal',
-    description: `Packs 1 to ${MAX_TOOL_FILES} files into one archive. Files of one name are kept apart by renaming. Runs the code of the \`archive.create\` job graph node. ${TOOL_RUN_NOTE}`,
+    description: `Packs 1 to ${MAX_TOOL_FILES} files into one archive. Files of one name are kept apart by renaming. Supports ZIP/7z password encryption, compression levels 1..9, and TAR.ZST / TAR.XZ formats. Runs the code of the \`archive.create\` job graph node. ${TOOL_RUN_NOTE}`,
     files: 'The files to pack.',
-    options: 'JSON `{"format": "zip" | "7z" | "tar" | "tar.gz" | "tar.bz2"}`; ZIP by default.',
+    options: 'JSON `{"format": "zip" | "7z" | "tar" | "tar.gz" | "tar.bz2" | "tar.zst" | "tar.xz", "compressionLevel": 1..9, "password": "..."}`; ZIP by default (`password` applies to `zip` and `7z`).',
     answer: {
       description: 'The archive, in the format asked for.',
-      mediaTypes: ['application/zip', 'application/x-7z-compressed', 'application/x-tar', 'application/gzip', 'application/x-bzip2'],
+      mediaTypes: [
+        'application/zip',
+        'application/x-7z-compressed',
+        'application/x-tar',
+        'application/gzip',
+        'application/x-bzip2',
+        'application/zstd',
+        'application/x-xz',
+      ],
     },
   },
   'archive-extract': {
     summary: 'Extract an Archive (Web Application)',
     operationId: 'toolArchiveExtractInternal',
-    description: `Unpacks one archive (ZIP, 7Z, RAR, TAR, TAR.GZ/TGZ, TAR.BZ2/TBZ2/TBZ, TAR.XZ/TXZ, TAR.ZST/TZST, BZ2, XZ, ZST or GZ), stores each extracted file, and lists them as JSON \`{ "success": true, "entries": [{ "name", "size", "mimeType", "key", "url" }] }\`. Each name is the leaf of the entry, never a path, and two of one name are kept apart. At most ${MAX_EXTRACTED_ENTRIES} files and ${formatBytes(MAX_EXTRACTED_BYTES)} in total are listed; the limits of the job graph on the unpacked size and its ratio to the archive apply. Runs the code of the \`archive.extract\` job graph node. ${TOOL_RUN_NOTE}`,
+    description: `Unpacks one archive (ZIP, 7Z, RAR, TAR, TAR.GZ/TGZ, TAR.BZ2/TBZ2/TBZ, TAR.XZ/TXZ, TAR.ZST/TZST, BZ2, XZ, ZST or GZ), stores each extracted file, and lists them as JSON \`{ "success": true, "entries": [{ "name", "size", "mimeType", "key", "url" }] }\`. Supports optional selective \`entries\` path/glob filtering with path-traversal rejection. Each name is the leaf of the entry, never a path, and two of one name are kept apart. At most ${MAX_EXTRACTED_ENTRIES} files and ${formatBytes(MAX_EXTRACTED_BYTES)} in total are listed; the limits of the job graph on the unpacked size and its ratio to the archive apply. Runs the code of the \`archive.extract\` job graph node. ${TOOL_RUN_NOTE}`,
     files: 'The one archive to unpack.',
-    options: 'Optional JSON `{"password": "..."}` for password-protected archives.',
+    options: 'Optional JSON `{"password": "...", "entries": ["docs/*.pdf", "readme.txt"]}` for password-protected or selective archive extraction.',
     answer: { description: 'The stored extracted files of the archive.', listing: true },
   },
   split: {
@@ -264,6 +312,62 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
     options: 'JSON under `watermark` with text or image overlay settings, opacity, scale, rotation, and position.',
     answer: { description: 'The watermarked video.', mediaTypes: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska'] },
   },
+  'page-numbers': {
+    summary: 'Stamp Page Numbers onto a PDF',
+    operationId: 'toolPageNumbersInternal',
+    description: `Stamps formatted page numbers onto selected or all pages of one PDF via pdf-lib. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to stamp page numbers onto.',
+    options: 'Optional JSON under `pageNumbers` (or top-level) with `position`, `format` (using `{n}` and `{total}`), `startNumber`, `fontSize` (6..72), `margin`, `color`, `pages`, and `password`.',
+    answer: { description: 'The numbered PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'repair-pdf': {
+    summary: 'Repair a Damaged PDF',
+    operationId: 'toolRepairPdfInternal',
+    description: `Salvages and structurally rewrites a damaged PDF via sandboxed qpdf recovery, failing closed on non-PDF or unrecoverable corruption. ${TOOL_RUN_NOTE}`,
+    files: 'The one damaged PDF to repair.',
+    options: 'Optional JSON `{"password": "..."}` for password-protected PDFs.',
+    answer: { description: 'The structurally repaired PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'linearize-pdf': {
+    summary: 'Linearize a PDF for Fast Web View',
+    operationId: 'toolLinearizePdfInternal',
+    description: `Rewrites one PDF for Fast Web View byte-range streaming via sandboxed qpdf \`--linearize\`. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to linearize.',
+    options: 'Optional JSON `{"password": "..."}` for password-protected PDFs.',
+    answer: { description: 'The linearized PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'flatten-pdf': {
+    summary: 'Flatten PDF Forms and Annotations',
+    operationId: 'toolFlattenPdfInternal',
+    description: `Flattens interactive AcroForm fields and non-link annotations into static page content while keeping hyperlinks intact. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to flatten.',
+    options: 'Optional JSON `{"password": "..."}` for password-protected PDFs.',
+    answer: { description: 'The flattened PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'verify-pdf-signature': {
+    summary: 'Verify PDF Digital Signatures',
+    operationId: 'toolVerifyPdfSignatureInternal',
+    description: `Verifies detached PKCS#7 / CMS digital signatures in one PDF using ByteRange validation and sandboxed OpenSSL CMS verification, returning a structured JSON report. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF whose digital signatures to verify.',
+    options: 'No options are required.',
+    answer: { description: 'The signature verification report.', jsonSchema: VERIFY_SIGNATURE_REPORT_SCHEMA },
+  },
+  'crop-pdf': {
+    summary: 'Crop PDF Page Boxes',
+    operationId: 'toolCropPdfInternal',
+    description: `Crops PDF CropBox and MediaBox dimensions using margins or an explicit coordinate box, failing closed when cropped dimensions collapse to <= 0. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to crop.',
+    options: 'JSON under `cropPdf` (or top-level) with margins (`top`, `right`, `bottom`, `left`) or explicit box (`x`, `y`, `width`, `height`), plus optional `pages` and `password`.',
+    answer: { description: 'The cropped PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'nup-pdf': {
+    summary: 'Impose N-Up PDF Sheets',
+    operationId: 'toolNupPdfInternal',
+    description: `Imposes 2, 4, 6, or 9 source PDF pages onto each output sheet (A4 or Letter) with configurable orientation, margin, and optional cell border. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to impose.',
+    options: 'Optional JSON under `nup` (or top-level) with `pagesPerSheet` (2 | 4 | 6 | 9), `orientation` ("auto" | "portrait" | "landscape"), `pageSize` ("a4" | "letter"), `margin`, `border`, and `password`.',
+    answer: { description: 'The imposed N-up PDF.', mediaTypes: ['application/pdf'] },
+  },
 };
 
 const TOOL_LISTING_SCHEMA = {
@@ -293,6 +397,9 @@ const toolAnswer = (answer: ToolAnswer) => {
   if ('listing' in answer) {
     return { description: answer.description, headers, content: { 'application/json': { schema: TOOL_LISTING_SCHEMA } } };
   }
+  if ('jsonSchema' in answer) {
+    return { description: answer.description, headers, content: { 'application/json': { schema: answer.jsonSchema } } };
+  }
   return {
     description: answer.description,
     headers,
@@ -306,7 +413,7 @@ const WATERMARK_IMAGE_FIELD_SCHEMA = {
   description: 'Optional PNG, JPEG, or WebP watermark overlay image (up to 5 MiB) for watermark tools.',
 };
 
-const toolPath = (tool: WebTool) => {
+const toolPath = (tool: ApiTool) => {
   const doc = TOOL_DOCS[tool];
   return {
     post: {
@@ -344,7 +451,7 @@ const toolPath = (tool: WebTool) => {
   };
 };
 
-const toolPaths = Object.fromEntries(WEB_TOOLS.map((tool) => [`/api/tools/${tool}`, toolPath(tool)]));
+const toolPaths = Object.fromEntries(ALL_API_TOOLS.map((tool) => [`/api/tools/${tool}`, toolPath(tool)]));
 
 /** Internal web-tool and BYOS browser-picker OpenAPI paths (marked `x-internal`). */
 export const internalToolPaths = {

@@ -271,9 +271,11 @@ describe('metadata after the picture data of a PNG', () => {
     expect((await pixels(written.buffer)).equals(await pixels(png))).toBe(true);
   });
 
-  it('refuses XMP fields into a PNG whose XMP chunk stands after the picture data, as it does for one before it', async () => {
+  it('merges XMP fields into a PNG whose XMP chunk stands after the picture data while preserving existing properties', async () => {
     const { png } = await lateExifPng();
-    await expect(writeMetadata(png, 'late.png', { 'XMP:Description': 'D' })).rejects.toThrow(/already carries an XMP packet/);
+    const merged = await writeMetadata(png, 'late.png', { 'XMP:Description': 'D' });
+    const report = await readMetadata(merged.buffer, 'late.png');
+    expect(report.XMP).toMatchObject({ Title: 'Late title', Description: 'D' });
   });
 
   it('turns a damaged compressed XMP chunk into the coded 422 for a write, and into no XMP for a read', async () => {
@@ -352,11 +354,11 @@ describe('writing metadata', () => {
     expect((await readMetadata(removed.buffer, 'p.png')).EXIF).toEqual({ Copyright: 'c' });
   });
 
-  it('refuses to write XMP into a picture that holds an XMP packet already, since that would drop its other properties', async () => {
+  it('merges XMP into a picture that already holds an XMP packet without dropping existing properties', async () => {
     const first = await writeMetadata(await plainPng(), 'p.png', { 'XMP:Title': 'T' });
-    const run = writeMetadata(first.buffer, 'p.png', { 'XMP:Description': 'D' });
-    await expect(run).rejects.toBeInstanceOf(MetadataWriteUnsupportedError);
-    await expect(run).rejects.toThrow(/already carries an XMP packet/);
+    const merged = await writeMetadata(first.buffer, 'p.png', { 'XMP:Description': 'D' });
+    const report = await readMetadata(merged.buffer, 'p.png');
+    expect(report.XMP).toMatchObject({ Title: 'T', Description: 'D' });
   });
 
   it.each(['bmp', 'gif', 'heic', 'docx', 'odt', 'txt', 'svg', 'mkv', 'wav'])('refuses a .%s file with the coded 422 and names the formats it writes', async (ext) => {

@@ -1,12 +1,12 @@
 /**
  * The formats whose `optimize` node has a real optimiser behind it. Re-encoding with default settings or
  * returning the input is not optimisation, so a format is listed only once its optimiser measurably shrinks
- * the file or reports `optimized: false`. PDF, PNG, and JPEG qualify (profiles `web`, `print`, `archive` and `max`).
+ * the file or reports `optimized: false`. PDF, PNG, JPEG, WebP, AVIF, GIF, and SVG qualify.
  * This module has no runtime dependencies so graph validation, which also runs on the edge, can consult it.
  */
 import { normalizeFormat } from '../type-guards';
 
-export const OPTIMIZABLE_FORMATS: readonly string[] = ['pdf', 'png', 'jpg', 'jpeg'];
+export const OPTIMIZABLE_FORMATS: readonly string[] = ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg'];
 
 export function hasOptimizer(format: string): boolean {
   return OPTIMIZABLE_FORMATS.includes(normalizeFormat(format));

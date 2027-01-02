@@ -12,7 +12,7 @@ import { isUploadKey, resultKey } from '../storage/key-namespace';
 import { eraseOwnedFile, removeStagedInput, saveRetainedResult } from '../storage/retention-service';
 import { scopeStorageObjects } from '../storage/scoped-storage';
 import { JobTimeoutError, type ConversionJobData, type ConversionJobResult } from '../types';
-import type { WebTool, WebToolOptions } from './tool-names';
+import type { ApiTool, WebToolOptions } from './tool-names';
 import {
   cancelToolJob,
   completeToolJob,
@@ -81,6 +81,10 @@ export async function storeQueuedToolOutput(
         url: `/api/storage/file/${encodeURIComponent(storageKey)}`,
       },
     };
+  }
+  if (output.kind === 'json') {
+    signal?.throwIfAborted();
+    return { kind: 'json', payload: output.payload };
   }
   const entries = await storeExtractedEntries(storage, output.entries, ownerUserId, signal);
   return { kind: 'entries', entries };
@@ -156,7 +160,7 @@ async function assertNotCancelledAfterRun(
 
 function buildQueuedToolConversionResult(
   jobId: string,
-  toolName: WebTool,
+  toolName: ApiTool,
   output: WebToolOutput,
   storedResult: StoredToolJobResult,
   startedAt: number
@@ -170,6 +174,19 @@ function buildQueuedToolConversionResult(
       filename: storedResult.file.name,
       mimeType: output.kind === 'file' ? output.mimeType : 'application/octet-stream',
       size: storedResult.file.size,
+      durationMs: Date.now() - startedAt,
+      toolResult: storedResult,
+    };
+  }
+  if (storedResult.kind === 'json') {
+    return {
+      jobId,
+      status: 'completed',
+      downloadUrl: '',
+      resultKey: '',
+      filename: `${toolName}.json`,
+      mimeType: 'application/json',
+      size: Buffer.byteLength(JSON.stringify(storedResult.payload), 'utf8'),
       durationMs: Date.now() - startedAt,
       toolResult: storedResult,
     };
@@ -227,7 +244,7 @@ export async function processQueuedToolJob(
   rootStorage: IStorageBackend
 ): Promise<ConversionJobResult> {
   const payload = job.data.toolJob!;
-  const toolName = payload.tool as WebTool;
+  const toolName = payload.tool as ApiTool;
   const ownerUserId = job.data.userId || ANONYMOUS_RESULT_OWNER;
   const isTransientWait = job.data.transientSyncWait === true;
   const startedAt = Date.now();
