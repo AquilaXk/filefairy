@@ -271,6 +271,10 @@ export function macKernelSupported(): boolean {
  * Instantiates the kernels over a fresh linear memory of at least `bytes` bytes. Returns null when WebAssembly SIMD is not
  * available; throws a RangeError for a size beyond MAC_MEMORY_MAX_BYTES.
  */
+function isMacKernelExports(exports: WebAssembly.Exports): exports is WebAssembly.Exports & MacKernelExports {
+  return typeof exports.rowStereo === 'function' && typeof exports.rowMono === 'function';
+}
+
 export function createMacKernel(bytes: number): MacKernel | null {
   const compiledKernels = compiledModule();
   if (compiledKernels === null) return null;
@@ -278,6 +282,6 @@ export function createMacKernel(bytes: number): MacKernel | null {
   const pages = Math.max(1, Math.ceil(bytes / BYTES_PER_PAGE));
   const memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
   const instance = new WebAssembly.Instance(compiledKernels, { env: { memory } });
-  const exports = instance.exports as unknown as MacKernelExports;
-  return { memory, rowStereo: exports.rowStereo, rowMono: exports.rowMono };
+  if (!isMacKernelExports(instance.exports)) return null;
+  return { memory, rowStereo: instance.exports.rowStereo, rowMono: instance.exports.rowMono };
 }

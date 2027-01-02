@@ -333,7 +333,7 @@ async function recordedDigests(digestsFile: string): Promise<Map<string, string>
   const recorded = new Map<string, string>();
   for (const line of (await fs.promises.readFile(digestsFile, 'utf-8')).split('\n')) {
     const match = DIGEST_LINE.exec(line);
-    if (match) recorded.set(match[2], match[1]);
+    if (match?.[1] !== undefined && match[2] !== undefined) recorded.set(match[2], match[1]);
   }
   return recorded;
 }
@@ -468,7 +468,10 @@ function withoutPageSelection(options: WorkerEngineOptions): WorkerEngineOptions
 function pixelsOf(sizes: readonly DjvuPageSize[], pages: readonly PageInterval[]): number {
   let pixels = 0;
   for (const { start, end } of pages) {
-    for (let page = start; page <= end; page++) pixels += sizes[page - 1].width * sizes[page - 1].height;
+    for (let page = start; page <= end; page++) {
+      const dim = sizes[page - 1];
+      if (dim) pixels += dim.width * dim.height;
+    }
   }
   return pixels;
 }
@@ -710,7 +713,8 @@ async function runDirectPageTasks(
   tgt: string
 ): Promise<void> {
   if (tasks.length <= 1) {
-    if (tasks.length === 1) await tasks[0]();
+    const onlyTask = tasks[0];
+    if (onlyTask) await onlyTask();
     return;
   }
   if (tgt === AVIF_TARGET) {
@@ -763,6 +767,7 @@ async function convertDjvuDirect(job: DjvuJob, bytes: Buffer, startTime: number)
 
     if (encodedPages.length === 1 || options.multiPageOutput === 'first') {
       const selected = encodedPages[0];
+      if (!selected) throw new Error('DjVu rendering produced no output pages.');
       const persistedPath = writeOutputSegments([selected.data], tgt, options, vfsPayload);
       const result = createConversionResult(persistedPath, tgt, baseName, 'native-djvu', Date.now() - startTime);
       return withPageNumbers(result, [selected.pageNum]);

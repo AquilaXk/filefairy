@@ -12,7 +12,7 @@ import { openInputImage, openLimitedSharp, rethrowInputPixelLimit } from './imag
 import { remainingJobMs } from './job-time';
 import { recognizeEncodedImagePages } from './ocr';
 import { openPackage, readPackageEntry } from './package-access';
-import { readZipEntryBytes, readZipEntryText } from './zip-entry-reader';
+import { declaredZipEntrySize, readZipEntryBytes, readZipEntryText } from './zip-entry-reader';
 
 /**
  * Comic book archives (CBZ, CBR, and the volumes of a CBC) read as page images, in natural name order, and the
@@ -70,7 +70,7 @@ export function zipComicPages(zip: ZipArchiveLike, label: string, budget = new I
     .map((name) => ({
       name: label === '' ? name : `${label}/${name}`,
       read: async () => {
-        const declared = (zip.files[name] as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;
+        const declared = declaredZipEntrySize(zip.files[name]);
         if (declared !== undefined && declared > CBZ_MAX_PAGE_BYTES) {
           throw new ConversionFailedError(`CBZ page "${name}" declares ${declared} bytes, more than the ${CBZ_MAX_PAGE_BYTES} byte limit.`);
         }

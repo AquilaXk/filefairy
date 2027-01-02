@@ -191,15 +191,17 @@ export default function Features({ apiOrigin }: Readonly<{ apiOrigin: string }>)
   const [selectedCategory, setSelectedCategory] = useState<FormatCategory>('document');
 
   const activeCategory =
-    CLIENT_REGISTRY_STATS.categories.find((cat) => cat.id === selectedCategory) ||
+    CLIENT_REGISTRY_STATS.categories.find((cat) => cat.id === selectedCategory) ??
     CLIENT_REGISTRY_STATS.categories[0];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 grid grid-cols-1 gap-x-20 gap-y-10 lg:grid-cols-3 items-start">
-      <FormatDirectoryCard
-        activeCategory={activeCategory}
-        onSelectCategory={setSelectedCategory}
-      />
+      {activeCategory && (
+        <FormatDirectoryCard
+          activeCategory={activeCategory}
+          onSelectCategory={setSelectedCategory}
+        />
+      )}
       <SecurityDataHandlingCard />
       <div className="lg:col-span-2 min-w-0">
         <RestApiWorkflowCard origin={apiOrigin} />

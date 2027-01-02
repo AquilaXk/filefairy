@@ -1,6 +1,6 @@
 import { ZipArchive, type ZipArchiveLike } from '../archive/zip-archive';
 import { readZipDirectory, readZipEntryCount } from './archive-zip-reader';
-import { readZipEntryBytes } from './zip-entry-reader';
+import { declaredZipEntrySize, readZipEntryBytes } from './zip-entry-reader';
 import type { InflateBudget } from './bounded-inflate';
 import { ConversionFailedError, PayloadLimitError } from '../types';
 import { startsWithBytes } from '../format-signatures';
@@ -103,7 +103,7 @@ export async function openOpcPackage(input: Buffer | Uint8Array, format: string)
 export async function readPackageEntry(zip: ZipArchiveLike, entryPath: string, limit: number, what: string, budget?: InflateBudget): Promise<Buffer> {
   const entry = zip.file(entryPath);
   if (!entry) throw new ConversionFailedError(`The ${what} names "${entryPath}", which is not in the package.`);
-  const declared = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;
+  const declared = declaredZipEntrySize(entry);
   if (declared !== undefined && declared > limit) {
     throw new PayloadLimitError(`"${entryPath}" declares ${declared} bytes, more than the ${limit} byte limit.`);
   }

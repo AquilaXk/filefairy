@@ -266,7 +266,7 @@ export function wantsAudioCopy(options: ConversionOptions): boolean {
   return options.audio?.codec === 'copy';
 }
 
-export function needsAacAdtsToAsc(sourceFormat: string, targetFormat: string, audioStreams: readonly InputStream[]): boolean {
+export function needsAacAdtsToAsc(sourceFormat: string, targetFormat: string, audioStreams: readonly { readonly codecName?: string }[]): boolean {
   if (!ADTS_AAC_SOURCES.has(sourceFormat.toLowerCase())) return false;
   const target = COPY_VIDEO_CONTAINERS.get(targetFormat) ?? COPY_AUDIO_CONTAINERS.get(targetFormat);
   if (!target?.needsAacAdtsToAsc) return false;

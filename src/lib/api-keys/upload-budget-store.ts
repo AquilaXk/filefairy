@@ -159,15 +159,11 @@ export class RedisBudgetStore implements BudgetStore {
   async link(uploadId: string, ref: ReservationRef, expiresAt: number): Promise<void> {
     const ttlMs = Math.max(1, expiresAt - Date.now());
     await this.redis.set(this.linkKey(uploadId), JSON.stringify(ref), 'PX', ttlMs);
-    const linksClient = this.redis as unknown as Partial<{
-      sadd(key: string, ...members: string[]): Promise<number>;
-      pexpire(key: string, ms: number): Promise<number>;
-    }>;
-    if (typeof linksClient.sadd === 'function') {
+    if (typeof this.redis.sadd === 'function') {
       const linksKey = this.bucketLinksKey(ref.bucket);
-      await linksClient.sadd(linksKey, uploadId);
-      if (typeof linksClient.pexpire === 'function') {
-        await linksClient.pexpire(linksKey, Math.max(ttlMs, RECORD_TTL_MS));
+      await this.redis.sadd(linksKey, uploadId);
+      if (typeof this.redis.pexpire === 'function') {
+        await this.redis.pexpire(linksKey, Math.max(ttlMs, RECORD_TTL_MS));
       }
     }
   }
@@ -180,15 +176,11 @@ export class RedisBudgetStore implements BudgetStore {
   }
 
   async unlink(uploadId: string, bucket?: string): Promise<void> {
-    const linksClient = this.redis as unknown as Partial<{
-      del(...keys: string[]): Promise<number>;
-      srem(key: string, ...members: string[]): Promise<number>;
-    }>;
-    if (typeof linksClient.del === 'function') {
-      await linksClient.del(this.linkKey(uploadId));
+    if (typeof this.redis.del === 'function') {
+      await this.redis.del(this.linkKey(uploadId));
     }
-    if (bucket && typeof linksClient.srem === 'function') {
-      await linksClient.srem(this.bucketLinksKey(bucket), uploadId);
+    if (bucket && typeof this.redis.srem === 'function') {
+      await this.redis.srem(this.bucketLinksKey(bucket), uploadId);
     }
   }
 }

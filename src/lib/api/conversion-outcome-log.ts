@@ -201,6 +201,7 @@ export function loggingOutcomes<Result extends Response>(
         trace.cause = escaped;
         if (escaped instanceof AuthStoreUnavailableError) {
           // The account store failed past the guard (a quota read): a 503 to retry, not the 500 of an unclassified error.
+          // Boundary cast: generic Result extends Response; 503 refusal NextResponse is structurally a Response at runtime.
           const refusal = authStoreUnavailableRefusal(escaped) as unknown as Result;
           recordConvertAnswer(route, trace.source, refusal.status, startedAt);
           await logOutcome(route, trace, refusal.status, refusal, startedAt);

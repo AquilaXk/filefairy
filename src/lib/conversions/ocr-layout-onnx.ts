@@ -541,6 +541,7 @@ const loadedModels = new Map<string, Promise<LoadedLayoutModel>>();
 
 async function loadOnnxRuntime(): Promise<OnnxLayoutRuntime> {
   try {
+    // Boundary cast: dynamic optional import of onnxruntime-node narrowed to the minimal OnnxLayoutRuntime interface.
     return (await import(ONNX_RUNTIME_PACKAGE)) as unknown as OnnxLayoutRuntime;
   } catch {
     throw new OcrEngineUnavailableError("The ONNX layout engine needs the 'onnxruntime-node' package, which is not installed.");

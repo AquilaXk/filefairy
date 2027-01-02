@@ -12,6 +12,7 @@ import { PART_IN_FLIGHT_PROBLEM_TYPE, PART_IN_FLIGHT_STATUS } from '../../part-i
 import { UPLOAD_PART_MAX_BYTES } from '../../plan-limits';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { publicConversionWarnings } from '@/lib/api/conversion-warnings';
+import { PollTimeoutError, pollUntil, sleepAbortable } from '@/lib/http/fetch-json';
 
 const MULTIPART_URL = '/api/storage/multipart';
 const JOBS_URL = '/api/queue/jobs';
@@ -135,22 +136,9 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw abortError(signal);
 }
 
-function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(abortError(signal));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(abortError(signal));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
+async function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  const continued = await sleepAbortable(ms, signal);
+  if (!continued) throw abortError(signal);
 }
 
 /** How long to wait before sending again: the `Retry-After` of the answer when it has one, else a doubling delay. */
@@ -404,45 +392,58 @@ async function startJob(
 
 /** Reads the job until it ends; returns the result of a job that completed. */
 async function waitForResult(jobId: string, call: CallState, hooks: ResumableHooks, timing: ResumableTiming): Promise<ResumableConversionResult> {
-  const giveUpAt = Date.now() + timing.maxWaitMs;
-  let pollDelayMs = Math.min(timing.initialPollIntervalMs ?? DEFAULT_INITIAL_POLL_INTERVAL_MS, timing.pollIntervalMs);
-  for (;;) {
-    const res = await sendWithRetry(
-      () => fetch(`${JOBS_URL}/${encodeURIComponent(jobId)}`, { cache: 'no-store', signal: hooks.signal }),
-      hooks.signal,
-      timing,
-      'repeatable'
-    );
-    const job = await readBody(res, 'Reading the conversion');
-    const jobState = String(job.state);
-    if (FINISHED_JOB_STATES.has(jobState)) call.stage = { kind: 'finished' };
-    if (jobState === 'completed') {
-      const result = (job.returnvalue ?? {}) as Body;
-      let rawName = '';
-      if (typeof result.filename === 'string') {
-        rawName = result.filename;
-      } else if (typeof result.fileName === 'string') {
-        rawName = result.fileName;
+  try {
+    return await pollUntil<ResumableConversionResult>(
+      async () => {
+        const res = await sendWithRetry(
+          () => fetch(`${JOBS_URL}/${encodeURIComponent(jobId)}`, { cache: 'no-store', signal: hooks.signal }),
+          hooks.signal,
+          timing,
+          'repeatable'
+        );
+        const job = await readBody(res, 'Reading the conversion');
+        const jobState = String(job.state);
+        if (FINISHED_JOB_STATES.has(jobState)) call.stage = { kind: 'finished' };
+        if (jobState === 'completed') {
+          const result = (job.returnvalue ?? {}) as Body;
+          let rawName = '';
+          if (typeof result.filename === 'string') {
+            rawName = result.filename;
+          } else if (typeof result.fileName === 'string') {
+            rawName = result.fileName;
+          }
+          const filename = sanitizeDownloadLeafFilename(rawName);
+          const warnings = publicConversionWarnings(result.warnings);
+          return {
+            done: true,
+            value: {
+              url: readString(result, 'downloadUrl', 'The conversion'),
+              size: typeof result.size === 'number' ? result.size : 0,
+              ...(filename ? { filename } : {}),
+              ...(warnings.length > 0 ? { warnings } : {}),
+            },
+          };
+        }
+        if (call.stage.kind === 'finished') {
+          throw jobFailure(job);
+        }
+        const jobProgress = typeof job.progress === 'number' ? Math.min(Math.max(job.progress, 0), FULL_PROGRESS) : 0;
+        hooks.onProgress(Math.round(UPLOAD_PROGRESS_END + (jobProgress / FULL_PROGRESS) * (FULL_PROGRESS - UPLOAD_PROGRESS_END)));
+        return { done: false };
+      },
+      {
+        signal: hooks.signal,
+        initialDelayMs: Math.min(timing.initialPollIntervalMs ?? DEFAULT_INITIAL_POLL_INTERVAL_MS, timing.pollIntervalMs),
+        intervalMs: timing.pollIntervalMs,
+        backoffFactor: POLL_BACKOFF_FACTOR,
+        maxWaitMs: timing.maxWaitMs,
       }
-      const filename = sanitizeDownloadLeafFilename(rawName);
-      const warnings = publicConversionWarnings(result.warnings);
-      return {
-        url: readString(result, 'downloadUrl', 'The conversion'),
-        size: typeof result.size === 'number' ? result.size : 0,
-        ...(filename ? { filename } : {}),
-        ...(warnings.length > 0 ? { warnings } : {}),
-      };
-    }
-    if (call.stage.kind === 'finished') {
-      throw jobFailure(job);
-    }
-    const jobProgress = typeof job.progress === 'number' ? Math.min(Math.max(job.progress, 0), FULL_PROGRESS) : 0;
-    hooks.onProgress(Math.round(UPLOAD_PROGRESS_END + (jobProgress / FULL_PROGRESS) * (FULL_PROGRESS - UPLOAD_PROGRESS_END)));
-    if (Date.now() >= giveUpAt) {
+    );
+  } catch (err) {
+    if (err instanceof PollTimeoutError) {
       throw new ConversionFailureError('The conversion did not finish in time. Try again.', { code: 'jobTimedOut' });
     }
-    await sleep(pollDelayMs, hooks.signal);
-    pollDelayMs = Math.min(Math.round(pollDelayMs * POLL_BACKOFF_FACTOR), timing.pollIntervalMs);
+    throw err;
   }
 }
 

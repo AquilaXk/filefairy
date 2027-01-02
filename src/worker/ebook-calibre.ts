@@ -616,6 +616,7 @@ export async function convertWithCalibre(deps: CalibreDeps, request: CalibreRequ
   const { input, src, tgt, options, originalFilename } = request;
   if (program === null) throw calibreEngineUnavailable('ebook-convert (calibre) is not installed or not in PATH');
   const target = CALIBRE_TARGETS[tgt];
+  if (!target) throw new Error(`Unsupported calibre target format: "${tgt}"`);
   const startTime = Date.now();
   return withSandboxDir(TEMP_PREFIX, async (dir) => {
     const bookPath = CALIBRE_NATIVE_SOURCES.has(src) ? stageNativeBook(input, src, dir) : await stageEpubOfSource(deps, request, dir);

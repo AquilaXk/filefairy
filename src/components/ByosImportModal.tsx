@@ -5,6 +5,7 @@ import { useTranslations } from '#intl';
 import { AlertCircle, Cloud, FolderOpen, Loader2, X } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { URL_IMPORT_MAX_BYTES } from '@/lib/plan-limits';
 import {
   parseSavedCredentialsResponse,
@@ -316,8 +317,8 @@ export default function ByosImportModal({
     abortRef.current = controller;
     setCredState('loading');
     setError(null);
-    void fetch('/api/v1/storage/credentials', { signal: controller.signal })
-      .then(async (res) => {
+    void fetchJsonSafe('/api/v1/storage/credentials', { signal: controller.signal })
+      .then((res) => {
         if (controller.signal.aborted) return;
         if (res.status === 401 || res.status === 403) {
           setCredState('unauthenticated');
@@ -327,10 +328,9 @@ export default function ByosImportModal({
           setCredState('error');
           return;
         }
-        const parsed = parseSavedCredentialsResponse(await res.json().catch(() => null)).filter(
+        const parsed = parseSavedCredentialsResponse(res.data).filter(
           (cred) => cred.providerType !== 'http'
         );
-        if (controller.signal.aborted) return;
         setCredentials(parsed);
         setSelectedCredId((prev) => (parsed.some((c) => c.id === prev) ? prev : (parsed[0]?.id ?? '')));
         setCredState('ready');
@@ -355,19 +355,16 @@ export default function ByosImportModal({
     setListing(true);
     setError(null);
     try {
-      const res = await fetch('/api/storage/byos/list', {
+      const { ok, data } = await fetchJsonSafe('/api/storage/byos/list', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credentialId: selectedCredId, prefix: prefix.trim() }),
+        json: { credentialId: selectedCredId, prefix: prefix.trim() },
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (!res.ok) {
+      if (!ok) {
         setError(t('listFailed'));
         return;
       }
-      const data: unknown = await res.json().catch(() => null);
-      if (controller.signal.aborted) return;
       setEntries(parseListedEntries(data));
       setListedOnce(true);
     } catch {

@@ -7,7 +7,7 @@ import { redisUserStore } from '../auth/redis-user-store';
 import type { User } from '../auth/types';
 import { baseCredits } from '../billing/credits';
 import { readConfigVar } from '../config';
-import { normalizeGraphNodes, validateJobGraph, type JobGraph, type TaskNode } from '../jobs/graph';
+import { normalizeGraphNodes, toSchedulerJobGraph, validateJobGraph, type JobGraph, type TaskNode } from '../jobs/graph';
 import { graphReservationUnits } from '../jobs/graph-operations';
 import { namedTasksToJobGraph, type NamedTask, type NamedTaskMap } from '../jobs/named-tasks';
 import { deepMergePresetOptions, presetStore, terminalNamedTaskNames, type PresetRecord } from '../presets';
@@ -392,7 +392,7 @@ async function dispatchWatchedFileJob(params: {
 
   try {
     await withReservedUnit(reservation.reservationId, async (reserved) => {
-      const sealed = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
+      const sealed = sealGraph(graphId, toSchedulerJobGraph(normalizeGraphNodes(graph), graph.failurePolicy));
       await reserved.handOff({
         start: (reservationId) =>
           graphScheduler.initGraph(graphId, sealed, {

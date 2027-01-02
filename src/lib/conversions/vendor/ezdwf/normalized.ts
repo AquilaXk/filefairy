@@ -549,7 +549,7 @@ class StreamEntityList extends LazyEntityList {
 }
 
 /** The clips of an entity that has none: one array for all of them (no writer changes it). */
-const NO_CLIPS: NormalizedClip[] = Object.freeze([]) as unknown as NormalizedClip[];
+const NO_CLIPS: NormalizedClip[] = Object.freeze([] as NormalizedClip[]) as NormalizedClip[];
 
 function transformPoints(points: readonly W2dPoint[], transform: Affine2D): Point2D[] {
   return points.map((point) => transformPoint(transform, point));

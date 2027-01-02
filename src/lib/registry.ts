@@ -19,7 +19,20 @@ const SERVER_FORMAT_METADATA: Record<string, ServerFormatMetadata> = Object.assi
 
 function buildFormatRegistry(): Record<string, FormatDefinition> {
   const registry = Object.create(null) as Record<string, FormatDefinition>;
-  const subtitleDefs = SUBTITLE_DEFINITIONS as unknown as Record<string, FormatDefinition>;
+  const subtitleDefs: Record<string, FormatDefinition> = Object.fromEntries(
+    Object.entries(SUBTITLE_DEFINITIONS).map(([id, def]) => [
+      id,
+      {
+        id: def.id,
+        name: def.name,
+        extension: def.extension,
+        mimeType: def.mimeType,
+        category: def.category as FormatCategory,
+        description: def.description,
+        targetFormats: [...def.targetFormats],
+      },
+    ])
+  );
   for (const summary of Object.values(CLIENT_FORMAT_REGISTRY)) {
     if (Object.hasOwn(subtitleDefs, summary.id)) {
       registry[summary.id] = subtitleDefs[summary.id];

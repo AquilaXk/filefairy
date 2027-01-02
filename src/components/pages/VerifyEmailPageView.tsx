@@ -8,6 +8,7 @@ import { AuthShell } from '@/components/auth/AuthShell';
 import { CONTROL_HEIGHT } from '@/components/auth/AuthForms';
 import { useFragmentToken } from '@/components/auth/useFragmentToken';
 import { useAuthErrorWording } from '@/components/i18n/error-wording';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 
 const LINK_CLASS = 'inline-flex min-h-6 items-center font-medium text-accent-ink hover:underline rounded-xs';
 
@@ -25,15 +26,14 @@ export default function VerifyEmailPageView() {
     setError(null);
     setConfirming(true);
     try {
-      const res = await fetch('/api/auth/email-verification/confirm', {
+      const { ok, status, data } = await fetchJsonSafe('/api/auth/email-verification/confirm', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token }),
+        json: { token },
       });
-      if (res.ok) {
+      if (ok) {
         setDone(true);
       } else {
-        setError(authErrorWording(await res.json().catch(() => ({})), res.status));
+        setError(authErrorWording(data ?? {}, status));
       }
     } catch {
       setError(tAuth('messages.connection'));

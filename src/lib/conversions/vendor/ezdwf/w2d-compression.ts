@@ -26,14 +26,23 @@ function dictionary(): Buffer {
   return cachedDictionary;
 }
 
+function isInflateInfoResult(value: unknown): value is { buffer: Buffer; engine: zlib.Inflate } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'buffer' in value &&
+    Buffer.isBuffer((value as { buffer?: unknown }).buffer) &&
+    'engine' in value
+  );
+}
+
 export function expandZlib(input: Uint8Array, limit: number): ExpandedBlock {
   const preset = dictionary();
   let result: { buffer: Buffer; engine: zlib.Inflate };
   try {
-    result = zlib.inflateSync(input, { dictionary: preset, info: true, maxOutputLength: Math.max(limit, 1) }) as unknown as {
-      buffer: Buffer;
-      engine: zlib.Inflate;
-    };
+    const raw: unknown = zlib.inflateSync(input, { dictionary: preset, info: true, maxOutputLength: Math.max(limit, 1) });
+    if (!isInflateInfoResult(raw)) throw new W2dExpandError('zlib inflateSync did not return info metadata');
+    result = raw;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ERR_BUFFER_TOO_LARGE') throw new W2dExpandError('expanded data exceeds configured limit');

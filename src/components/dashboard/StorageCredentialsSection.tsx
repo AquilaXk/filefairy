@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { useFormatter, useTranslations } from '#intl';
 import type { CreateStorageCredentialInput } from '@/hooks/useDashboardIntegrations';
+import { buildCustomerStorageCredentials } from '@/lib/storage/credential-builder';
 import type {
   CredentialSummary,
   CustomerStorageCredentials,
@@ -98,7 +99,7 @@ function buildCredentialsObject(
   if (providerType === 's3' && forcePathStyle) {
     payload.forcePathStyle = true;
   }
-  return payload as unknown as CustomerStorageCredentials;
+  return buildCustomerStorageCredentials(providerType, payload);
 }
 
 const INPUT_CLASS =

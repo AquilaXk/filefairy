@@ -136,6 +136,7 @@ export function normalizeOpenApiDocument<T extends object>(
     [],
   );
   dropHeaderConst(localized);
+  // Boundary cast: deep JSON clone preserves the structural OpenAPI document shape T after ref normalization.
   return localized as unknown as T;
 }
 

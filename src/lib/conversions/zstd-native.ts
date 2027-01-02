@@ -44,8 +44,22 @@ export interface ZstdZlib {
   constants: { ZSTD_c_compressionLevel: number; ZSTD_c_checksumFlag: number; ZSTD_d_windowLogMax: number };
 }
 
+function isZstdZlib(mod: unknown): mod is ZstdZlib {
+  if (typeof mod !== 'object' || mod === null) return false;
+  const candidate = mod as Partial<ZstdZlib>;
+  return (
+    typeof candidate.zstdCompress === 'function' &&
+    typeof candidate.zstdDecompress === 'function' &&
+    typeof candidate.zstdDecompressSync === 'function' &&
+    typeof candidate.constants?.ZSTD_c_compressionLevel === 'number'
+  );
+}
+
 export function nativeZstdZlib(): ZstdZlib {
-  return zlib as unknown as ZstdZlib;
+  if (!isZstdZlib(zlib)) {
+    throw new ConversionFailedError('Native zstd support in node:zlib is unavailable in this runtime.');
+  }
+  return zlib;
 }
 
 const BLOCK_HEADER_BYTES = 3;

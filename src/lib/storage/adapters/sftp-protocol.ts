@@ -227,6 +227,7 @@ export function assertSftpPort(port: number): number {
 
 /** What the child gets: no secret of the server process, and a HOME that is the call's own temporary directory. */
 export function sftpChildEnv(homeDir: string): NodeJS.ProcessEnv {
+  // Boundary cast: Next.js augments ProcessEnv with required NODE_ENV; child SFTP intentionally omits server env vars.
   return { PATH: SFTP_CHILD_PATH, HOME: homeDir, LANG: 'C.UTF-8' } as unknown as NodeJS.ProcessEnv;
 }
 

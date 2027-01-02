@@ -10,27 +10,11 @@ export const MAX_OPFS_ZIP_BYTES = 2 * 1024 * 1024 * 1024;
 /** Maximum ZIP size buffered in JS memory when OPFS createWritable is unavailable. */
 export const MAX_IN_MEMORY_ZIP_BYTES = 256 * 1024 * 1024;
 
-interface OpfsWritableStream {
-  write(data: BufferSource): Promise<void>;
-  close(): Promise<void>;
-  abort(reason?: unknown): Promise<void>;
-}
-
-interface OpfsFileHandle {
-  createWritable?: () => Promise<OpfsWritableStream>;
-  getFile(): Promise<File>;
-}
-
-interface OpfsDirectoryHandle {
-  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<OpfsDirectoryHandle>;
-  getFileHandle(name: string, options?: { create?: boolean }): Promise<OpfsFileHandle>;
-}
-
 interface OpfsZipTarget {
-  rootDir: OpfsDirectoryHandle;
+  rootDir: FileSystemDirectoryHandle;
   sessionId: string;
-  fileHandle: OpfsFileHandle;
-  writable: OpfsWritableStream;
+  fileHandle: FileSystemFileHandle;
+  writable: FileSystemWritableFileStream;
 }
 
 function sanitizeZipLeafName(filename: string): string {
@@ -70,10 +54,10 @@ async function openOpfsZipTarget(safeName: string): Promise<OpfsZipTarget | null
   if (typeof navigator === 'undefined' || typeof navigator.storage?.getDirectory !== 'function') {
     return null;
   }
-  let rootDir: OpfsDirectoryHandle | undefined;
+  let rootDir: FileSystemDirectoryHandle | undefined;
   let sessionId: string | undefined;
   try {
-    rootDir = (await navigator.storage.getDirectory()) as unknown as OpfsDirectoryHandle;
+    rootDir = await navigator.storage.getDirectory();
     sessionId = createSessionId();
     const easyconvertDir = await rootDir.getDirectoryHandle('easyconvert', { create: true });
     const sessionsDir = await easyconvertDir.getDirectoryHandle('sessions', { create: true });

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocale, useTranslations } from '#intl';
 import { Mail } from 'lucide-react';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { useAuthErrorWording } from '../i18n/error-wording';
 
 /**
@@ -23,15 +24,18 @@ export function EmailVerificationNotice({
 
   useEffect(() => {
     if (initial !== undefined) return;
-    let cancelled = false;
-    fetch('/api/auth/email-verification')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { enabled?: unknown; verified?: unknown } | null) => {
-        if (!cancelled) setUnverified(data?.enabled === true && data.verified === false);
+    const controller = new AbortController();
+    void fetchJsonSafe<{ enabled?: unknown; verified?: unknown }>('/api/auth/email-verification', {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted && res.ok) {
+          setUnverified(res.data?.enabled === true && res.data.verified === false);
+        }
       })
       .catch(() => undefined);
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [initial]);
 
@@ -41,15 +45,14 @@ export function EmailVerificationNotice({
     setSending(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/auth/email-verification/resend', {
+      const { status, data } = await fetchJsonSafe('/api/auth/email-verification/resend', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locale }),
+        json: { locale },
       });
       setMessage(
-        res.status === 202
+        status === 202
           ? { kind: 'sent', text: t('sent') }
-          : { kind: 'error', text: authErrorWording(await res.json().catch(() => ({})), res.status) }
+          : { kind: 'error', text: authErrorWording(data ?? {}, status) }
       );
     } catch {
       setMessage({ kind: 'error', text: t('connection') });

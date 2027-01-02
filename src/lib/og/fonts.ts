@@ -114,6 +114,7 @@ export function loadOgFonts(): Promise<OgFontDescriptor[]> {
     const pending: Promise<OgFontDescriptor[]> = (async (): Promise<OgFontDescriptor[]> => {
       const wasmBytes = fs.readFileSync(resolveHarfBuzzSubsetWasmPath());
       const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+      // Boundary cast: WebAssembly.Instance.exports is an untyped export map for the HarfBuzz subsetter ABI.
       const exp = instance.exports as unknown as HarfBuzzSubsetExports;
 
       const { latin, hangul } = loadParsedFontPair();

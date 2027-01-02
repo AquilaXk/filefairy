@@ -19,15 +19,21 @@ export function hasRedisHashTag(prefixOrKey: string): boolean {
  * Iterates matching keys across every master shard when `client` is a `Redis.Cluster` instance,
  * or across the single node otherwise.
  */
+function isClusterNodeProvider(
+  client: unknown
+): client is { nodes(role: 'master'): Redis[] | Promise<Redis[]> } {
+  return typeof client === 'object' && client !== null && 'nodes' in client && typeof (client as { nodes?: unknown }).nodes === 'function';
+}
+
 export async function* scanClusterSafe(
   client: Redis,
   matchPattern: string,
   count = 200
 ): AsyncGenerator<string[]> {
   let targets: Redis[];
-  if (typeof (client as unknown as { nodes?: unknown }).nodes === 'function') {
+  if (isClusterNodeProvider(client)) {
     await whenReady(client);
-    targets = await Promise.resolve((client as unknown as { nodes(role: 'master'): Redis[] | Promise<Redis[]> }).nodes('master'));
+    targets = await Promise.resolve(client.nodes('master'));
   } else {
     targets = [client];
   }

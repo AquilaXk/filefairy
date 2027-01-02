@@ -374,6 +374,7 @@ export class OcrWorkerPool {
     }
     const started = Tesseract.createWorker(spec.langs, spec.engineMode, workerOptions, TESSERACT_SILENT_CONFIG);
     const worker = await Promise.race([started, startFailed]);
+    // Boundary cast: tesseract.js Worker typings differ across versions from the minimal OcrPooledWorker interface.
     return worker as unknown as OcrPooledWorker;
   }
 

@@ -151,7 +151,12 @@ export async function probeRedis(): Promise<ProbeResult> {
   try {
     await waitProbeClientReady(client, HEALTH_PROBE_TIMEOUT_MS);
     if ((await client.ping()) !== REDIS_PONG) throw new HealthProbeFailure('unreachable');
-    (client as unknown as { connector?: { stream?: { unref?: () => void } } }).connector?.stream?.unref?.();
+    const connector: unknown = Reflect.get(client, 'connector');
+    const stream: unknown =
+      typeof connector === 'object' && connector !== null ? Reflect.get(connector, 'stream') : undefined;
+    if (typeof stream === 'object' && stream !== null && typeof Reflect.get(stream, 'unref') === 'function') {
+      (stream as { unref: () => void }).unref();
+    }
     cachedRedisClient = { key, client };
     return { status: 'ok' };
   } catch (error) {

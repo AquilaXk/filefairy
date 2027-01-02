@@ -9,6 +9,7 @@ import { PACKAGE_SIZES, SUBSCRIPTION_SIZES, type PackageSize, type Product, type
 import type { PublicBillingConfig } from '@/lib/billing/types';
 import { PLAN_CONCURRENCY, PLAN_MAX_FILE_BYTES, PLAN_PROCESSING_MINUTES } from '@/lib/plan-limits';
 import { createIdempotencyKey } from '@/lib/idempotency-key';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 import { refreshViewerPlan } from '@/lib/viewer-plan';
 import { useBillingErrorWording } from '../i18n/error-wording';
 import { useFormatBytes } from '../i18n/format';
@@ -27,7 +28,8 @@ const BUTTON =
 const CARD = 'rounded-md border border-rule bg-surface p-6 sm:p-8 md:p-6 lg:p-5 flex flex-col';
 
 /** The subscription size a volume buys: the smallest subscription is larger than the smallest package, so that volume takes the smallest one. */
-const subscriptionSizeOf = (volume: number): SubscriptionSize => SUBSCRIPTION_SIZES.find((size) => size >= volume) ?? SUBSCRIPTION_SIZES[SUBSCRIPTION_SIZES.length - 1];
+const subscriptionSizeOf = (volume: number): SubscriptionSize =>
+  SUBSCRIPTION_SIZES.find((size) => size >= volume) ?? SUBSCRIPTION_SIZES[SUBSCRIPTION_SIZES.length - 1] ?? 1000;
 
 /** The prices Paddle gives this visitor for every package and subscription on sale, by price id; empty until they arrive. */
 function usePrices(status: PublicBillingConfig | null): Record<string, PlanPrice> {
@@ -190,15 +192,14 @@ async function startCheckout(
   locale: string,
   idempotencyKey: string
 ): Promise<{ payload: unknown; status: number } | 'changed' | undefined> {
-  const res = await fetch('/api/billing/checkout', {
+  const { ok, status: httpStatus, data: payload } = await fetchJsonSafe<CheckoutAnswer>('/api/billing/checkout', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify(product),
+    headers: { 'Idempotency-Key': idempotencyKey },
+    json: product,
   });
-  const payload = (await res.json().catch(() => null)) as CheckoutAnswer;
-  if (!res.ok) return { payload, status: res.status };
+  if (!ok) return { payload, status: httpStatus };
   if (payload?.changed) return 'changed';
-  if (!payload?.checkout) return { payload, status: res.status };
+  if (!payload?.checkout) return { payload, status: httpStatus };
   return (await openCheckout(status, payload.checkout, locale)) ? undefined : { payload: null, status: 502 };
 }
 

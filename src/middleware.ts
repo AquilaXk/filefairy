@@ -377,7 +377,7 @@ function isApiPath(pathname: string): boolean {
 
 function isLocalePrefixedApiPath(pathname: string): boolean {
   const [, first, second] = pathname.split('/');
-  return (routing.locales as readonly string[]).includes(first) && second === 'api';
+  return first !== undefined && (routing.locales as readonly string[]).includes(first) && second === 'api';
 }
 
 function csrfForbiddenResponse(pathname: string, detail: string): NextResponse {

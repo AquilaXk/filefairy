@@ -201,7 +201,7 @@ export function attachJobLifecycleListeners(
 
           // The queue recorded the completed webhook beside the result; fake workers and stalled-job
           // paths that bypassed the queue record it here and drain the outbox.
-          const completedPayload = (result ?? {}) as unknown as Record<string, unknown>;
+          const completedPayload: Record<string, unknown> = result ? { ...result } : {};
           if (!hasJobWebhookOutboxRecorded(job, 'job.completed')) {
             const record = buildJobWebhookRecord({
               event: 'job.completed',

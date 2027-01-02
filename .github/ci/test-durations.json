@@ -480,6 +480,7 @@
   "tests/ezdwf-raster.test.ts": 2.2,
   "tests/fb2-book-structure.test.ts": 10.6,
   "tests/feature-packages.test.ts": 13.9,
+  "tests/fetch-json-poll.test.ts": 0.1,
   "tests/file-source-menu.test.ts": 1.6,
   "tests/filefairy-cli.test.ts": 0.2,
   "tests/filefairy-mcp.test.ts": 0.1,

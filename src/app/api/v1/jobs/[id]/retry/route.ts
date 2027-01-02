@@ -442,6 +442,11 @@ async function retryFailedGraph(
   const fontRefusal = await authorizeRetryCustomFonts(customFontKeys, auth.user.id, instanceUri);
   if (fontRefusal) return fontRefusal;
 
+  const retryJobGraph: JobGraph = {
+    nodes: Object.fromEntries(Object.entries(graph.nodes).map(([nodeId, node]) => [nodeId, { ...node, id: node.id ?? nodeId }])),
+    ...(graph.failurePolicy !== undefined ? { failurePolicy: graph.failurePolicy } : {}),
+  };
+
   if (auth.sandbox) {
     const maxInputSize = stats.reduce((max, info) => Math.max(max, info?.size ?? 0), 0);
     const sandboxRefusal = await verifySandboxJobOrRefusal({
@@ -449,7 +454,7 @@ async function retryFailedGraph(
       fileSize: maxInputSize,
       uploadedBuffer: null,
       inputBufferBase64: undefined,
-      graph: graph as unknown as JobGraph,
+      graph: retryJobGraph,
       storedKeys: Array.from(new Set([...inputKeys, ...customFontKeys])),
       instanceUri,
       rateLimit: auth.rateLimit,
@@ -475,7 +480,7 @@ async function retryFailedGraph(
     originalFilename: state.originalFilename ?? 'graph',
     fileSize: 0,
     options: {},
-    graph: graph as unknown as ReservedSubmission['graph'],
+    graph: retryJobGraph,
     tasks: state.tasks as ReservedSubmission['tasks'],
     namedTasks: Boolean(state.namedTasks),
     input: { storageKey: state.sourceStorageKey, uploadedBuffer: null, fileMeta: null, inputBufferBase64: undefined },

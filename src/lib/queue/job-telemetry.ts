@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import type { IQueueEngine, Job } from './bullmq-engine';
 import type { ConversionRefusalCode } from '../refusal-codes';
 
@@ -128,7 +129,7 @@ function dispatchJobEvent(router: QueueTelemetryRouter, jobId: string | undefine
   }
 }
 
-function getOrCreateTelemetryRouter(queue: IQueueEngine<unknown, unknown>): QueueTelemetryRouter {
+function getOrCreateTelemetryRouter(queue: EventEmitter): QueueTelemetryRouter {
   let router = queueTelemetryRouters.get(queue);
   if (router) return router;
 
@@ -176,7 +177,7 @@ function getOrCreateTelemetryRouter(queue: IQueueEngine<unknown, unknown>): Queu
   return router;
 }
 
-function attachQueueGlobalListeners(queue: IQueueEngine<unknown, unknown>, router: QueueTelemetryRouter): void {
+function attachQueueGlobalListeners(queue: EventEmitter, router: QueueTelemetryRouter): void {
   if (router.attached) return;
   queue.on('progress', router.onProgress);
   queue.on('completed', router.onCompleted);
@@ -185,7 +186,7 @@ function attachQueueGlobalListeners(queue: IQueueEngine<unknown, unknown>, route
   router.attached = true;
 }
 
-function detachQueueGlobalListeners(queue: IQueueEngine<unknown, unknown>, router: QueueTelemetryRouter): void {
+function detachQueueGlobalListeners(queue: EventEmitter, router: QueueTelemetryRouter): void {
   if (!router.attached) return;
   queue.off('progress', router.onProgress);
   queue.off('completed', router.onCompleted);
@@ -204,9 +205,8 @@ export function subscribeToJobTelemetry<T = unknown, R = unknown>(
   jobId: string,
   onEvent: (event: JobTelemetryEvent) => void
 ): () => void {
-  const genericQueue = queue as unknown as IQueueEngine<unknown, unknown>;
-  const router = getOrCreateTelemetryRouter(genericQueue);
-  attachQueueGlobalListeners(genericQueue, router);
+  const router = getOrCreateTelemetryRouter(queue);
+  attachQueueGlobalListeners(queue, router);
 
   let listeners = router.byJobId.get(jobId);
   if (!listeners) {
@@ -216,7 +216,7 @@ export function subscribeToJobTelemetry<T = unknown, R = unknown>(
       dispatchJobEvent(router, jobId, e);
     };
     router.telemetryHandlers.set(jobId, onTelemetry);
-    genericQueue.on?.(`telemetry:${jobId}`, onTelemetry);
+    queue.on?.(`telemetry:${jobId}`, onTelemetry);
   }
   listeners.add(onEvent);
 
@@ -232,11 +232,11 @@ export function subscribeToJobTelemetry<T = unknown, R = unknown>(
       const onTelemetry = router.telemetryHandlers.get(jobId);
       if (onTelemetry) {
         router.telemetryHandlers.delete(jobId);
-        genericQueue.off?.(`telemetry:${jobId}`, onTelemetry);
+        queue.off?.(`telemetry:${jobId}`, onTelemetry);
       }
     }
     if (router.byJobId.size === 0) {
-      detachQueueGlobalListeners(genericQueue, router);
+      detachQueueGlobalListeners(queue, router);
     }
   };
 }

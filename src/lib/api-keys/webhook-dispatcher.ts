@@ -548,6 +548,7 @@ export class WebhookDispatcher {
     try {
       // Always undici's own fetch through the pinned dispatcher: `globalThis.fetch` is replaced by the framework (and by test doubles),
       // and a delivery through a replaced one would skip the address check of `createSsrfSafeAgent`. A test injects its own fetch.
+      // Boundary cast: injected test fetch doubles use DOM Fetch typing while undiciFetch expects UndiciRequestInit.
       const fetchFn = (this.customFetch ?? undiciFetch) as unknown as typeof undiciFetch;
       const response = await fetchFn(targetUrl, {
         method: 'POST',

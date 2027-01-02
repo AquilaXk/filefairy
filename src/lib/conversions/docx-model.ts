@@ -1,6 +1,6 @@
 import type { ZipArchiveLike } from '../archive/zip-archive';
 import { InflateBudget } from './bounded-inflate';
-import { readZipEntryBytes } from './zip-entry-reader';
+import { declaredZipEntrySize, readZipEntryBytes } from './zip-entry-reader';
 import { ConversionFailedError, PayloadLimitError } from '../types';
 import { assertEmbeddableImageWithinLimit } from './image-input-limits';
 import { BlockSink, BodySink, DocumentContext, assembleDocument, listFormatOf, type TableDraftCell } from './document-model/build';
@@ -127,7 +127,7 @@ function findDescendants(root: XmlElement, local: string): XmlElement[] {
 async function readPart(zip: ZipArchiveLike, partPath: string, limit: number, budget?: InflateBudget): Promise<Buffer | undefined> {
   const entry = zip.file(partPath);
   if (!entry) return undefined;
-  const declared = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;
+  const declared = declaredZipEntrySize(entry);
   if (declared !== undefined && declared > limit) {
     throw new PayloadLimitError(`"${partPath}" declares ${declared} bytes, more than the ${limit} byte limit.`);
   }

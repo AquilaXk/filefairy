@@ -113,11 +113,12 @@ export function svgPageEncoder(
   fallbacks: MetafileFallbacks = {}
 ): (svg: Buffer, entryName: string) => Promise<Buffer> {
   const encode = SVG_PAGE_ENCODERS[target];
+  if (!encode) throw new UnsupportedOptionError(`Unsupported SVG page target format: "${target}".`);
   const pages = pageNumbersOf(rendered);
   const textLayers = textLayersOf(readPdf, pages, access);
   const zipped = rendered.filename.endsWith('.zip');
   return async (svg, entryName) => {
-    const page = zipped ? Number(PAGE_ENTRY_NUMBER.exec(entryName)?.[1]) : pages[0];
+    const page = zipped ? Number(PAGE_ENTRY_NUMBER.exec(entryName)?.[1]) : (pages[0] ?? 1);
     try {
       const sized = pageInPoints(svg);
       if (fallbacks.pageRaster && PICTURE_METAFILE_TARGETS.has(target)) return await writeMetafilePageWithPictures(sized, target as MetafileFormat, page, fallbacks.pageRaster);

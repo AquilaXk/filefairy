@@ -587,6 +587,7 @@ export async function runWasmWorkerJob(
 const workerEngine = new WasmEngine();
 
 if (isDedicatedWorkerScope()) {
+  // Boundary cast: project tsconfig uses DOM lib where `self` is typed as Window rather than DedicatedWorkerGlobalScope.
   const workerSelf = self as unknown as {
     onmessage: ((e: MessageEvent<WasmWorkerMessage>) => Promise<void>) | null;
     postMessage: (message: Record<string, unknown>, transfer: Transferable[]) => void;

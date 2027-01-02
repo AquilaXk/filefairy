@@ -649,6 +649,7 @@ async function runSignedGraphInProcess(params: {
         signal,
         log: async () => {},
         updateProgress: async () => {},
+        // Boundary cast: inline synchronous execution passes a minimal Job facade consumed by processGraphNodeJob.
       } as unknown as Job<ConversionJobData, ConversionJobResult>;
 
       const result = await processGraphNodeJob(job, undefined, storageProvider, OPTIMIZERS, {
@@ -986,14 +987,8 @@ export async function runSignedUrlSingleflight(params: {
   }
 
   const controller = new AbortController();
-  const entry: SingleflightEntry = {
-    waiters: 1,
-    settled: false,
-    controller,
-    promise: Promise.resolve() as unknown as Promise<SingleflightOutcome>,
-  };
-
-  entry.promise = (async () => {
+  let entryRef: SingleflightEntry | undefined;
+  const promise: Promise<SingleflightOutcome> = (async () => {
     try {
       return await runWithRedisSingleflight({
         sfKeyHash,
@@ -1002,12 +997,22 @@ export async function runSignedUrlSingleflight(params: {
         runLeader: params.runLeader,
       });
     } finally {
-      entry.settled = true;
-      if (inFlightCacheRuns.get(sfKeyHash) === entry) {
-        inFlightCacheRuns.delete(sfKeyHash);
+      if (entryRef) {
+        entryRef.settled = true;
+        if (inFlightCacheRuns.get(sfKeyHash) === entryRef) {
+          inFlightCacheRuns.delete(sfKeyHash);
+        }
       }
     }
   })();
+
+  const entry: SingleflightEntry = {
+    waiters: 1,
+    settled: false,
+    controller,
+    promise,
+  };
+  entryRef = entry;
 
   // Prevent unhandled rejection warnings when all waiters abort before leader settles.
   entry.promise.catch(() => undefined);

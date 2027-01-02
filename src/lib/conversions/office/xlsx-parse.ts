@@ -951,6 +951,6 @@ export async function parseAllXlsxWorksheets(zipOrBuffer: ZipArchiveLike | Buffe
  * The row that pads a sheet out to the number of its next row. Every padded row shares this frozen array, so a sheet whose cells sit
  * on its last row costs one reference per empty row and not two arrays; a reader that tried to write into it would throw.
  */
-const XLSX_EMPTY_ROW: string[] = Object.freeze([]) as unknown as string[];
+const XLSX_EMPTY_ROW: string[] = Object.freeze([] as string[]) as string[];
 
-const XLSX_EMPTY_STRUCTURED_ROW: OfficeWorksheetCell[] = Object.freeze([]) as unknown as OfficeWorksheetCell[];
+const XLSX_EMPTY_STRUCTURED_ROW: OfficeWorksheetCell[] = Object.freeze([] as OfficeWorksheetCell[]) as OfficeWorksheetCell[];

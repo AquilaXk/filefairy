@@ -351,7 +351,9 @@ export function buildJobPayload(
   const map: NamedTaskMap = {};
   for (let i = 0; i < tasks.length; i++) {
     const name = resolvedNames[i];
-    map[name] = buildNamedTaskEntry(tasks[i], name, validNames);
+    const task = tasks[i];
+    if (name === undefined || !task) continue;
+    map[name] = buildNamedTaskEntry(task, name, validNames);
   }
   return {
     tasks: map,

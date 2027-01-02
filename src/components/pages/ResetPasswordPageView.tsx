@@ -9,6 +9,7 @@ import { AuthErrorNotice, AuthSuccessNotice } from '@/components/auth/AuthNotice
 import { CONTROL_HEIGHT, validateRegistrationInput } from '@/components/auth/AuthForms';
 import { useFragmentToken } from '@/components/auth/useFragmentToken';
 import { useAuthErrorWording } from '@/components/i18n/error-wording';
+import { fetchJsonSafe } from '@/lib/client-fetch';
 
 const LINK_CLASS = 'inline-flex min-h-6 items-center font-medium text-accent-ink hover:underline rounded-xs';
 const INPUT_CLASS = `${CONTROL_HEIGHT} w-full px-2.5 rounded-xs border border-rule-strong bg-sunken text-ink text-base transition-colors`;
@@ -37,15 +38,14 @@ export default function ResetPasswordPageView() {
     }
     setSaving(true);
     try {
-      const res = await fetch('/api/auth/password-reset/confirm', {
+      const { ok, status, data } = await fetchJsonSafe('/api/auth/password-reset/confirm', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, password }),
+        json: { token, password },
       });
-      if (res.ok) {
+      if (ok) {
         setDone(true);
       } else {
-        setError(authErrorWording(await res.json().catch(() => ({})), res.status));
+        setError(authErrorWording(data ?? {}, status));
       }
     } catch {
       setError(tAuth('messages.connection'));

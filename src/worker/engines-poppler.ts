@@ -68,7 +68,7 @@ export async function countPagesOfReadablePdf(
         signal,
       });
       const match = res.stdout.toString('utf-8').match(/Pages:\s+(\d+)/i);
-      if (match) {
+      if (match?.[1] !== undefined) {
         const pages = Number.parseInt(match[1], 10);
         if (pages > 0) return pages;
       }
@@ -218,9 +218,9 @@ function matchOutputPageFiles(
     .map((f) => {
       const m = pageRegex.exec(f);
       let pageNum = 0;
-      if (m) {
+      if (m?.[1] !== undefined) {
         pageNum = Number.parseInt(m[1], 10);
-      } else if (files.length === 1 && requestedPages.length === 1) {
+      } else if (files.length === 1 && requestedPages.length === 1 && requestedPages[0] !== undefined) {
         pageNum = requestedPages[0];
       }
       return { file: f, pageNum };
@@ -265,6 +265,7 @@ async function finalizeMultiPageOutput(params: FinalizeMultiPageParams): Promise
 
   if (isSingleOutput) {
     const selected = resolvedFiles[0];
+    if (!selected) throw new Error('Poppler rendering produced no output page files.');
     const tempOutputPath = path.join(tempDir, selected.file);
     const persistedPath = preserveOutput(tempOutputPath, tgt, options, vfsPayload);
     const result = createConversionResult(persistedPath, tgt, baseName, 'native-poppler', Date.now() - startTime);

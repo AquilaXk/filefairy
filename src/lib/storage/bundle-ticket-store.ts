@@ -26,11 +26,13 @@ const CONSUME_BUNDLE_TICKET_LUA_SCRIPT =
 const GLOBAL_STORE_SYMBOL = Symbol.for('easyconvert.bundleTicketStore');
 
 function localStore(): Map<string, BundleTicketRecord> {
-  const g = globalThis as unknown as Record<symbol, Map<string, BundleTicketRecord> | undefined>;
-  if (!g[GLOBAL_STORE_SYMBOL]) {
-    g[GLOBAL_STORE_SYMBOL] = new Map<string, BundleTicketRecord>();
+  const existing: unknown = Reflect.get(globalThis, GLOBAL_STORE_SYMBOL);
+  if (existing instanceof Map) {
+    return existing as Map<string, BundleTicketRecord>;
   }
-  return g[GLOBAL_STORE_SYMBOL];
+  const created = new Map<string, BundleTicketRecord>();
+  Reflect.set(globalThis, GLOBAL_STORE_SYMBOL, created);
+  return created;
 }
 
 function ticketRedisKey(ticket: string): string {

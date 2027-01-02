@@ -248,10 +248,8 @@ function pieceWidth(glyphs: readonly ShapedGlyph[], unitsPerEm: number, fontSize
 }
 
 function faceMetrics(face: PdfFontFace, fontSize: number): { ascent: number; descent: number; gap: number } {
-  const unitsPerEm = face.font.unitsPerEm;
-  const scale = fontSize / unitsPerEm;
-  const font = face.font as unknown as { ascent: number; descent: number; lineGap: number };
-  return { ascent: font.ascent * scale, descent: -font.descent * scale, gap: font.lineGap * scale };
+  const scale = fontSize / face.font.unitsPerEm;
+  return { ascent: face.font.ascent * scale, descent: -face.font.descent * scale, gap: face.font.lineGap * scale };
 }
 
 /** Builds the display-ordered line [start, end) of one paragraph from its shaped pieces. */

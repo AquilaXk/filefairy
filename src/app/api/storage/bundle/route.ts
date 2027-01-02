@@ -269,14 +269,16 @@ async function verifyBundleFiles(
     );
     for (let i = 0; i < batch.length; i++) {
       const result = checks[i];
+      const key = batch[i];
+      if (!result || key === undefined) continue;
       if (result.ok) {
-        verifiedByKey.set(batch[i], result.size);
+        verifiedByKey.set(key, result.size);
         continue;
       }
       if (result.kind === 'auth') {
         return { response: result.response };
       }
-      unavailableKeys.push(batch[i]);
+      unavailableKeys.push(key);
       if (!firstUnavailable) {
         firstUnavailable = { status: result.status, body: result.body };
       }
@@ -296,7 +298,10 @@ async function verifyBundleFiles(
   const verifiedFiles: VerifiedBundleFile[] = [];
   let totalBytes = 0;
   for (let i = 0; i < files.length; i++) {
-    const { key } = files[i];
+    const file = files[i];
+    const name = uniqueNames[i];
+    if (!file || name === undefined) continue;
+    const { key } = file;
     const size = verifiedByKey.get(key) ?? 0;
     totalBytes += size;
     if (totalBytes > MAX_BUNDLE_TOTAL_BYTES) {
@@ -307,7 +312,7 @@ async function verifyBundleFiles(
         ),
       };
     }
-    verifiedFiles.push({ key, name: uniqueNames[i], size });
+    verifiedFiles.push({ key, name, size });
   }
   return { verifiedFiles, totalBytes };
 }
@@ -462,6 +467,7 @@ function createBundleZipResponse(
     onRequestAbort();
   }
 
+  // Boundary cast: NextResponse accepts Node Readable streams at runtime though BodyInit only lists DOM streams.
   return new NextResponse(guardedZipStream as unknown as BodyInit, {
     status: 200,
     headers: {

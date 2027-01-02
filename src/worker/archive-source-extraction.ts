@@ -155,10 +155,11 @@ async function unwrapStreamPayload(
   includePatterns: string[] | undefined,
   src: string
 ): Promise<SourceExtraction> {
-  if (wrapper.files.length !== 1) {
+  const firstFile = wrapper.files[0];
+  if (wrapper.files.length !== 1 || !firstFile) {
     throw new UnreadableArchiveError(`The compressed file unpacked to ${wrapper.files.length} files where one was expected.`);
   }
-  const payload = wrapper.files[0].absPath;
+  const payload = firstFile.absPath;
   if (classifyUnpacked(readFirstTarBlock(payload)) === 'plain') {
     const memberName = memberNameFor(request.archiveName ?? '');
     const selected = matchArchiveGlob(memberName, includePatterns);

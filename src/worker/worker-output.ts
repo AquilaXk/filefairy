@@ -231,11 +231,16 @@ function writeVectored(fd: number, pending: readonly Uint8Array[]): void {
     const total = fs.writevSync(fd, rest);
     let written = total;
     let skipped = 0;
-    while (skipped < rest.length && written >= rest[skipped].byteLength) written -= rest[skipped++].byteLength;
+    while (skipped < rest.length) {
+      const seg = rest[skipped];
+      if (!seg || written < seg.byteLength) break;
+      written -= seg.byteLength;
+      skipped++;
+    }
     if (skipped === rest.length && written > 0) throw new Error('The output file reported more bytes written than were pending.');
     const next = rest.slice(skipped);
     if (total === 0 && next.length > 0) throw new Error('The output file accepted no bytes of the write.');
-    if (written > 0) next[0] = next[0].subarray(written);
+    if (written > 0 && next[0]) next[0] = next[0].subarray(written);
     rest = next;
   }
 }

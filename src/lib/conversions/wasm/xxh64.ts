@@ -163,6 +163,14 @@ interface Xxh64Instance {
 
 let instance: Xxh64Instance | null | undefined;
 
+function isXxh64Exports(exports: WebAssembly.Exports): exports is WebAssembly.Exports & Xxh64Exports {
+  return (
+    typeof exports.init === 'function' &&
+    typeof exports.update === 'function' &&
+    typeof exports.finish === 'function'
+  );
+}
+
 /** The shared kernel instance, or null when this runtime has no WebAssembly (decided once). */
 function kernel(): Xxh64Instance | null {
   if (instance !== undefined) return instance;
@@ -175,7 +183,11 @@ function kernel(): Xxh64Instance | null {
     const pages = Math.ceil((CHUNK_PTR + CHUNK_BYTES) / BYTES_PER_PAGE);
     const memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
     const created = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory } });
-    instance = { bytes: new Uint8Array(memory.buffer), view: new DataView(memory.buffer), exports: created.exports as unknown as Xxh64Exports };
+    if (!isXxh64Exports(created.exports)) {
+      instance = null;
+      return instance;
+    }
+    instance = { bytes: new Uint8Array(memory.buffer), view: new DataView(memory.buffer), exports: created.exports };
   } catch {
     instance = null;
   }

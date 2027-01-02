@@ -183,7 +183,11 @@ export function useToolRun(tool: WebTool) {
       const to = from + delta;
       if (from < 0 || to < 0 || to >= current.length) return current;
       const next = [...current];
-      [next[from], next[to]] = [next[to], next[from]];
+      const fromItem = next[from];
+      const toItem = next[to];
+      if (!fromItem || !toItem) return current;
+      next[from] = toItem;
+      next[to] = fromItem;
       return next;
     });
   };
@@ -195,6 +199,7 @@ export function useToolRun(tool: WebTool) {
       if (from < 0 || to < 0 || from >= current.length || to >= current.length || from === to) return current;
       const next = [...current];
       const [item] = next.splice(from, 1);
+      if (!item) return current;
       next.splice(to, 0, item);
       return next;
     });

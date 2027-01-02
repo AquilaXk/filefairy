@@ -358,9 +358,11 @@ class FetcherChild {
       detached: true,
     });
     this.process.unref();
-    (this.process.stdout as unknown as { unref?: () => void }).unref?.();
-    (this.process.stdin as unknown as { unref?: () => void }).unref?.();
-    (this.process.stderr as unknown as { unref?: () => void }).unref?.();
+    for (const stream of [this.process.stdout, this.process.stdin, this.process.stderr] as readonly unknown[]) {
+      if (typeof stream === 'object' && stream !== null && 'unref' in stream && typeof (stream as { unref?: unknown }).unref === 'function') {
+        (stream as { unref: () => void }).unref();
+      }
+    }
     this.process.stdin?.on('error', () => undefined);
     this.process.stdout?.on('data', (chunk: Buffer) => this.onData(chunk));
     this.process.stderr?.on('data', (chunk: Buffer) => {

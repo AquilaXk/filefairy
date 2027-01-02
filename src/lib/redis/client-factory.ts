@@ -123,10 +123,11 @@ function createClusterRedisClient(
     throw new Error('REDIS_CLUSTER_NODES is required when REDIS_MODE is cluster.');
   }
   const nodes = parseHostPortEndpoints(clusterRaw, 'REDIS_CLUSTER_NODES');
-  const ClusterCtor = (Redis as unknown as { Cluster?: typeof Redis.Cluster }).Cluster;
+  const ClusterCtor = Redis.Cluster;
   if (typeof ClusterCtor !== 'function') {
     throw new Error('ioredis Cluster constructor is unavailable in this runtime.');
   }
+  // ioredis Cluster implements the command surface of Redis without extending the Redis class type.
   return new ClusterCtor(nodes, {
     lazyConnect: baseOptions.lazyConnect ?? false,
     enableReadyCheck: baseOptions.enableReadyCheck ?? true,

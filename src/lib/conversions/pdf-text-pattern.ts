@@ -463,6 +463,33 @@ function stepTileOp(fn: number, args: readonly unknown[] | undefined, w: TileWal
  * Classifies a PDF Type 1 tiling pattern into a DrawingML `<a:pattFill>` preset (or solid fill for opaque full-cell
  * tiles), transforming tile marks into viewport orientation via `toViewport`.
  */
+function toTileOpsTable(ops: Record<string, number>): TileOpsTable {
+  const op = (name: keyof TileOpsTable): number => ops[name] ?? -1;
+  return {
+    save: op('save'),
+    restore: op('restore'),
+    transform: op('transform'),
+    setLineWidth: op('setLineWidth'),
+    setFillRGBColor: op('setFillRGBColor'),
+    setStrokeRGBColor: op('setStrokeRGBColor'),
+    setFillGray: op('setFillGray'),
+    setStrokeGray: op('setStrokeGray'),
+    setFillCMYKColor: op('setFillCMYKColor'),
+    setStrokeCMYKColor: op('setStrokeCMYKColor'),
+    constructPath: op('constructPath'),
+    paintImageMaskXObject: op('paintImageMaskXObject'),
+    paintImageMaskXObjectGroup: op('paintImageMaskXObjectGroup'),
+    fill: op('fill'),
+    eoFill: op('eoFill'),
+    stroke: op('stroke'),
+    closeStroke: op('closeStroke'),
+    fillStroke: op('fillStroke'),
+    eoFillStroke: op('eoFillStroke'),
+    closeFillStroke: op('closeFillStroke'),
+    closeEOFillStroke: op('closeEOFillStroke'),
+  };
+}
+
 export function resolveTilingPattern(
   ref: TilingPatternRef,
   ops: Record<string, number>,
@@ -470,7 +497,7 @@ export function resolveTilingPattern(
   fillAlpha: number
 ): ResolvedTilingPattern | null {
   if (fillAlpha <= 0) return null;
-  const o = ops as unknown as TileOpsTable;
+  const o = toTileOpsTable(ops);
   const cellArea = Math.max(ref.xstep * ref.ystep, (ref.bbox[2] - ref.bbox[0]) * (ref.bbox[3] - ref.bbox[1]));
   if (!Number.isFinite(cellArea) || cellArea <= 1e-8) return null;
   const vp0 = toViewport({ x: 0, y: 0 });

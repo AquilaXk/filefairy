@@ -195,7 +195,10 @@ function streamedArchiveResult(
     const persistedPath = writeOutputSegments(streamed.segments, tgt, options, vfsPayload);
     return createConversionResult(persistedPath, tgt, baseName, 'native-7z', Date.now() - startTime);
   }
-  const buffer = streamed.segments.length === 1 ? Buffer.from(streamed.segments[0].buffer, streamed.segments[0].byteOffset, streamed.segments[0].byteLength) : Buffer.concat(streamed.segments);
+  const singleSegment = streamed.segments.length === 1 ? streamed.segments[0] : undefined;
+  const buffer = singleSegment
+    ? Buffer.from(singleSegment.buffer, singleSegment.byteOffset, singleSegment.byteLength)
+    : Buffer.concat(streamed.segments);
   return {
     mimeType: getMimeType(tgt),
     filename: `${baseName}.${tgt}`,

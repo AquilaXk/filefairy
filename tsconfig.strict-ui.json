@@ -1,0 +1,35 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
+    "incremental": false
+  },
+  "include": [
+    "next-env.d.ts",
+    "src/app/**/*.ts",
+    "src/app/**/*.tsx",
+    "src/components/**/*.ts",
+    "src/components/**/*.tsx",
+    "src/hooks/**/*.ts",
+    "src/hooks/**/*.tsx",
+    "src/i18n/**/*.ts",
+    "src/i18n/**/*.tsx",
+    "src/worker/**/*.ts",
+    "src/middleware.ts",
+    "src/lib/http/**/*.ts",
+    "src/lib/client-fetch.ts",
+    "src/lib/client-job-poll.ts",
+    "src/lib/storage/credential-builder.ts",
+    "packages/filefairy-mcp/src/**/*.ts",
+    "packages/filefairy-subtitles/src/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "sdk",
+    "packages/*/dist",
+    "docs-site",
+    ".worktrees",
+    "ab-base",
+    "src/app/api/auth/**"
+  ]
+}

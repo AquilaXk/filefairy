@@ -2,6 +2,7 @@ import { StorageAdapterError } from '@/lib/storage/adapters/adapter-interface';
 import { createStorageAdapter, validateExternalEndpointUrl } from '@/lib/storage/adapters';
 import { MAX_STORAGE_IMPORT_OBJECTS } from '@/lib/storage/customer-storage-limits';
 import { remotePathProblem } from '@/lib/storage/customer-storage-paths';
+import { buildCustomerStorageCredentials } from '@/lib/storage/credential-builder';
 import type { CustomerStorageCredentials } from '@/lib/storage/credentials-vault';
 import { STORAGE_EXPORT_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from './graph-operations';
 import { sanitizeNodeOutputFilename } from '../queue/graph/node-jobs';
@@ -82,7 +83,7 @@ function inlineCredentialProblems(at: string, kind: StorageKind, credentials: Re
     return [{ path: `${at}.privateKey`, code: 'INVALID_STORAGE_CREDENTIALS', message: 'An SFTP node signs in with a private key ("privateKey"); password sign-in is not supported.' }];
   }
   try {
-    const creds = { type: kind, ...credentials } as unknown as CustomerStorageCredentials;
+    const creds = buildCustomerStorageCredentials(kind, credentials);
     createStorageAdapter(creds);
     if (creds.type === 'webdav') {
       validateExternalEndpointUrl(creds.url, 'webdav');

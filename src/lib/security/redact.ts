@@ -624,16 +624,15 @@ export function redactForOutput<T>(value: T): T {
 }
 
 function scrubOwnProperties(error: Error, queue: { error: Error; depth: number }[], depth: number, pathRoots: readonly string[]): void {
-  const record = error as unknown as Record<string, unknown>;
   for (const key of Object.keys(error).slice(0, MAX_ERROR_PROPERTIES)) {
-    const item = record[key];
+    const item: unknown = Reflect.get(error, key);
     try {
       if (item instanceof Error) {
         queue.push({ error: item, depth: depth + 1 });
       } else if (typeof item === 'string') {
-        record[key] = redactFailureText(item, pathRoots);
+        Reflect.set(error, key, redactFailureText(item, pathRoots));
       } else if (typeof item === 'object' && item !== null) {
-        record[key] = redactForOutput(item);
+        Reflect.set(error, key, redactForOutput(item));
       }
     } catch {
       // A read-only property cannot be edited; callers also mask the text they copy out of it.

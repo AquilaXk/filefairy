@@ -396,6 +396,7 @@ export default function JobBuilderPageView() {
       if (target < 0 || target >= prev.length) return prev;
       const copy = [...prev];
       const [item] = copy.splice(index, 1);
+      if (!item) return prev;
       copy.splice(target, 0, item);
       return copy;
     });
@@ -480,9 +481,9 @@ export default function JobBuilderPageView() {
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, tab: OutputTab) => {
     const idx = OUTPUT_TABS.indexOf(tab);
     let next: OutputTab | null = null;
-    if (event.key === 'ArrowRight') next = OUTPUT_TABS[(idx + 1) % OUTPUT_TABS.length];
-    else if (event.key === 'ArrowLeft') next = OUTPUT_TABS[(idx - 1 + OUTPUT_TABS.length) % OUTPUT_TABS.length];
-    else if (event.key === 'Home') next = OUTPUT_TABS[0];
+    if (event.key === 'ArrowRight') next = OUTPUT_TABS[(idx + 1) % OUTPUT_TABS.length] ?? null;
+    else if (event.key === 'ArrowLeft') next = OUTPUT_TABS[(idx - 1 + OUTPUT_TABS.length) % OUTPUT_TABS.length] ?? null;
+    else if (event.key === 'Home') next = OUTPUT_TABS[0] ?? null;
     else if (event.key === 'End') next = OUTPUT_TABS.at(-1) ?? null;
     if (next) {
       event.preventDefault();

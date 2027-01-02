@@ -29,7 +29,7 @@ export function resolveAllowedVideoCodecs(
   targetFormat: string
 ): ReadonlyArray<VideoCodecOption> {
   const tgt = targetFormat.toLowerCase();
-  return Object.hasOwn(VIDEO_CODECS_BY_TARGET, tgt) ? VIDEO_CODECS_BY_TARGET[tgt] : [];
+  return Object.hasOwn(VIDEO_CODECS_BY_TARGET, tgt) ? (VIDEO_CODECS_BY_TARGET[tgt] ?? []) : [];
 }
 
 export function resolveSelectableVideoCodecs(
@@ -283,7 +283,7 @@ export function resolveEffectiveAudioCodec(
   tgt: string,
   selectedCodec?: AudioCodec
 ): AudioCodec | undefined {
-  const allowed = Object.hasOwn(AUDIO_CODECS_BY_TARGET, tgt) ? AUDIO_CODECS_BY_TARGET[tgt] : [];
+  const allowed = Object.hasOwn(AUDIO_CODECS_BY_TARGET, tgt) ? (AUDIO_CODECS_BY_TARGET[tgt] ?? []) : [];
   if (selectedCodec && allowed.includes(selectedCodec)) return selectedCodec;
   if (Object.hasOwn(DEFAULT_EFFECTIVE_AUDIO_CODEC, tgt)) return DEFAULT_EFFECTIVE_AUDIO_CODEC[tgt];
   if (LOSSLESS_AUDIO_TARGETS.has(tgt)) return 'pcm_s16le';
@@ -327,7 +327,7 @@ export function resolveAudioCapabilities(
   selectedCodec?: AudioCodec
 ): AudioCapabilities {
   const tgt = targetFormat.toLowerCase();
-  const allowedCodecs = Object.hasOwn(AUDIO_CODECS_BY_TARGET, tgt) ? AUDIO_CODECS_BY_TARGET[tgt] : [];
+  const allowedCodecs = Object.hasOwn(AUDIO_CODECS_BY_TARGET, tgt) ? (AUDIO_CODECS_BY_TARGET[tgt] ?? []) : [];
   const effectiveCodec = resolveEffectiveAudioCodec(tgt, selectedCodec);
   const isFixedNarrowband = tgt === 'amr' || tgt === 'dss';
   const canConfigureBitrate =

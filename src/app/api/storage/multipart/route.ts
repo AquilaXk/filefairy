@@ -437,7 +437,8 @@ function selectCompletionParts(requested: unknown, stored: readonly StoredPart[]
   if (chosen.length === 0) return { problem: 'The upload has no part to complete.' };
   const outOfPlace = chosen.findIndex((part, index) => part.partNumber !== index + 1);
   if (outOfPlace >= 0) {
-    return { problem: `The parts must be numbered 1, 2, 3 and so on in order, each once; position ${outOfPlace + 1} holds part ${chosen[outOfPlace].partNumber}.` };
+    const misplacedPart = chosen[outOfPlace];
+    return { problem: `The parts must be numbered 1, 2, 3 and so on in order, each once; position ${outOfPlace + 1} holds part ${misplacedPart?.partNumber ?? 'unknown'}.` };
   }
   const size = chosen.reduce((sum, part) => sum + part.size, 0);
   if (size !== totalSize) return { problem: `The parts hold ${size} bytes, but the upload declared ${totalSize} bytes.` };
