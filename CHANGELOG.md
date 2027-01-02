@@ -2,6 +2,19 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.17.9] - 2027-01-03
+
+### Changed
+
+- Suspend all pricing plans and billing routes by default (`PRICING_ENABLED=false`, policy 660): `/pricing` returns HTTP 404, `/api/billing/status` reports `enabled: false`, and `/api/billing/{checkout,portal,webhook}` return HTTP 503 while keeping payment modules dormant for future reactivation.
+- Unlock completely free unlimited conversions with no daily credit quota blocking anonymous or signed-in callers (`GET /api/keys/usage` reports `unlimited: true`, `GET /api/v1/operations` reports `baseWeight: 0` across all 40 DAG operations, signed-in max file size rises to 10 GiB with 1 GiB retained for anonymous uploads, concurrency rises to 25, async processing timeout rises to 60 min, API key burst rises to 100/20s, and queue priority unifies to `1`) while retaining all DoS and fail-closed safety bounds.
+- Remove pricing navigation links, footer refund links, sitemap pricing entries, tier badges, credit meters, and upgrade prompts across all 5 UI locales (`en`, `ko`, `es`, `de`, `fr`), API documentation, OpenAPI schemas, and generated TypeScript/Python SDKs.
+- Refresh `README.md`, `README.ko.md`, `docs-site` content, and all 14 `docs-site/public/media/*` workspace screenshots and demo videos to match the current free-mode UI and feature set.
+
+### Fixed
+
+- Return a plain `unlimitedQuotaUsage()` object (and strip the non-enumerable `QUOTA_ALLOWANCE_SYMBOL` when pricing is enabled) in `loadDashboardSnapshot` so Server-to-Client Component serialization in `/dashboard` emits zero runtime warnings and matches `GET /api/keys/usage`.
+
 ## [0.17.0] - 2026-12-29
 
 ### Added
