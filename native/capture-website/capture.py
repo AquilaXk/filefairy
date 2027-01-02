@@ -24,7 +24,21 @@ import struct
 import sys
 import threading
 
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
+
+OFFLINE_HTML_MODE = 'offline_html'
+MAX_OFFLINE_HTML_BYTES = 16 * 1024 * 1024
+MAX_OFFLINE_PDF_BYTES = 256 * 1024 * 1024
+OFFLINE_ALLOWED_SCHEMES = ('data', 'about')
+OFFLINE_ALLOWED_DATA_PREFIXES = (
+    'data:image/',
+    'data:font/',
+    'data:text/css',
+    'data:application/font-',
+    'data:application/x-font-',
+    'data:application/vnd.ms-fontobject',
+    'data:application/octet-stream',
+)
 
 MAX_FULL_PAGE_HEIGHT = 16384
 MAX_DELAY_MS = 30000
@@ -676,11 +690,100 @@ def chromium_flags(request):
     return ' '.join(flags)
 
 
+def offline_chromium_flags():
+    """Chromium switches for strict offline local HTML rendering: no proxy exemption and every DNS lookup fails closed."""
+    flags = list(CHROMIUM_FLAGS)
+    flags.append('--host-resolver-rules="MAP * ~NOTFOUND"')
+    return ' '.join(flags)
+
+
+def resolve_offline_input_file(out_dir, raw_input_file):
+    """Validates and resolves the single staged local HTML file inside out_dir (no traversal, symlinks, or oversize)."""
+    if not isinstance(raw_input_file, str) or not raw_input_file or '\x00' in raw_input_file:
+        raise ValueError('inputFile must be a non-empty filename without NUL bytes')
+    if '/' in raw_input_file or '\\' in raw_input_file or raw_input_file in ('.', '..'):
+        raise ValueError('inputFile must be a plain basename inside the sandbox directory')
+    real_out = os.path.realpath(out_dir)
+    candidate = os.path.join(real_out, raw_input_file)
+    if os.path.islink(candidate):
+        raise ValueError('inputFile must not be a symbolic link')
+    if not os.path.isfile(candidate):
+        raise ValueError('inputFile does not exist or is not a regular file')
+    real_candidate = os.path.realpath(candidate)
+    if os.path.dirname(real_candidate) != real_out:
+        raise ValueError('inputFile escapes the sandbox directory')
+    if os.path.getsize(real_candidate) > MAX_OFFLINE_HTML_BYTES:
+        raise ValueError('inputFile exceeds MAX_OFFLINE_HTML_BYTES')
+    return real_candidate
+
+
+def canonical_file_url_path(raw_url):
+    """Extracts the canonical local filesystem path from a file:// URL, or None if malformed or non-local."""
+    if not isinstance(raw_url, str) or not raw_url or '\x00' in raw_url:
+        return None
+    parsed = urlsplit(raw_url)
+    if (parsed.scheme or '').lower() != 'file':
+        return None
+    if parsed.netloc not in ('', 'localhost'):
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    decoded = unquote(parsed.path or '')
+    if not decoded or '\x00' in decoded or not os.path.isabs(decoded):
+        return None
+    parts = decoded.split('/')
+    if '..' in parts:
+        return None
+    return os.path.realpath(decoded)
+
+
+def is_offline_request_allowed(raw_url, allowed_file_path, is_main_frame_document=False):
+    """Strict offline URL filter: blocks all network schemes and all file:// paths except the single staged main document."""
+    if not isinstance(raw_url, str) or not raw_url or '\x00' in raw_url:
+        return False
+    parsed = urlsplit(raw_url)
+    scheme = (parsed.scheme or '').lower()
+    if scheme == 'about':
+        return raw_url.strip().lower() == 'about:blank'
+    if scheme == 'data':
+        lowered = raw_url.lstrip().lower()
+        return any(lowered.startswith(prefix) for prefix in OFFLINE_ALLOWED_DATA_PREFIXES)
+    if scheme == 'file':
+        if not is_main_frame_document or not allowed_file_path:
+            return False
+        resolved = canonical_file_url_path(raw_url)
+        return resolved is not None and resolved == os.path.realpath(allowed_file_path)
+    return False
+
+
+def _print_qt_version():
+    try:
+        from PyQt6 import QtCore, QtWebEngineCore
+    except ImportError as error:
+        sys.stderr.write('Qt WebEngine unavailable: %s\n' % error)
+        sys.stderr.flush()
+        return 1
+    version_fn = getattr(QtWebEngineCore, 'qWebEngineChromiumVersion', None)
+    version = version_fn() if callable(version_fn) else None
+    if isinstance(version, str) and version.strip():
+        sys.stdout.write('Chromium %s\n' % version.strip())
+    else:
+        sys.stdout.write('QtWebEngine %s\n' % getattr(QtCore, 'QT_VERSION_STR', '0.0.0'))
+    sys.stdout.flush()
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == '--version':
+        return _print_qt_version()
     with open(sys.argv[1], 'r', encoding='utf-8') as handle:
         request = json.load(handle)
     if not isinstance(request, dict):
         raise ValueError('capture request must be a JSON object')
+    if request.get('mode') == OFFLINE_HTML_MODE:
+        out_dir = os.path.dirname(os.path.abspath(sys.argv[1]))
+        staged_file = resolve_offline_input_file(out_dir, request.get('inputFile'))
+        return _run_browser(request, None, offline_input_path=staged_file)
     relay = None
     try:
         flag_request = request
@@ -695,36 +798,49 @@ def main():
             relay.close()
 
 
-def _run_browser(request, flag_request):
+def _run_browser(request, flag_request, offline_input_path=None):
+    is_offline = offline_input_path is not None
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
-    os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = chromium_flags(flag_request)
+    os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = offline_chromium_flags() if is_offline else chromium_flags(flag_request)
     os.environ.setdefault('QTWEBENGINE_DISABLE_SANDBOX', '1')
 
-    from PyQt6.QtCore import QMarginsF, QSizeF, QTimer, QUrl
-    from PyQt6.QtGui import QPageLayout, QPageSize
-    from PyQt6.QtNetwork import QNetworkCookie
-    from PyQt6.QtWebEngineCore import (
-        QWebEnginePage,
-        QWebEngineProfile,
-        QWebEngineScript,
-        QWebEngineSettings,
-        QWebEngineUrlRequestInterceptor,
-    )
-    from PyQt6.QtWidgets import QApplication
+    try:
+        from PyQt6.QtCore import QMarginsF, QSizeF, QTimer, QUrl
+        from PyQt6.QtGui import QPageLayout, QPageSize
+        from PyQt6.QtNetwork import QNetworkCookie
+        from PyQt6.QtWebEngineCore import (
+            QWebEnginePage,
+            QWebEngineProfile,
+            QWebEngineScript,
+            QWebEngineSettings,
+            QWebEngineUrlRequestInfo,
+            QWebEngineUrlRequestInterceptor,
+        )
+        from PyQt6.QtWidgets import QApplication
+    except ImportError as error:
+        return fail('engine_unavailable', 'Qt WebEngine (Chromium) is not installed: %s' % error)
 
     app = QApplication([sys.argv[0]])
     blocked = []
     state = {'requests': 0, 'last_request_ms': 0, 'done': False}
     clock = {'t': 0}
-    target_url_str = str(request['url'])
-    origin_headers = sanitize_capture_headers(request.get('headers'))
-    origin_cookies = sanitize_capture_cookies(request.get('cookies'), target_url_str)
+    target_url_str = '' if is_offline else str(request['url'])
+    origin_headers = [] if is_offline else sanitize_capture_headers(request.get('headers'))
+    origin_cookies = [] if is_offline else sanitize_capture_cookies(request.get('cookies'), target_url_str)
+    main_frame_type = getattr(getattr(QWebEngineUrlRequestInfo, 'ResourceType', None), 'ResourceTypeMainFrame', None)
 
     class Interceptor(QWebEngineUrlRequestInterceptor):
         def interceptRequest(self, info):
             url = info.requestUrl()
             state['requests'] += 1
             state['last_request_ms'] = clock['t']
+            if is_offline:
+                is_main_frame = main_frame_type is not None and info.resourceType() == main_frame_type
+                if not is_offline_request_allowed(url.toString(), offline_input_path, is_main_frame_document=is_main_frame):
+                    info.block(True)
+                    if len(blocked) < 50:
+                        blocked.append(url.toString()[:200])
+                return
             if url.scheme().lower() not in ALLOWED_SCHEMES:
                 info.block(True)
                 if len(blocked) < 50:
@@ -736,10 +852,18 @@ def _run_browser(request, flag_request):
                     for hdr_name, hdr_value in origin_headers:
                         info.setHttpHeader(hdr_name.encode('latin-1'), hdr_value.encode('latin-1'))
 
+    class OfflinePage(QWebEnginePage):
+        def acceptNavigationRequest(self, url, nav_type, isMainFrame):
+            if not isMainFrame or not is_offline_request_allowed(url.toString(), offline_input_path, is_main_frame_document=True):
+                if len(blocked) < 50:
+                    blocked.append(url.toString()[:200])
+                return False
+            return True
+
     profile = QWebEngineProfile()  # off the record: no cookies, cache or storage on disk
     profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
     profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
-    if request.get('userAgent'):
+    if not is_offline and request.get('userAgent'):
         profile.setHttpUserAgent(str(request['userAgent'])[:300])
     if origin_cookies:
         cookie_store = profile.cookieStore()
@@ -766,12 +890,13 @@ def _run_browser(request, flag_request):
     profile.setUrlRequestInterceptor(interceptor)
     profile.downloadRequested.connect(lambda item: item.cancel())
 
-    page = QWebEnginePage(profile)
+    page = OfflinePage(profile) if is_offline else QWebEnginePage(profile)
     attribute = QWebEngineSettings.WebAttribute
     settings = page.settings()
     raw_pdf = request.get('pdf')
     pdf_spec = raw_pdf if isinstance(raw_pdf, dict) else {}
-    for name, value in (
+    js_enabled = bool(request.get('javascriptEnabled', False)) if is_offline else True
+    web_attributes = [
         ('JavascriptCanOpenWindows', False),
         ('JavascriptCanAccessClipboard', False),
         ('PluginsEnabled', False),
@@ -783,7 +908,17 @@ def _run_browser(request, flag_request):
         ('ErrorPageEnabled', False),
         ('PdfViewerEnabled', False),
         ('PrintElementBackgrounds', bool(pdf_spec.get('printBackground', True))),
-    ):
+    ]
+    if is_offline:
+        web_attributes.extend((
+            ('JavascriptEnabled', js_enabled),
+            ('LocalStorageEnabled', False),
+            ('HyperlinkAuditingEnabled', False),
+            ('AutoLoadIconsForPage', False),
+            ('WebGLEnabled', False),
+            ('AllowRunningInsecureContent', False),
+        ))
+    for name, value in web_attributes:
         member = getattr(attribute, name, None)
         if member is not None:
             settings.setAttribute(member, value)
@@ -830,6 +965,17 @@ def _run_browser(request, flag_request):
         info.update(extra)
         finish(info)
 
+    max_output_bytes = max(1024, min(parse_guarded_int(request.get('maxOutputBytes'), MAX_OFFLINE_PDF_BYTES), MAX_OFFLINE_PDF_BYTES))
+
+    def done_pdf_check(payload):
+        if len(payload) > max_output_bytes:
+            finish({'ok': False, 'code': 'output_too_large', 'detail': 'The rendered PDF exceeded the maximum output byte limit.'})
+            return False
+        if not payload.startswith(b'%PDF-'):
+            finish({'ok': False, 'code': 'capture_failed', 'detail': 'The browser wrote no PDF.'})
+            return False
+        return True
+
     def write_pdf():
         pdf_width = parse_guarded_float(pdf_spec.get('width'), 0.0)
         pdf_height = parse_guarded_float(pdf_spec.get('height'), 0.0)
@@ -852,8 +998,7 @@ def _run_browser(request, flag_request):
             if state['done']:
                 return
             payload = bytes(data)
-            if not payload.startswith(b'%PDF-'):
-                finish({'ok': False, 'code': 'capture_failed', 'detail': 'The browser wrote no PDF.'})
+            if not done_pdf_check(payload):
                 return
             with open(output_path, 'wb') as handle:
                 handle.write(payload)
@@ -958,6 +1103,9 @@ def _run_browser(request, flag_request):
             finish({'ok': False, 'code': 'load_failed', 'detail': 'The page could not be loaded.'})
             return
         delay = max(0, min(parse_guarded_int(request.get('delayMs'), 0), MAX_DELAY_MS))
+        if is_offline and not js_enabled:
+            QTimer.singleShot(delay, capture)
+            return
         if request.get('waitUntil') == 'idle':
             wait_idle(delay)
         else:
@@ -980,16 +1128,19 @@ def _run_browser(request, flag_request):
         state['idle_timer'] = quiet
 
     page.loadFinished.connect(after_load)
-    page.setUrl(QUrl(str(request['url'])))
+    page.setUrl(QUrl.fromLocalFile(offline_input_path) if is_offline else QUrl(str(request['url'])))
     app.exec()
     emit(result if result else {'ok': False, 'code': 'capture_failed', 'detail': 'The browser ended without a result.'})
     sys.stdout.flush()
 
 
 if __name__ == '__main__':
+    exit_code = 0
     try:
-        main()
+        rc = main()
+        if isinstance(rc, int):
+            exit_code = rc
     except Exception as error:  # noqa: BLE001 - the worker needs one JSON line whatever happened
         fail('capture_failed', '%s: %s' % (type(error).__name__, error))
         sys.stdout.flush()
-    os._exit(0)
+    os._exit(exit_code)

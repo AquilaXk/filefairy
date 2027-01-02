@@ -110,6 +110,7 @@ import { resolveArchiveCompressionLevel } from '../lib/conversions/archive-compr
 import { runWithDirectoryGrowthWatch } from './directory-growth-watch';
 import { LIBREOFFICE_ADDRESS_SPACE_BYTES, LIBREOFFICE_MAX_FILE_SIZE, LIBREOFFICE_MEMORY_LIMIT_MB, LIBREOFFICE_POOL_ENGINE_NAME, LibreOfficePoolManager, LibreOfficePoolTimeoutError, libreOfficeDiskBudgetBytes, officeInputBytes, resolveLibreOfficeFilter, standaloneProfileArguments } from './libreoffice-pool';
 import { CustomFontError, stageCustomFonts, type StagedCustomFonts } from '../lib/conversions/custom-fonts';
+import { renderHtmlToPdfWithChromium } from '../lib/capture/website-capture';
 import { BUILT_IN_ENGINE, engineAllowsRoute, type EngineId } from '../lib/conversions/engine-ids';
 import { activeBinaryOverride } from '../lib/runtime/binary-overrides';
 
@@ -1081,6 +1082,31 @@ function withSessionFallback(
   return attachFallbackChain(result, ctx.fallbackChain.length > 0 ? ctx.fallbackChain : undefined, metadata);
 }
 
+async function tryChromeStage(ctx: ConversionStageContext): Promise<WorkerConversionResult | null> {
+  if (!ctx.plan.chrome) return null;
+  const { input, options, originalFilename, startTime } = ctx;
+  const baseName = safeOutputStem(originalFilename);
+  const rendered = await renderHtmlToPdfWithChromium({
+    html: readRawInputBuffer(input),
+    title: baseName,
+    options,
+    signal: options.signal,
+    timeoutMs: options.timeoutMs,
+  });
+  const metadata = rendered.warnings.length > 0 ? { warnings: rendered.warnings } : undefined;
+  const vfsPayload = Buffer.isBuffer(input) ? undefined : input;
+  const result = wantsOutputOnDisk(input, options)
+    ? createConversionResult(
+        writeOutputSegments([rendered.buffer], 'pdf', options, vfsPayload),
+        'pdf',
+        baseName,
+        'native-chrome',
+        Date.now() - startTime
+      )
+    : createBufferConversionResult(rendered.buffer, 'pdf', baseName, 'native-chrome', Date.now() - startTime);
+  return withSessionFallback(ctx, result, metadata);
+}
+
 async function tryLibreOfficeStage(ctx: ConversionStageContext): Promise<WorkerConversionResult | null> {
   if (!ctx.plan.libreoffice) return null;
   const { input, src, tgt, options, nativeOptions, originalFilename, startTime, isNativeTextPdf, textPdfRoute } = ctx;
@@ -1299,11 +1325,15 @@ async function convertWithinImageSession(
   const src = declaredSource === ILLUSTRATOR_FORMAT && !RAW_PACKAGING_TARGETS.has(tgt) ? illustratorRouteFormat(input) : declaredSource;
 
   const nativeOptions: WorkerEngineOptions = { ...options, throwOnUnavailable: true };
-  const textPdfRoute = await planTextPdfRoute(input, src, tgt, originalFilename, options.orientation, {
-    requireResources: options.requireResources,
-    signal: options.signal,
-    forceNative: options.engine === 'libreoffice',
-  });
+  // Opt-in Chromium HTML->PDF runs strictly offline: skip planTextPdfRoute so Node never fetches external images either.
+  const textPdfRoute =
+    options.engine === 'chrome'
+      ? null
+      : await planTextPdfRoute(input, src, tgt, originalFilename, options.orientation, {
+          requireResources: options.requireResources,
+          signal: options.signal,
+          forceNative: options.engine === 'libreoffice',
+        });
   const isNativeTextPdf = Boolean(textPdfRoute?.preferNative);
   const plan = planNativeRoutes({ src, tgt, input, options: nativeOptions, isNativeTextPdf });
 
@@ -1323,6 +1353,7 @@ async function convertWithinImageSession(
 
   await assertDrawingPackage(input, src);
   const nativeStages = [
+    tryChromeStage,
     tryLibreOfficeStage,
     tryLibreOfficePagesStage,
     tryRawSensorAndVectorStages,

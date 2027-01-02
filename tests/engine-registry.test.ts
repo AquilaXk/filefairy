@@ -40,8 +40,10 @@ describe('the engines of a pair', () => {
     ['docx', 'pdf', 'libreoffice* easyconvert'],
     ['rtf', 'pdf', 'libreoffice* easyconvert'],
     ['xlsx', 'ods', 'libreoffice* easyconvert'],
-    // HTML prefers the office suite; text and Markdown render in-process unless their script needs the suite.
-    ['html', 'pdf', 'libreoffice* easyconvert'],
+    // HTML prefers the office suite, falls back in-process, and offers opt-in offline Chromium rendering; text and Markdown render in-process unless their script needs the suite.
+    ['html', 'pdf', 'libreoffice* easyconvert chrome'],
+    ['htm', 'pdf', 'libreoffice* easyconvert chrome'],
+    ['xhtml', 'pdf', 'libreoffice* easyconvert chrome'],
     ['txt', 'pdf', 'easyconvert* libreoffice'],
     ['md', 'pdf', 'easyconvert* libreoffice'],
     // Only the office suite writes these, or draws these sources.
@@ -137,13 +139,14 @@ describe('the engines of a pair', () => {
 
   it('names each engine once with a display name', () => {
     expect(ENGINE_IDS).toHaveLength(Object.keys(ENGINE_NAMES).length);
-    expect(ENGINE_IDS).toEqual(expect.arrayContaining(['easyconvert', 'libreoffice', 'ffmpeg', 'poppler', '7zip', 'ghostscript', 'ghostxps', 'djvulibre', 'calibre', 'librsvg', 'libraw']));
+    expect(ENGINE_IDS).toEqual(expect.arrayContaining(['easyconvert', 'libreoffice', 'ffmpeg', 'poppler', '7zip', 'ghostscript', 'ghostxps', 'djvulibre', 'calibre', 'librsvg', 'libraw', 'chrome']));
   });
 });
 
 describe('the engine named by a result', () => {
   it.each<[string, string, string | undefined, boolean, EngineId]>([
     ['docx', 'pdf', 'native-soffice', true, 'libreoffice'],
+    ['html', 'pdf', 'native-chrome', true, 'chrome'],
     ['docx', 'pdf', 'native-soffice-pool', true, 'libreoffice'],
     ['docx', 'jpg', 'native-poppler', true, 'libreoffice'],
     ['docx', 'pdf', 'internal-fallback', true, 'easyconvert'],

@@ -1,14 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { ENGINE_NAMES, type EngineId } from '../src/lib/conversions/engine-ids';
-import { enginesForPair, installedEngineVersion } from '../src/worker/engine-registry';
+import { enginesForPair, installedEngineVersion, resetEngineVersionProbes } from '../src/worker/engine-registry';
 import { EngineNotOfferedError, EngineVersionNotOfferedError } from '../src/lib/conversions/engine-errors';
 import { EngineUnavailableError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
 import type { ExternalOracleTool } from './helpers/differential-oracle';
 import { withMissingBinary } from './helpers/native-tools';
+import { runWithoutFileConfinement } from './helpers/unconfined-files';
 
 /**
  * Choosing an engine runs that engine. For one sample of each family that lists two engines, and of the families that list one,
@@ -30,7 +35,62 @@ const NATIVE_ENGINE_USED: Readonly<Record<EngineId, readonly string[]>> = {
   pandoc: ['native-pandoc'],
   librsvg: ['native-svg'],
   libraw: ['native-raw'],
+  chrome: ['native-chrome'],
 };
+
+const PYTHON_BIN = ['/usr/bin/python3', '/usr/local/bin/python3', '/opt/homebrew/bin/python3'].find((candidate) => fs.existsSync(candidate));
+const CHROME_STANDIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-choice-chrome-'));
+const CHROME_STANDIN_DRIVER = path.join(CHROME_STANDIN_DIR, 'capture.py');
+fs.writeFileSync(
+  CHROME_STANDIN_DRIVER,
+  [
+    'import json, os, sys',
+    'if len(sys.argv) >= 2 and sys.argv[1] == "--version":',
+    '    sys.stdout.write("Chromium 128.0.6613.138\\n")',
+    '    sys.exit(0)',
+    'req = json.load(open(sys.argv[1], "r", encoding="utf-8"))',
+    'assert req.get("mode") == "offline_html" and req.get("javascriptEnabled") is False',
+    'assert "proxySocket" not in req and "proxyPort" not in req',
+    'out_dir = os.path.dirname(os.path.abspath(sys.argv[1]))',
+    'assert os.path.isfile(os.path.join(out_dir, req["inputFile"]))',
+    'with open(os.path.join(out_dir, req["output"]), "wb") as handle:',
+    '    handle.write(b"%PDF-1.7\\n1 0 obj<<>>endobj\\ntrailer<<>>\\n%%EOF\\n")',
+    'sys.stdout.write(json.dumps({"ok": True, "output": req["output"], "title": "Engine choice", "blocked": []}) + "\\n")',
+  ].join('\n'),
+  { mode: 0o755 }
+);
+afterAll(() => fs.rmSync(CHROME_STANDIN_DIR, { recursive: true, force: true }));
+
+function hasRealQtWebEngine(): boolean {
+  if (!PYTHON_BIN) return false;
+  try {
+    execFileSync(PYTHON_BIN, ['-I', '-c', 'import PyQt6.QtWebEngineCore'], { stdio: 'ignore', timeout: 5000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const USE_CHROME_STANDIN = !hasRealQtWebEngine();
+if (USE_CHROME_STANDIN) runWithoutFileConfinement();
+
+async function withChromeDriver<T>(fn: () => Promise<T>): Promise<T> {
+  if (!USE_CHROME_STANDIN) return fn();
+  const prevPy = process.env.CAPTURE_PYTHON_PATH;
+  const prevDriver = process.env.CAPTURE_DRIVER_PATH;
+  process.env.CAPTURE_PYTHON_PATH = PYTHON_BIN;
+  process.env.CAPTURE_DRIVER_PATH = CHROME_STANDIN_DRIVER;
+  resetEngineVersionProbes();
+  try {
+    return await fn();
+  } finally {
+    if (prevPy === undefined) delete process.env.CAPTURE_PYTHON_PATH;
+    else process.env.CAPTURE_PYTHON_PATH = prevPy;
+    if (prevDriver === undefined) delete process.env.CAPTURE_DRIVER_PATH;
+    else process.env.CAPTURE_DRIVER_PATH = prevDriver;
+    resetEngineVersionProbes();
+  }
+}
 
 /** The tool each engine needs, for the cases that skip without it (and fail under ORACLE_STRICT_MODE=1). */
 const TOOL_OF_ENGINE: Partial<Record<EngineId, ExternalOracleTool>> = {
@@ -117,8 +177,12 @@ const SAMPLES: readonly Sample[] = [
   { src: 'eps', tgt: 'pdf', input: () => POSTSCRIPT },
 ];
 
-function toolsOf(sample: Sample): ExternalOracleTool[] {
+function toolsOf(sample: Sample, chosenId?: EngineId): ExternalOracleTool[] {
   const tools = new Set<ExternalOracleTool>();
+  if (chosenId === 'chrome') {
+    tools.add('python3');
+    return [...tools];
+  }
   for (const { id } of enginesForPair(sample.src, sample.tgt)) {
     const tool = TOOL_OF_ENGINE[id];
     if (tool) tools.add(tool);
@@ -131,14 +195,18 @@ function toolsOf(sample: Sample): ExternalOracleTool[] {
 describe('choosing each listed engine of a pair runs that engine', () => {
   for (const sample of SAMPLES) {
     for (const { id } of enginesForPair(sample.src, sample.tgt)) {
-      oracleTest(`${sample.src} to ${sample.tgt} with ${id}`, toolsOf(sample), async () => {
-        const result = await dispatchConversion(await sample.input(), sample.src, sample.tgt, { engine: id }, `engine.${sample.src}`);
-        expect(NATIVE_ENGINE_USED[id], `engineUsed ${result.engineUsed}`).toContain(result.engineUsed);
-        expect(result.engine).toBe(id);
-        expect(result.engineVersion).toBe(await installedEngineVersion(id));
-        expect(result.fallbackChain ?? []).toEqual([]);
-        const check = SIGNATURE[sample.tgt];
-        expect(check?.(result.buffer), `the ${sample.tgt} output of ${id}`).toBe(true);
+      oracleTest(`${sample.src} to ${sample.tgt} with ${id}`, toolsOf(sample, id), async () => {
+        const run = async () => {
+          const result = await dispatchConversion(await sample.input(), sample.src, sample.tgt, { engine: id }, `engine.${sample.src}`);
+          expect(NATIVE_ENGINE_USED[id], `engineUsed ${result.engineUsed}`).toContain(result.engineUsed);
+          expect(result.engine).toBe(id);
+          expect(result.engineVersion).toBe(await installedEngineVersion(id));
+          expect(result.fallbackChain ?? []).toEqual([]);
+          const check = SIGNATURE[sample.tgt];
+          expect(check?.(result.buffer), `the ${sample.tgt} output of ${id}`).toBe(true);
+        };
+        if (id === 'chrome') await withChromeDriver(run);
+        else await run();
       });
     }
   }

@@ -804,7 +804,7 @@ export const ConversionOptionsSchema = {
       minLength: 1,
       maxLength: ENGINE_ID_MAX_LENGTH,
       description:
-        'The engine that converts, one of the engines `GET /api/formats?source=..&target=..` lists for the pair (`libreoffice`, `poppler`, `ffmpeg`, `7zip`, `librsvg`, `easyconvert` for the in-process converter, and the others the pair names). Left out, the pair\'s default engine runs and may fall back to the in-process converter; a named engine never falls back. An engine the pair does not list answers 422 with the code `engine_not_offered` and the list in `engines`. In a graph, the check runs when the node starts.',
+        'The engine that converts, one of the engines `GET /api/formats?source=..&target=..` lists for the pair (`libreoffice`, `chrome`, `poppler`, `ffmpeg`, `7zip`, `librsvg`, `easyconvert` for the in-process converter, and the others the pair names). Left out, the pair\'s default engine runs and may fall back to the in-process converter; a named engine never falls back. An engine the pair does not list answers 422 with the code `engine_not_offered` and the list in `engines`. In a graph, the check runs when the node starts.',
     },
     engineVersion: {
       type: 'string',

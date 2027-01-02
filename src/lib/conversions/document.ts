@@ -1,3 +1,4 @@
+import { renderHtmlToPdfWithChromium } from '../capture/website-capture';
 import { remainingJobMs } from './job-time';
 import { reportConversionWarning } from './conversion-warnings';
 import { skippedOcrWarning } from './pdf-ocr-refusal';
@@ -926,6 +927,23 @@ export async function convertDocument(
   if (src === 'pdf' || src === 'pdfa') {
     const pdfResult = await convertPdfDocumentSource(inputBuffer, tgt, options, baseName, originalFilename);
     if (pdfResult) return pdfResult;
+  }
+
+  if (tgt === 'pdf' && HTML_SOURCE_FORMATS.has(src) && options.engine === 'chrome') {
+    const rendered = await renderHtmlToPdfWithChromium({
+      html: inputBuffer,
+      title: baseName,
+      options,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
+    });
+    return {
+      buffer: rendered.buffer,
+      mimeType: 'application/pdf',
+      filename: `${baseName}.pdf`,
+      size: rendered.buffer.length,
+      ...(rendered.warnings.length > 0 ? { metadata: { warnings: rendered.warnings } } : {}),
+    };
   }
 
   const textContent = await extractTextSourceContent(inputBuffer, src, tgt);

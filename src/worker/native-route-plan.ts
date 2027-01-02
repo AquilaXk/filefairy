@@ -24,9 +24,12 @@ const SUBTITLE_TARGETS: ReadonlySet<string> = new Set(['srt', 'vtt', 'ass']);
 const PACKAGING_TARGETS: ReadonlySet<string> = new Set(['hls', 'dash']);
 const PDF_TEXT_TARGETS: ReadonlySet<string> = new Set(['txt', 'text']);
 const PDF_TARGET = 'pdf';
+const CHROME_HTML_SOURCES: ReadonlySet<string> = new Set(['html', 'htm', 'xhtml']);
 
 /** Which of the worker's native routes take a conversion, in the order `convertWithinImageSession` tries them. */
 export interface NativeRoutePlan {
+  /** Opt-in offline Chromium (Qt WebEngine) HTML-to-PDF rendering when explicitly requested via `engine: 'chrome'`. */
+  chrome: boolean;
   /** The office suite writes the target in the pass that opens the source (or renders text, recalculates, or saves the format again). */
   libreoffice: boolean;
   /** A spreadsheet is recalculated by the office suite. */
@@ -65,7 +68,7 @@ function ffmpegTakes(src: string, tgt: string, options: WorkerEngineOptions): bo
 
 type OfficeRoutes = Pick<NativeRoutePlan, 'libreoffice' | 'recalculate' | 'libreofficePages' | 'presentationHtml'>;
 type PageRoutes = Pick<NativeRoutePlan, 'fixedPage' | 'pdfTextTarget' | 'poppler'>;
-type OtherRoutes = Pick<NativeRoutePlan, 'rawSensor' | 'svg' | 'raw' | 'ffmpeg' | 'sevenZip'>;
+type OtherRoutes = Pick<NativeRoutePlan, 'chrome' | 'rawSensor' | 'svg' | 'raw' | 'ffmpeg' | 'sevenZip'>;
 
 const allowsRoute = (options: WorkerEngineOptions, route: EngineId): boolean => engineAllowsRoute(options.engine, route);
 
@@ -93,6 +96,7 @@ function pageRoutes({ src, tgt, options }: PlanRequest): PageRoutes {
 
 function otherRoutes({ src, tgt, options }: PlanRequest): OtherRoutes {
   return {
+    chrome: options.engine === 'chrome' && tgt === PDF_TARGET && CHROME_HTML_SOURCES.has(src),
     rawSensor: allowsRoute(options, BUILT_IN_ENGINE) && IN_PROCESS_RAW_SENSOR_FORMATS.has(src) && !RAW_PACKAGING_TARGETS.has(tgt),
     svg: allowsRoute(options, 'librsvg') && isSvgRouteSource(src) && tgt === PDF_TARGET,
     raw: allowsRoute(options, 'libraw') && RAW_CAMERA_FORMATS.has(src) && !RAW_PACKAGING_TARGETS.has(tgt),

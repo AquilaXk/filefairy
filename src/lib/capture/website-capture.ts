@@ -15,8 +15,16 @@ import {
   SandboxedTimeoutError,
   withWorkerSandbox,
 } from '../../worker/sandbox';
-import { CpuTaskTimeoutError, EngineUnavailableError, type ConversionOptions } from '../types';
-import { validateCaptureOptions } from '../capture-options';
+import {
+  ConversionFailedError,
+  CpuTaskTimeoutError,
+  EngineUnavailableError,
+  PayloadLimitError,
+  type ConversionOptions,
+} from '../types';
+import { validateCaptureOptions, type WebsiteCapturePdfOptions } from '../capture-options';
+import { decodeHtmlInput } from '../conversions/html-encoding';
+import { clampToJobRemaining } from '../conversions/job-time';
 import { extractPdfPages } from '../conversions/pdf-postprocess/page-ops';
 import { loadPdfLibDocument } from '../conversions/pdf-lib-load';
 import { PDF_LIB_OBJECTS_PER_TICK } from '../conversions/pdf-access';
@@ -55,6 +63,14 @@ const MAX_TIMEOUT_MS = 180_000;
 /** Time beyond the page's own limit for the browser to start and to write the file before the process is stopped. */
 const PROCESS_GRACE_MS = 20_000;
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+export const MAX_OFFLINE_HTML_BYTES = 16 * 1024 * 1024;
+export const MAX_OFFLINE_PDF_BYTES = MAX_OUTPUT_BYTES;
+const OFFLINE_INPUT_FILENAME = 'input.html';
+const MARGIN_PRESET_MM: Readonly<Record<'narrow' | 'normal' | 'wide', number>> = {
+  narrow: 6,
+  normal: 10,
+  wide: 20,
+};
 const MAX_STDOUT_BYTES = 1024 * 1024;
 /** Resident memory cap enforced by the sandbox RSS monitor while RLIMIT_AS stays wide enough for Chromium's V8 cage. */
 const MAX_MEMORY_MB = 2048;
@@ -97,6 +113,18 @@ function resolveProgram(variable: typeof PYTHON_VARIABLE | typeof DRIVER_VARIABL
     return named && fs.existsSync(named) ? named : null;
   }
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
+/** Resolves the Python 3 interpreter and Chromium capture driver script, or null if either is absent. */
+export function resolveCapturePrograms(): { python: string; driver: string } | null {
+  const python = resolveProgram(PYTHON_VARIABLE, PYTHON_CANDIDATES);
+  const driver = resolveProgram(DRIVER_VARIABLE, DRIVER_CANDIDATES);
+  return python !== null && driver !== null ? { python, driver } : null;
+}
+
+/** Whether opt-in Chromium HTML-to-PDF rendering is enabled and its Python driver is present on disk. */
+export function isChromeHtmlPdfAvailable(): boolean {
+  return websiteCaptureEnabled() && resolveCapturePrograms() !== null;
 }
 
 /**
@@ -258,7 +286,7 @@ export async function runCapture(url: URL, request: WebsiteCaptureRequest): Prom
  * The bytes of the file the browser wrote, by the name this run gave it. The browser runs on page content, so the name may be a link to a
  * file of the worker: it is opened without following a link and must be a regular file.
  */
-function readCapturedFile(file: string): Buffer {
+function readCapturedFile(file: string, maxBytes: number = MAX_OUTPUT_BYTES): Buffer {
   let descriptor: number;
   try {
     descriptor = fs.openSync(file, OUTPUT_READ_FLAGS);
@@ -266,7 +294,11 @@ function readCapturedFile(file: string): Buffer {
     throw new CaptureFailedError('The browser wrote no file.');
   }
   try {
-    if (!fs.fstatSync(descriptor).isFile()) throw new CaptureFailedError('The browser wrote no file.');
+    const stat = fs.fstatSync(descriptor);
+    if (!stat.isFile()) throw new CaptureFailedError('The browser wrote no file.');
+    if (stat.size > maxBytes) {
+      throw new PayloadLimitError(`Rendered output is ${stat.size} bytes, which exceeds the ${maxBytes}-byte limit.`);
+    }
     return fs.readFileSync(descriptor);
   } finally {
     fs.closeSync(descriptor);
@@ -407,4 +439,164 @@ function safeName(url: URL): string {
   while (end > start && collapsed.charCodeAt(end - 1) === 0x2d) end--;
   const base = collapsed.slice(start, end).slice(0, 80);
   return base === '' ? 'capture' : base;
+}
+
+export interface OfflineHtmlPdfRequest {
+  /** Raw HTML bytes or decoded HTML markup to render offline. */
+  html: Buffer | string;
+  /** Document title fallback for optional PDF header/footer templates. */
+  title?: string;
+  options?: ConversionOptions;
+  signal?: AbortSignal;
+  /** Explicit per-render timeout ceiling in milliseconds (clamped to job deadline and MAX_TIMEOUT_MS). */
+  timeoutMs?: number;
+  /** Override maximum output PDF size in bytes (bounded by MAX_OFFLINE_PDF_BYTES). */
+  maxOutputBytes?: number;
+}
+
+export interface OfflineHtmlPdfResult {
+  buffer: Buffer;
+  title: string;
+  warnings: string[];
+}
+
+function buildOfflinePdfSpec(options: ConversionOptions | undefined): WebsiteCapturePdfOptions {
+  const capturePdf = options?.capture?.pdf;
+  const presetMargin = options?.margin ? MARGIN_PRESET_MM[options.margin] : undefined;
+  return {
+    ...(presetMargin !== undefined ? { margin: presetMargin } : {}),
+    ...(options?.orientation !== undefined ? { landscape: options.orientation === 'landscape' } : {}),
+    ...capturePdf,
+  };
+}
+
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+function normalizeOfflineHtmlBytes(html: Buffer | string): Buffer {
+  const rawBytes = Buffer.isBuffer(html) ? html.byteLength : Buffer.byteLength(html, 'utf-8');
+  if (rawBytes > MAX_OFFLINE_HTML_BYTES) {
+    throw new PayloadLimitError(
+      `HTML input is ${rawBytes} bytes, which exceeds the ${MAX_OFFLINE_HTML_BYTES}-byte Chromium offline rendering limit.`
+    );
+  }
+  const decoded = Buffer.isBuffer(html) ? decodeHtmlInput(html) : html;
+  const utf8 = Buffer.from(decoded, 'utf-8');
+  const withBom = utf8.length >= 3 && utf8.subarray(0, 3).equals(UTF8_BOM) ? utf8 : Buffer.concat([UTF8_BOM, utf8]);
+  if (withBom.byteLength > MAX_OFFLINE_HTML_BYTES) {
+    throw new PayloadLimitError(
+      `Decoded HTML input is ${withBom.byteLength} bytes, which exceeds the ${MAX_OFFLINE_HTML_BYTES}-byte Chromium offline rendering limit.`
+    );
+  }
+  return withBom;
+}
+
+function resolveOfflinePdfTimeoutMs(request: OfflineHtmlPdfRequest): number {
+  const requested = request.timeoutMs ?? request.options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const bounded = Math.max(1000, Math.min(requested, MAX_TIMEOUT_MS));
+  return clampToJobRemaining(request.options, bounded);
+}
+
+function mapOfflineDriverFailure(report: DriverReport, timeoutMs: number): never {
+  if (report.code === 'engine_unavailable') {
+    throw new EngineUnavailableError('Chromium', report.detail || 'Qt WebEngine (Chromium) is not installed on this deployment.');
+  }
+  if (report.code === 'timeout') {
+    throw new CpuTaskTimeoutError('Chromium HTML to PDF', timeoutMs);
+  }
+  if (report.code === 'output_too_large') {
+    throw new PayloadLimitError(report.detail || 'The rendered PDF exceeded the maximum output byte limit.');
+  }
+  throw new ConversionFailedError(report.detail || 'Chromium could not render the HTML document to PDF.');
+}
+
+/**
+ * Renders a local HTML document to PDF with Chromium (Qt WebEngine) under strict offline isolation:
+ * no network proxy or loopback relay, kernel network namespace isolation, `--host-resolver-rules="MAP * ~NOTFOUND"`,
+ * URL/navigation blocking of every external scheme and every `file://` path outside the single staged input file,
+ * and JavaScript disabled by default. Fails closed when Chromium is disabled or unavailable without silent fallback.
+ */
+export async function renderHtmlToPdfWithChromium(request: OfflineHtmlPdfRequest): Promise<OfflineHtmlPdfResult> {
+  if (!websiteCaptureEnabled()) {
+    throw new EngineUnavailableError('Chromium', 'Chromium HTML-to-PDF rendering is disabled on this server.');
+  }
+  const programs = resolveCapturePrograms();
+  if (programs === null) {
+    throw new EngineUnavailableError('Chromium', 'The browser driver or its Python interpreter is not installed.');
+  }
+  const signal = request.signal ?? request.options?.signal;
+  signal?.throwIfAborted();
+  if (request.options?.capture !== undefined) {
+    validateCaptureOptions(request.options.capture);
+  }
+  const htmlBytes = normalizeOfflineHtmlBytes(request.html);
+  const timeoutMs = resolveOfflinePdfTimeoutMs(request);
+  const maxOutputBytes = Math.max(1024, Math.min(request.maxOutputBytes ?? MAX_OFFLINE_PDF_BYTES, MAX_OFFLINE_PDF_BYTES));
+  const pdfSpec = buildOfflinePdfSpec(request.options);
+
+  return withWorkerSandbox(async (sandbox) => {
+    const inputPath = path.join(sandbox.sandboxDir, OFFLINE_INPUT_FILENAME);
+    const outputName = 'capture.pdf';
+    const requestFile = path.join(sandbox.sandboxDir, 'request.json');
+    fs.writeFileSync(inputPath, htmlBytes, { mode: 0o600 });
+    fs.writeFileSync(
+      requestFile,
+      JSON.stringify({
+        mode: 'offline_html',
+        inputFile: OFFLINE_INPUT_FILENAME,
+        format: 'pdf',
+        javascriptEnabled: false,
+        timeoutMs,
+        maxOutputBytes,
+        pdf: pdfSpec,
+        output: outputName,
+      }),
+      { mode: 0o600 }
+    );
+
+    let stdout: string;
+    try {
+      const run = await sandbox.execute(programs.python, ['-I', programs.driver, requestFile], {
+        timeoutMs: timeoutMs + PROCESS_GRACE_MS,
+        maxBuffer: MAX_STDOUT_BYTES,
+        maxFileSize: maxOutputBytes,
+        memoryLimitMb: MAX_MEMORY_MB,
+        rlimits: { asBytes: ADDRESS_SPACE_BYTES, coreBytes: CORE_LIMIT_BYTES },
+        env: browserEnvironment(sandbox.sandboxDir),
+        readDirs: [programs.driver],
+        networkIsolated: true,
+        allowLoopbackTcp: false,
+        signal,
+      });
+      stdout = run.stdout.toString('utf-8');
+    } catch (error) {
+      rethrowSandboxUnavailable(error);
+      if (error instanceof SandboxedTimeoutError) throw new CpuTaskTimeoutError('Chromium HTML to PDF', timeoutMs);
+      if (error instanceof SandboxedBufferLimitError || error instanceof SandboxedMemoryLimitError) {
+        throw new PayloadLimitError('The HTML document exceeded Chromium output or memory limits.');
+      }
+      if (error instanceof SandboxedProcessError) {
+        throw new ConversionFailedError('Chromium stopped before it finished rendering the HTML to PDF.');
+      }
+      throw error;
+    }
+
+    const report = parseReport(stdout);
+    if (!report.ok) mapOfflineDriverFailure(report, timeoutMs);
+
+    let buffer = readCapturedFile(path.join(sandbox.sandboxDir, outputName), maxOutputBytes);
+    if (!hasMagic(buffer, 'pdf')) {
+      throw new ConversionFailedError('Chromium wrote output that is not a valid PDF document.');
+    }
+    const title = report.title || request.title || '';
+    if (pdfSpec.pageRanges || pdfSpec.displayHeaderFooter) {
+      buffer = await postProcessCapturedPdf(buffer, { ...request.options?.capture, pdf: pdfSpec }, { title, url: '' });
+    }
+    const warnings: string[] = [];
+    if (report.blocked && report.blocked.length > 0) {
+      warnings.push(
+        `${report.blocked.length} blocked external or local resource request(s) were refused during offline Chromium HTML rendering.`
+      );
+    }
+    return { buffer, title, warnings };
+  });
 }

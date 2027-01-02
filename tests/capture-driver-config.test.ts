@@ -19,11 +19,12 @@ const switches = [...source.matchAll(/'(--[^']*)'/g)].map((match) => match[1]);
 const numberOf = (name: string): string | undefined => new RegExp(`${name} = (\\d+)`).exec(source)?.[1];
 
 describe('the capture driver', () => {
-  it('sends every request to the gate: the proxy is the only route, loopback and link-local addresses are not exempt, and no name is resolved by the browser', () => {
+  it('sends every online request to the gate and resolves every offline name to ~NOTFOUND with no loopback exemption', () => {
     expect(switches.filter((flag) => /^--(proxy|host-resolver)/.test(flag))).toEqual([
       '--proxy-server=http://127.0.0.1:%d',
       '--proxy-bypass-list=<-loopback>',
       '--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"',
+      '--host-resolver-rules="MAP * ~NOTFOUND"',
     ]);
   });
 

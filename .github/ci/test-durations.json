@@ -247,6 +247,7 @@
   "tests/cgm-cell-array.test.ts": 1.5,
   "tests/cgm-source-redos.test.ts": 0,
   "tests/chaos-fault-injection.test.ts": 0.1,
+  "tests/chromium-html-pdf.test.ts": 1.2,
   "tests/chunk-upload.test.ts": 0.1,
   "tests/chunked-output.test.ts": 0,
   "tests/ci-commit-gate.test.ts": 7.4,

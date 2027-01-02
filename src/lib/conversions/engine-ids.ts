@@ -15,6 +15,7 @@ export const ENGINE_NAMES = {
   pandoc: 'pandoc',
   librsvg: 'librsvg',
   libraw: 'LibRaw',
+  chrome: 'Chromium',
 } as const;
 
 export type EngineId = keyof typeof ENGINE_NAMES;

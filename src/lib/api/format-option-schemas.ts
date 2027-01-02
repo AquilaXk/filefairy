@@ -177,5 +177,8 @@ export function buildEngineOptionsSchema(
   if (engineId !== 'libreoffice') {
     for (const key of LIBREOFFICE_ONLY_OPTIONS) keys.delete(key);
   }
+  if (engineId === 'chrome' && target === 'pdf') {
+    addKnown(keys, ['capture']);
+  }
   return buildSchema(source, target, keys, ` with engine ${engineId}`, engineId, [engineId]);
 }

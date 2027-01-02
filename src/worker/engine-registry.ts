@@ -39,6 +39,7 @@ import {
 import { OFFICE_NATIVE_SOURCES, bridgeFormat, interchangeNeeded, isMarkupPageImagePair, officeSuiteWritesTarget, BIFF8_TARGET } from './office-suite-route';
 import { siblingGhostscript } from './postscript-gs';
 import { TEXT_PDF_SOURCES } from './text-pdf-route';
+import { isChromeHtmlPdfAvailable, resolveCapturePrograms } from '../lib/capture/website-capture';
 import { createLogger } from '../lib/logger';
 
 const log = createLogger('worker/engine-registry');
@@ -173,6 +174,7 @@ export function enginesForPair(source: string, target: string): PairEngine[] {
     if (converterRunsFirst(src, tgt, program) || program === undefined) ids.unshift(BUILT_IN_ENGINE);
     else ids.push(BUILT_IN_ENGINE);
   }
+  if (tgt === PDF_TARGET && HTML_SOURCES.has(src)) ids.push('chrome');
   return ids.map((id, index) => ({ id, default: index === 0 }));
 }
 
@@ -182,6 +184,7 @@ export function engineOfResult(source: string, target: string, engineUsed: strin
   const tgt = target.toLowerCase();
   const program = programOf(src, tgt);
   if (engineUsed === 'native-calibre') return 'calibre';
+  if (engineUsed === 'native-chrome') return 'chrome';
   if (engineUsed !== undefined && engineUsed !== 'internal-fallback' && engineUsed !== 'in-process-raw') return program ?? BUILT_IN_ENGINE;
   if (program === 'ffmpeg' && ffmpegRanInProcess) return 'ffmpeg';
   return BUILT_IN_ENGINE;
@@ -201,7 +204,8 @@ interface VersionProbe {
 const VERSION_NUMBER = String.raw`(\d+(?:\.\d+)+)`;
 
 /** The engines whose program prints its own version. */
-type ProbedEngineId = Exclude<EngineId, 'easyconvert' | 'libraw'>;
+type ProbedEngineId = Exclude<EngineId, 'easyconvert' | 'libraw' | 'chrome'>;
+const CHROME_VERSION_PATTERN = new RegExp(`(?:Chromium|QtWebEngine) ${VERSION_NUMBER}`);
 
 const VERSION_PROBES: Readonly<Record<ProbedEngineId, VersionProbe>> = {
   libreoffice: { binary: 'soffice', args: ['--version'], pattern: new RegExp(`LibreOffice ${VERSION_NUMBER}`) },
@@ -241,33 +245,50 @@ function binaryOf(probe: VersionProbe): string | null {
   return ps2pdf === null ? null : siblingGhostscript(ps2pdf);
 }
 
-async function runVersionProbe(binary: string, probe: VersionProbe): Promise<string | undefined> {
+async function runProbeCommand(
+  binary: string,
+  args: readonly string[],
+  pattern: RegExp,
+  options: { readDirs?: readonly string[]; extraEnv?: Readonly<Record<string, string>>; allowNonZeroOutput?: boolean } = {}
+): Promise<string | undefined> {
   let probeDir: string | undefined;
   let output: string;
   try {
     probeDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'easyconvert-probe-'));
-    const result = await launchSandboxedBinary(binary, [...probe.args], {
+    const result = await launchSandboxedBinary(binary, [...args], {
       timeoutMs: PROBE_TIMEOUT_MS,
       maxBuffer: PROBE_MAX_BYTES,
       networkIsolated: true,
       cwd: probeDir,
       workDir: null,
-      env: { HOME: probeDir, TMPDIR: probeDir, XDG_CACHE_HOME: probeDir, XDG_CONFIG_HOME: probeDir },
+      ...(options.readDirs ? { readDirs: options.readDirs } : {}),
+      env: {
+        HOME: probeDir,
+        TMPDIR: probeDir,
+        XDG_CACHE_HOME: probeDir,
+        XDG_CONFIG_HOME: probeDir,
+        ...options.extraEnv,
+      },
       expectedOutputBytes: 4096,
       autoStart: false,
       preferDirect: true,
     });
     output = `${result.stdout.toString('utf-8')}\n${result.stderr.toString('utf-8')}`;
   } catch (err) {
-    // Some programs print their version and exit with a failure status (a usage text); only a program that did not run says nothing.
-    if (!(err instanceof SandboxedProcessError) || err.spawnErrorCode !== undefined) return undefined;
+    if (!options.allowNonZeroOutput || !(err instanceof SandboxedProcessError) || err.spawnErrorCode !== undefined) {
+      return undefined;
+    }
     output = `${err.stdout}\n${err.stderr}`;
   } finally {
     if (probeDir !== undefined) {
       await fs.promises.rm(probeDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
-  return probe.pattern.exec(output)?.[1];
+  return pattern.exec(output)?.[1];
+}
+
+function runVersionProbe(binary: string, probe: VersionProbe): Promise<string | undefined> {
+  return runProbeCommand(binary, probe.args, probe.pattern, { allowNonZeroOutput: true });
 }
 
 /** The version of a package in dpkg's status file, as the upstream release (`4:0.21.4-2` is `0.21.4`); undefined without dpkg or the package. */
@@ -288,10 +309,43 @@ export function debianPackageVersion(name: string, statusFile = DPKG_STATUS_FILE
   return undefined;
 }
 
+function runChromeVersionProbe(python: string, driver: string): Promise<string | undefined> {
+  return runProbeCommand(python, ['-I', driver, '--version'], CHROME_VERSION_PATTERN, {
+    readDirs: [driver],
+    extraEnv: { PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1' },
+  });
+}
+
+function cachedVersionProbe(key: string, run: () => Promise<string | undefined>): Promise<string | undefined> {
+  let state = probes.get(key);
+  if (state === undefined) {
+    state = {};
+    probes.set(key, state);
+  }
+  if (state.version !== undefined) return Promise.resolve(state.version);
+  if (state.pending !== undefined) return state.pending;
+  if (state.failedAt !== undefined && Date.now() - state.failedAt < FAILED_PROBE_RETRY_MS) {
+    return Promise.resolve(undefined);
+  }
+  const settled = state;
+  settled.pending = run()
+    .catch(() => undefined)
+    .then((version) => {
+      if (version === undefined) settled.failedAt = Date.now();
+      else settled.version = version;
+      return version;
+    })
+    .finally(() => {
+      settled.pending = undefined;
+    });
+  return settled.pending;
+}
+
 /** Where an engine's program is installed, or null; the in-process converter is always there. */
 function programPath(id: EngineId): string | null {
   if (id === BUILT_IN_ENGINE) return 'in-process';
   if (id === 'libraw') return resolveNativeBinary('dcrawEmu');
+  if (id === 'chrome') return isChromeHtmlPdfAvailable() ? (resolveCapturePrograms()?.driver ?? null) : null;
   return binaryOf(VERSION_PROBES[id]);
 }
 
@@ -311,6 +365,18 @@ async function installedEngineVersionForBinary(id: EngineId, binary: string | nu
     if (version !== undefined) probes.set(key, { version });
     return version;
   }
+  if (id === 'chrome') {
+    const programs = resolveCapturePrograms();
+    if (programs === null) return undefined;
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(programs.driver);
+    } catch {
+      return undefined;
+    }
+    const key = `${id}|${programs.python}|${programs.driver}|${stat.size}|${stat.mtimeMs}`;
+    return cachedVersionProbe(key, () => runChromeVersionProbe(programs.python, programs.driver));
+  }
   let stat: fs.Stats;
   try {
     stat = fs.statSync(binary);
@@ -318,26 +384,7 @@ async function installedEngineVersionForBinary(id: EngineId, binary: string | nu
     return undefined;
   }
   const key = `${id}|${binary}|${stat.size}|${stat.mtimeMs}`;
-  let state = probes.get(key);
-  if (state === undefined) {
-    state = {};
-    probes.set(key, state);
-  }
-  if (state.version !== undefined) return state.version;
-  if (state.pending !== undefined) return state.pending;
-  if (state.failedAt !== undefined && Date.now() - state.failedAt < FAILED_PROBE_RETRY_MS) return undefined;
-  const settled = state;
-  settled.pending = runVersionProbe(binary, VERSION_PROBES[id])
-    .catch(() => undefined)
-    .then((version) => {
-      if (version === undefined) settled.failedAt = Date.now();
-      else settled.version = version;
-      return version;
-    })
-    .finally(() => {
-      settled.pending = undefined;
-    });
-  return settled.pending;
+  return cachedVersionProbe(key, () => runVersionProbe(binary, VERSION_PROBES[id]));
 }
 
 /** Most co-installed versions of one engine read under `ENGINE_VERSIONS_ROOT`. */
