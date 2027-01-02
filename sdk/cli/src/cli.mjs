@@ -31,6 +31,7 @@ Usage:
   filefairy dlq delete <id>
   filefairy dlq clear
   filefairy webhooks dlq list|get <id>|replay <id>|delete <id>|clear
+  filefairy webhooks secrets rotate (--endpoint-id <id> | --api-key-id <id>) [--grace-seconds <sec> | --grace-hours <hr>]
   filefairy signed-url sign --base-id <id> --secret <secret> --job <json> [--cache-key <k>] [--exp <ts>] [--inline]
   filefairy formats [--category <cat>] [--from <fmt>] [--to <fmt>] [--engine <eng>]
 
@@ -43,6 +44,8 @@ Global Options:
   -h, --help               Show this help message
 `;
 
+const WEBHOOK_SECRET_TOKEN_RE = /\bwhsec_[a-fA-F0-9]{16,}\b/g;
+
 /** Strips API keys and signing secrets before any CLI output or error reaches stdout/stderr. */
 export function redactCliText(text, secrets = []) {
   let out = String(text ?? '');
@@ -52,6 +55,10 @@ export function redactCliText(text, secrets = []) {
     }
   }
   return out;
+}
+
+function redactCliErrorText(text, secrets = []) {
+  return redactCliText(text, secrets).replace(WEBHOOK_SECRET_TOKEN_RE, '***');
 }
 
 /**
@@ -891,6 +898,104 @@ async function handleDlq(ctx) {
   throw new Error(`Unknown dlq subcommand "${sub || ''}"`);
 }
 
+const WEBHOOK_SECRET_ID_MAX_LEN = 255;
+const WEBHOOK_GRACE_MIN_SECONDS = 60;
+const WEBHOOK_GRACE_MAX_SECONDS = 604800;
+
+function parseWebhookGraceSeconds(flags) {
+  const hasSec = flags['grace-seconds'] !== undefined;
+  const hasHours = flags['grace-hours'] !== undefined;
+  if (hasSec && hasHours) {
+    throw new Error('Pass either --grace-seconds or --grace-hours, not both');
+  }
+  if (hasSec) {
+    const raw = String(flags['grace-seconds']).trim();
+    const parsed = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(parsed) || parsed < WEBHOOK_GRACE_MIN_SECONDS || parsed > WEBHOOK_GRACE_MAX_SECONDS) {
+      throw new Error(`--grace-seconds must be an integer between ${WEBHOOK_GRACE_MIN_SECONDS} and ${WEBHOOK_GRACE_MAX_SECONDS}`);
+    }
+    return parsed;
+  }
+  if (hasHours) {
+    const raw = String(flags['grace-hours']).trim();
+    const hours = Number(raw);
+    if (!raw || !Number.isFinite(hours) || hours <= 0) {
+      throw new Error('--grace-hours must be a positive number (between 60s and 168h)');
+    }
+    const seconds = Math.round(hours * 3600);
+    if (!Number.isSafeInteger(seconds) || seconds < WEBHOOK_GRACE_MIN_SECONDS || seconds > WEBHOOK_GRACE_MAX_SECONDS) {
+      throw new Error(`--grace-hours converts to ${seconds}s, outside ${WEBHOOK_GRACE_MIN_SECONDS}..${WEBHOOK_GRACE_MAX_SECONDS}s`);
+    }
+    return seconds;
+  }
+  return undefined;
+}
+
+async function handleWebhookSecrets(ctx) {
+  const action = ctx.positionals[2];
+  if (action !== 'rotate') {
+    throw new Error(`Unknown webhooks secrets subcommand "${action || ''}"`);
+  }
+  const apiKey = requireApiKey(ctx.apiKey);
+  const endpointId = typeof ctx.flags['endpoint-id'] === 'string' && ctx.flags['endpoint-id'].trim()
+    ? ctx.flags['endpoint-id'].trim()
+    : undefined;
+  const apiKeyId = typeof ctx.flags['api-key-id'] === 'string' && ctx.flags['api-key-id'].trim()
+    ? ctx.flags['api-key-id'].trim()
+    : undefined;
+  if (!endpointId && !apiKeyId) {
+    throw new Error('webhooks secrets rotate requires --endpoint-id <id> or --api-key-id <id>');
+  }
+  if (endpointId && apiKeyId) {
+    throw new Error('Pass either --endpoint-id or --api-key-id, not both');
+  }
+  if (endpointId && endpointId.length > WEBHOOK_SECRET_ID_MAX_LEN) {
+    throw new Error(`--endpoint-id must be at most ${WEBHOOK_SECRET_ID_MAX_LEN} characters`);
+  }
+  if (apiKeyId && apiKeyId.length > WEBHOOK_SECRET_ID_MAX_LEN) {
+    throw new Error(`--api-key-id must be at most ${WEBHOOK_SECRET_ID_MAX_LEN} characters`);
+  }
+  const graceSeconds = parseWebhookGraceSeconds(ctx.flags);
+  const payload = {
+    ...(endpointId ? { endpointId } : {}),
+    ...(apiKeyId ? { apiKeyId } : {}),
+    ...(graceSeconds !== undefined ? { graceSeconds } : {}),
+  };
+  const idempotencyKey = resolveCliIdempotencyKey(ctx);
+  const data = await fetchJsonOrThrow(
+    ctx.fetch,
+    `${ctx.baseUrl}/api/v1/webhooks/secrets/rotate`,
+    {
+      method: 'POST',
+      headers: {
+        ...buildAuthHeaders(apiKey),
+        'Content-Type': 'application/json',
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+      body: JSON.stringify(payload),
+    },
+    ctx,
+    Boolean(idempotencyKey)
+  );
+  if (ctx.flags.json) {
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  const lines = [
+    'Webhook secret rotated successfully.',
+    `New secret: ${data.secret}`,
+    `Grace period: ${data.graceSeconds}s`,
+  ];
+  if (typeof data.previousExpiresAt === 'number' && Number.isFinite(data.previousExpiresAt)) {
+    lines.push(`Previous secret expires: ${new Date(data.previousExpiresAt).toISOString()}`);
+  } else if (typeof data.expiresAt === 'number' && Number.isFinite(data.expiresAt)) {
+    lines.push(`Grace period expires: ${new Date(data.expiresAt).toISOString()}`);
+  }
+  lines.push('Store this secret securely; it is returned only once.');
+  ctx.stdout(`${lines.join('\n')}\n`);
+  return 0;
+}
+
 /** Runs the FileFairy CLI entrypoint with injectable IO/env/fetch for isolated unit testing. */
 export async function runCli(argv, io = {}) {
   const stdout = io.stdout ?? ((chunk) => process.stdout.write(chunk));
@@ -938,15 +1043,20 @@ export async function runCli(argv, io = {}) {
     if (cmd === 'usage') return await handleUsage(ctx);
     if (cmd === 'dlq') return await handleDlq(ctx);
     if (cmd === 'webhooks') {
-      if (positionals[1] !== 'dlq') throw new Error(`Unknown webhooks subcommand "${positionals[1] || ''}"`);
-      return await handleDlq({ ...ctx, positionals: ['dlq', ...positionals.slice(2)] });
+      if (positionals[1] === 'dlq') {
+        return await handleDlq({ ...ctx, positionals: ['dlq', ...positionals.slice(2)] });
+      }
+      if (positionals[1] === 'secrets') {
+        return await handleWebhookSecrets(ctx);
+      }
+      throw new Error(`Unknown webhooks subcommand "${positionals[1] || ''}"`);
     }
     if (cmd === 'signed-url') return handleSignedUrl(ctx);
     if (cmd === 'formats') return await handleFormats(ctx);
     throw new Error(`Unknown command "${cmd}"`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    stderr(`${redactCliText(message, rawSecrets)}\n`);
+    stderr(`${redactCliErrorText(message, rawSecrets)}\n`);
     return 1;
   }
 }

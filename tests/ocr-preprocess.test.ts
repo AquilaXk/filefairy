@@ -301,13 +301,23 @@ const SKEW_TOLERANCE_DEGREES = 0.15;
 
 describe('skew estimation', () => {
   // Text turned clockwise by A needs a clockwise correction of -A, so the estimate is -A.
-  for (const angle of [-7, -3, -0.4, 0.4, 2, 6.5, 9.5]) {
+  for (const angle of [-14.5, -12, -7, -3, -0.4, 0.4, 2, 4, 6.5, 9.5, 12, 14.5]) {
     it(`finds a page turned ${angle} degrees clockwise`, async () => {
       const { binary, width, height } = await rotatedBandPage(angle);
       const { degrees } = await estimateSkew(binary, width, height);
       expect(Math.abs(degrees - -angle)).toBeLessThanOrEqual(SKEW_TOLERANCE_DEGREES);
     });
   }
+
+  it('expands deskew search range to ±15 degrees and straightens a 12-degree tilted page end-to-end', async () => {
+    expect(OCR_DESKEW_MAX_DEGREES).toBe(15);
+    const { binary, width, height } = await rotatedBandPage(12);
+    const png = await sharp(Buffer.from(binary), { raw: { width, height, channels: 1 } }).png().toBuffer();
+    const result = await preprocessOcrImage(png, { rescale: false, deskew: true, binarize: false });
+    expect(result.applied.deskew).toBe(true);
+    expect(Math.abs(result.skewDegrees + 12)).toBeLessThanOrEqual(1);
+    expect(Math.abs(result.geometry.rotationDegrees + 12)).toBeLessThanOrEqual(1);
+  });
 
   it('reports no skew for straight text', async () => {
     const page = bandPage(700, 420, 8, 14, 46);

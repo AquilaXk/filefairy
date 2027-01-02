@@ -21,6 +21,7 @@ import {
   stopTesseractRunner,
   TESSERACT_RUNNER_ENV,
   TESSERACT_RUNNER_LIB_ENV,
+  TESSERACT_RUNNER_MAX_CACHED_SESSIONS,
   TESSERACT_RUNNER_MAX_FRAME_BYTES,
   TESSERACT_RUNNER_MAX_IMAGE_DIM,
   TESSERACT_RUNNER_MAX_JOBS_ENV,
@@ -299,6 +300,12 @@ describe('tesseract-runner TypeScript protocol & Netpbm unit tests', () => {
     if (runnerBin) process.env[TESSERACT_RUNNER_PATH_ENV] = runnerBin;
     expect(isTesseractRunnerAvailable()).toBe(false);
     expect(await startTesseractRunner()).toBe(false);
+  });
+
+  it('keeps MAX_CACHED_SESSIONS at 3 in both C runner and TypeScript host affinity tracker', () => {
+    expect(TESSERACT_RUNNER_MAX_CACHED_SESSIONS).toBe(3);
+    const cSource = fs.readFileSync(path.join(process.cwd(), 'native', 'tesseract-runner', 'tesseract-runner.c'), 'utf8');
+    expect(cSource).toContain('#define MAX_CACHED_SESSIONS 3');
   });
 });
 

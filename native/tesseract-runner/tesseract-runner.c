@@ -16,7 +16,7 @@
 //   MAX_IMAGE_PIXELS    = 50,000,000
 //   MAX_STRING_BYTES    = 4,096
 //   MAX_OUTPUT_BYTES    = 32 MiB  (33,554,432 bytes, utf8 + tsv + markup)
-//   MAX_CACHED_SESSIONS = 2       (in-process LRU of TessBaseAPI* keyed by tessdata_dir, lang, oem)
+//   MAX_CACHED_SESSIONS = 3       (in-process LRU of TessBaseAPI* keyed by tessdata_dir, lang, oem)
 //   MAX_TESSDATA_DIRS   = 4
 //   MAX_DPI             = 10,000
 //
@@ -90,7 +90,7 @@
 #define MAX_IMAGE_PIXELS 50000000ULL
 #define MAX_STRING_BYTES 4096u
 #define MAX_OUTPUT_BYTES (32u * 1024u * 1024u)
-#define MAX_CACHED_SESSIONS 2
+#define MAX_CACHED_SESSIONS 3
 #define MAX_TESSDATA_DIRS 4
 #define MAX_DPI 10000u
 #define MAX_METRICS_LINES 65536u
@@ -601,7 +601,7 @@ static bool send_osd_result(uint32_t id, uint32_t kind, int32_t orient_deg,
 }
 
 /* ---------------------------------------------------------------------------------------------------------------------------
- * In-Process LRU Session Cache (MAX_CACHED_SESSIONS = 2)
+ * In-Process LRU Session Cache (MAX_CACHED_SESSIONS = 3)
  * ------------------------------------------------------------------------------------------------------------------------ */
 
 typedef struct {

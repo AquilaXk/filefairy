@@ -23,7 +23,7 @@ Every ceiling is checked before allocation with 64-bit overflow guards:
 | Maximum image pixel count | `MAX_IMAGE_PIXELS` | `50,000,000` pixels |
 | Maximum string field length | `MAX_STRING_BYTES` | `4,096` bytes (no embedded NUL) |
 | Maximum combined output (`utf8 + tsv + markup`) | `MAX_OUTPUT_BYTES` | `32 MiB` (`33,554,432` bytes) |
-| Maximum cached `TessBaseAPI*` sessions | `MAX_CACHED_SESSIONS` | `2` (LRU by `tessdata_dir, lang, oem`) |
+| Maximum cached `TessBaseAPI*` sessions | `MAX_CACHED_SESSIONS` | `3` (LRU by `tessdata_dir, lang, oem`) |
 | Maximum `--tessdata-dir` CLI entries | `MAX_TESSDATA_DIRS` | `4` |
 | Maximum DPI override | `MAX_DPI` | `10,000` |
 | Host worker pool size | `TESSERACT_RUNNER_MAX_WORKERS` | `min(availableCpus, floor(availableMemoryBytes / 512 MiB), 8)` |

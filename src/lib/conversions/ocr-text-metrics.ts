@@ -16,7 +16,7 @@ const MIN_LINE_HEIGHT_PX = 4;
 const MIN_ROW_INK_PIXELS = 2;
 
 /** Skew is searched within plus or minus this many degrees. */
-export const OCR_DESKEW_MAX_DEGREES = 10;
+export const OCR_DESKEW_MAX_DEGREES = 15;
 /** The widest stage only looks for the neighbourhood of the angle, so it scores every n-th of the points. */
 const COARSE_STAGE_POINT_STRIDE = 4;
 /**
@@ -29,9 +29,9 @@ interface DeskewStage {
   pointStride: number;
 }
 const DESKEW_STAGES: readonly DeskewStage[] = [
-  { stepDegrees: 0.5, spanDegrees: OCR_DESKEW_MAX_DEGREES, pointStride: COARSE_STAGE_POINT_STRIDE },
-  { stepDegrees: 0.1, spanDegrees: 0.5, pointStride: 1 },
-  { stepDegrees: 0.02, spanDegrees: 0.1, pointStride: 1 },
+  { stepDegrees: 1, spanDegrees: OCR_DESKEW_MAX_DEGREES, pointStride: COARSE_STAGE_POINT_STRIDE },
+  { stepDegrees: 0.25, spanDegrees: 1, pointStride: 1 },
+  { stepDegrees: 0.05, spanDegrees: 0.25, pointStride: 1 },
 ];
 /**
  * Ink pixels used to score an angle; a denser page is thinned evenly to this many. The sharpness of a row profile

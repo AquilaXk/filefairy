@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import manifest from '../src/app/manifest';
+import { breadcrumbJsonLd, organizationJsonLd, webSiteJsonLd } from '../src/i18n/metadata';
 import { THEME_COLOR_META, THEME_COLORS } from '../src/lib/theme';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -70,5 +71,87 @@ describe('theme-color metadata', () => {
     expect(layout).toMatch(/import \{ THEME_COLOR_META \} from '@\/lib\/theme';/);
     expect(layout).toMatch(/\{THEME_COLOR_META\.map\(\(entry\) => \(/);
     expect(layout).toMatch(/name="theme-color" media=\{entry\.media\} content=\{entry\.color\}/);
+  });
+});
+
+describe('Schema.org JSON-LD helpers and zero-visual page wiring', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('builds Organization and localized WebSite JSON-LD with absolute URLs', () => {
+    vi.stubEnv('APP_ORIGIN', 'https://convert.aquilaxk.site');
+    const orgRaw = organizationJsonLd();
+    expect(JSON.parse(orgRaw)).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name: 'FileFairy',
+      url: 'https://convert.aquilaxk.site',
+      logo: 'https://convert.aquilaxk.site/apple-icon.png',
+    });
+
+    const siteEn = JSON.parse(webSiteJsonLd('en'));
+    expect(siteEn).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'WebSite',
+      name: 'FileFairy',
+      url: 'https://convert.aquilaxk.site/',
+      inLanguage: 'en',
+    });
+
+    const siteKo = JSON.parse(webSiteJsonLd('ko'));
+    expect(siteKo).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'WebSite',
+      name: 'FileFairy',
+      url: 'https://convert.aquilaxk.site/ko',
+      inLanguage: 'ko',
+    });
+  });
+
+  it('builds 1-based BreadcrumbList JSON-LD and escapes < against script-breakout XSS', () => {
+    vi.stubEnv('APP_ORIGIN', 'https://convert.aquilaxk.site');
+    const raw = breadcrumbJsonLd('ko', [
+      { name: 'FileFairy', pathname: '/' },
+      { name: 'PDF </script><img onerror=alert(1)> JPG', pathname: '/pdf-to-jpg' },
+    ]);
+    expect(raw).not.toContain('<');
+    expect(raw).not.toContain('</script>');
+    expect(raw).toContain('\\u003c/script>');
+    expect(JSON.parse(raw)).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: 'FileFairy',
+          item: 'https://convert.aquilaxk.site/ko',
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'PDF </script><img onerror=alert(1)> JPG',
+          item: 'https://convert.aquilaxk.site/ko/pdf-to-jpg',
+        },
+      ],
+    });
+  });
+
+  it('wires WebSite + Organization JSON-LD on HomePage and BreadcrumbList JSON-LD on Converter/Tool pages', () => {
+    const homeSource = fs.readFileSync(path.join(ROOT, 'src/app/[locale]/page.tsx'), 'utf8');
+    const homeScripts = [...homeSource.matchAll(/<script type="application\/ld\+json" dangerouslySetInnerHTML=\{\{ __html: (\w+) \}\} \/>/g)].map(
+      (m) => m[1]
+    );
+    expect(homeScripts).toEqual(['orgLd', 'siteLd']);
+    expect(homeSource).toMatch(/const orgLd = organizationJsonLd\(\);/);
+    expect(homeSource).toMatch(/const siteLd = webSiteJsonLd\(locale\);/);
+
+    const slugSource = fs.readFileSync(path.join(ROOT, 'src/app/[locale]/[slug]/page.tsx'), 'utf8');
+    const slugScripts = [...slugSource.matchAll(/<script type="application\/ld\+json" dangerouslySetInnerHTML=\{\{ __html: (\w+) \}\} \/>/g)].map(
+      (m) => m[1]
+    );
+    expect(slugScripts).toEqual(['breadcrumbLd']);
+    expect(slugSource).toMatch(/const breadcrumbLd = breadcrumbJsonLd\(locale, \[/);
   });
 });

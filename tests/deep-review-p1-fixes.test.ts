@@ -142,11 +142,9 @@ describe('deep-review P1 fixes', () => {
         expect(missingErr).toBeDefined();
         expect(String((missingErr as { stderr?: string }).stderr ?? missingErr?.message)).toMatch(/dist\/ worker bundles are missing/);
 
-        const webBundles = Object.values(BUNDLE_MANIFEST)
-          .filter((spec) => spec.groups.includes('web'))
-          .map((spec) => spec.outfile);
+        const allBundles = Object.values(BUNDLE_MANIFEST).map((spec) => spec.outfile);
         fs.mkdirSync(path.join(tempRepo, 'dist'));
-        for (const bundle of webBundles) {
+        for (const bundle of allBundles) {
           fs.writeFileSync(path.join(tempRepo, bundle), '// bundle\n');
         }
         const bootstrappedOutput = execFileSync('bash', [path.join(ROOT, 'scripts', 'worktree-setup.sh'), '--check'], {
@@ -154,7 +152,7 @@ describe('deep-review P1 fixes', () => {
           encoding: 'utf8',
         });
         expect(bootstrappedOutput).toMatch(/node_modules/);
-        expect(bootstrappedOutput).toContain(`dist/ bundles already present (${webBundles.length} verified)`);
+        expect(bootstrappedOutput).toContain(`dist/ bundles already present (${allBundles.length} verified)`);
       } finally {
         fs.rmSync(tempRepo, { recursive: true, force: true });
       }

@@ -289,6 +289,95 @@ describe('web start-up hook', () => {
   });
 });
 
+import {
+  detectLocalEnvSplitBrain,
+  resetLocalEnvSplitBrainWarningForTests,
+  warnLocalEnvSplitBrainOnce,
+} from '../src/lib/config/load-local-env';
+
+describe('detectLocalEnvSplitBrain and warnLocalEnvSplitBrainOnce', () => {
+  it('warns on bare-metal REDIS_URL/REDIS_HOST pointing to Docker service host "redis"', () => {
+    const byUrl = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', REDIS_URL: 'redis://redis:6379' },
+      { inContainer: false, pathExists: () => false }
+    );
+    expect(byUrl.map((w) => w.code)).toEqual(['redis-docker-host-on-bare-metal']);
+
+    const byHost = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', REDIS_HOST: 'redis' },
+      { inContainer: false, pathExists: () => false }
+    );
+    expect(byHost.map((w) => w.code)).toEqual(['redis-docker-host-on-bare-metal']);
+
+    const insideContainer = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', REDIS_URL: 'redis://redis:6379' },
+      { inContainer: true, pathExists: () => false }
+    );
+    expect(insideContainer).toEqual([]);
+  });
+
+  it('warns inside a container when REDIS_URL/REDIS_HOST points to loopback localhost/127.0.0.1', () => {
+    const byLocalhost = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', REDIS_URL: 'redis://localhost:6379' },
+      { inContainer: true, pathExists: () => false }
+    );
+    expect(byLocalhost.map((w) => w.code)).toEqual(['redis-localhost-in-container']);
+
+    const byLoopbackIp = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', REDIS_HOST: '127.0.0.1' },
+      { inContainer: true, pathExists: () => false }
+    );
+    expect(byLoopbackIp.map((w) => w.code)).toEqual(['redis-localhost-in-container']);
+
+    const onHost = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', REDIS_URL: 'redis://localhost:6379' },
+      { inContainer: false, pathExists: () => false }
+    );
+    expect(onHost).toEqual([]);
+  });
+
+  it('warns on host dev when STORAGE_DIR or EASYCONVERT_STORAGE_DIR points to non-existent /shared/storage', () => {
+    const missingShared = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', STORAGE_DIR: '/shared/storage' },
+      { inContainer: false, pathExists: () => false }
+    );
+    expect(missingShared.map((w) => w.code)).toEqual(['storage-dir-missing-shared-mount']);
+
+    const missingEasyConvertShared = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', EASYCONVERT_STORAGE_DIR: '/shared/storage/sub' },
+      { inContainer: false, pathExists: () => false }
+    );
+    expect(missingEasyConvertShared.map((w) => w.code)).toEqual(['storage-dir-missing-shared-mount']);
+
+    const existingShared = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'development', STORAGE_DIR: '/shared/storage' },
+      { inContainer: false, pathExists: (p) => p === '/shared/storage' }
+    );
+    expect(existingShared).toEqual([]);
+
+    const prodSilent = detectLocalEnvSplitBrain(
+      { NODE_ENV: 'production', REDIS_URL: 'redis://redis:6379', STORAGE_DIR: '/shared/storage' },
+      { inContainer: false, pathExists: () => false }
+    );
+    expect(prodSilent).toEqual([]);
+  });
+
+  it('emits split-brain warnings at most once per process via warnLocalEnvSplitBrainOnce', () => {
+    resetLocalEnvSplitBrainWarningForTests();
+    const emitted: string[] = [];
+    const env = { NODE_ENV: 'development', REDIS_URL: 'redis://redis:6379', STORAGE_DIR: '/shared/storage' };
+    const opts = { inContainer: false, pathExists: () => false };
+
+    const first = warnLocalEnvSplitBrainOnce(env, opts, (msg) => emitted.push(msg));
+    const second = warnLocalEnvSplitBrainOnce(env, opts, (msg) => emitted.push(msg));
+
+    expect(first).toHaveLength(2);
+    expect(emitted).toHaveLength(2);
+    expect(second).toEqual([]);
+    resetLocalEnvSplitBrainWarningForTests();
+  });
+});
+
 describe('loadLocalEnvFiles', () => {
   function runLoader(cwd: string, env: Readonly<Record<string, string>>): SpawnResult {
     const childEnv = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? os.tmpdir(), TMPDIR: os.tmpdir(), ...env };

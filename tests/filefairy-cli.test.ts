@@ -606,4 +606,121 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
     expect(seen.some((r) => r.method === 'POST' && r.path === '/api/webhooks/dlq/dlq%2F1/replay')).toBe(true);
     expect(receivedRequests.every((r) => r.auth === `Bearer ${apiKey}`)).toBe(true);
   });
+
+  it('rotates webhook secrets via POST /api/v1/webhooks/secrets/rotate with --json, human output, retries, and error redaction', async () => {
+    const apiKey = 'ff_live_rotate_test_key_001';
+    const rotatedSecret = `whsec_${'ab'.repeat(32)}`;
+    const leakedErrorSecret = `whsec_${'cd'.repeat(32)}`;
+    const rotateRequests: Array<{ body: Record<string, unknown>; idempotencyKey?: string; auth?: string }> = [];
+    let retryAttempts = 0;
+
+    await startStubServer((req, res) => {
+      const u = new URL(req.url || '/', baseUrl);
+      if (req.method === 'POST' && u.pathname === '/api/v1/webhooks/secrets/rotate') {
+        const bodyText = ((req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0)).toString('utf8');
+        const parsed = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {};
+        rotateRequests.push({
+          body: parsed,
+          idempotencyKey: typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined,
+          auth: req.headers.authorization,
+        });
+        if (parsed.endpointId === 'ep_retry_once' && retryAttempts === 0) {
+          retryAttempts += 1;
+          res.writeHead(503, { 'Content-Type': 'application/problem+json', 'Retry-After': '0' });
+          res.end(JSON.stringify({ detail: 'Transient unavailable' }));
+          return;
+        }
+        if (parsed.endpointId === 'ep_error_leak') {
+          res.writeHead(500, { 'Content-Type': 'application/problem+json' });
+          res.end(JSON.stringify({ detail: `Failed with key ${apiKey} and secret ${leakedErrorSecret}` }));
+          return;
+        }
+        const graceSeconds = typeof parsed.graceSeconds === 'number' ? parsed.graceSeconds : 86400;
+        const expiresAt = Date.UTC(2027, 0, 3, 0, 0, 0);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            success: true,
+            secret: rotatedSecret,
+            expiresAt,
+            graceSeconds,
+            previousExpiresAt: expiresAt,
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not Found');
+    });
+
+    const env = { FILEFAIRY_API_KEY: apiKey, FILEFAIRY_BASE_URL: baseUrl };
+
+    // Help text advertises webhook secret rotation
+    const helpRes = await invokeCli(['--help'], env);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpRes.stdout).toContain('filefairy webhooks secrets rotate');
+
+    // JSON output with --endpoint-id and --grace-hours
+    const jsonRes = await invokeCli(
+      ['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_123', '--grace-hours', '24', '--json'],
+      env
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    expect(jsonRes.stderr).toBe('');
+    const jsonBody = JSON.parse(jsonRes.stdout) as { success: boolean; secret: string; graceSeconds: number };
+    expect(jsonBody.success).toBe(true);
+    expect(jsonBody.secret).toBe(rotatedSecret);
+    expect(jsonBody.graceSeconds).toBe(86400);
+    expect(rotateRequests[0]).toEqual({
+      body: { endpointId: 'ep_123', graceSeconds: 86400 },
+      idempotencyKey: undefined,
+      auth: `Bearer ${apiKey}`,
+    });
+
+    // Human output with --api-key-id and --grace-seconds
+    const humanRes = await invokeCli(
+      ['webhooks', 'secrets', 'rotate', '--api-key-id', 'key_456', '--grace-seconds', '3600'],
+      env
+    );
+    expect(humanRes.exitCode).toBe(0);
+    expect(humanRes.stdout).toContain('Webhook secret rotated successfully.');
+    expect(humanRes.stdout).toContain(`New secret: ${rotatedSecret}`);
+    expect(humanRes.stdout).toContain('Grace period: 3600s');
+    expect(humanRes.stdout).toContain('2027-01-03T00:00:00.000Z');
+    expect(humanRes.stdout).not.toContain(apiKey);
+    expect(rotateRequests[1].body).toEqual({ apiKeyId: 'key_456', graceSeconds: 3600 });
+
+    // Idempotent retry on 503 with explicit --idempotency-key
+    const retryRes = await invokeCli(
+      ['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_retry_once', '--idempotency-key', 'idem-rot-1', '--max-retries', '1', '--json'],
+      env
+    );
+    expect(retryRes.exitCode).toBe(0);
+    expect(retryAttempts).toBe(1);
+    expect(rotateRequests[2].idempotencyKey).toBe('idem-rot-1');
+    expect(rotateRequests[3].idempotencyKey).toBe('idem-rot-1');
+
+    // Error log redaction: never leak API key or any whsec_* secret in stderr
+    const errLeak = await invokeCli(
+      ['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_error_leak'],
+      env
+    );
+    expect(errLeak.exitCode).toBe(1);
+    expect(errLeak.stderr).not.toContain(apiKey);
+    expect(errLeak.stderr).not.toContain(leakedErrorSecret);
+    expect(errLeak.stderr).toContain('***');
+
+    // Client-side validation refusals (zero network requests sent)
+    const countBefore = rotateRequests.length;
+    expect((await invokeCli(['webhooks', 'secrets', 'rotate'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_1', '--api-key-id', 'key_1'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_1', '--grace-seconds', '120', '--grace-hours', '1'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_1', '--grace-seconds', '59'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_1', '--grace-seconds', '604801'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_1', '--grace-hours', '0'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'secrets', 'rotate', '--endpoint-id', 'ep_1', '--grace-hours', '169'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'secrets', 'list'], env)).exitCode).toBe(1);
+    expect((await invokeCli(['webhooks', 'unknown'], env)).exitCode).toBe(1);
+    expect(rotateRequests.length).toBe(countBefore);
+  });
 });

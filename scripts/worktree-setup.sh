@@ -116,7 +116,7 @@ if [ "$SKIP_BUNDLES" -eq 0 ]; then
       [ -n "$bundle_path" ] && REQUIRED_BUNDLES+=("$bundle_path")
     done < <(
       cd "$WORKTREE_ROOT" &&
-        node -e "import('./scripts/build-bundles.mjs').then(({ BUNDLE_MANIFEST }) => { for (const spec of Object.values(BUNDLE_MANIFEST)) { if (spec.groups.includes('web')) console.log(spec.outfile); } })" 2> /dev/null || true
+        node -e "import('./scripts/build-bundles.mjs').then(({ BUNDLE_MANIFEST }) => { for (const spec of Object.values(BUNDLE_MANIFEST)) { console.log(spec.outfile); } })" 2> /dev/null || true
     )
   fi
   if [ "${#REQUIRED_BUNDLES[@]}" -eq 0 ]; then
@@ -128,6 +128,17 @@ if [ "$SKIP_BUNDLES" -eq 0 ]; then
       "dist/sandbox-launcher-child.js"
       "dist/ocr-onnx-child.js"
       "dist/ocr-layout-onnx-child.js"
+      "dist/sharp-sandbox-child.js"
+      "dist/worker.js"
+      "dist/erase-account.js"
+      "dist/backfill-dlq-index.js"
+      "dist/set-account-tier.js"
+      "dist/confirm-account-email.js"
+      "dist/grant-test-credits.js"
+      "dist/set-account-suspension.js"
+      "dist/cancel-job.js"
+      "dist/count-accounts.js"
+      "dist/grant-event-credits.js"
     )
   fi
   MISSING_BUNDLES=0

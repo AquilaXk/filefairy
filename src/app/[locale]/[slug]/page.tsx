@@ -4,7 +4,7 @@ import { getTranslations } from '#intl/server';
 import ConverterPageView, { type ConverterPageServerMeta } from '@/components/pages/ConverterPageView';
 import { localizeSlugCopy } from '@/components/converter/slug-copy';
 import PageMessages from '@/i18n/PageMessages';
-import { localeAlternates, socialMetadata } from '@/i18n/metadata';
+import { breadcrumbJsonLd, localeAlternates, socialMetadata } from '@/i18n/metadata';
 import { getPathname } from '@/i18n/navigation';
 import { resolvePageLocale } from '@/i18n/page';
 import type { AppLocale } from '@/i18n/routing';
@@ -84,13 +84,23 @@ export default async function ConverterPage({ params }: Readonly<ConverterPagePr
   const { slug } = await params;
   const locale = await resolvePageLocale(params);
   const parsed = pageSlug(slug, locale);
-  const serverMeta = buildConverterPageServerMeta(parsed);
+  const [serverMeta, tSlug] = await Promise.all([
+    Promise.resolve(buildConverterPageServerMeta(parsed)),
+    getTranslations({ locale, namespace: 'slugPages' }),
+  ]);
+  const copy = localizeSlugCopy(tSlug, parsed, locale);
+  const breadcrumbLd = breadcrumbJsonLd(locale, [
+    { name: 'FileFairy', pathname: '/' },
+    { name: copy.title, pathname: parsed.canonicalPath },
+  ]);
   return (
     <PageMessages
       page="converter"
       formatIds={[parsed.sourceFormat, parsed.targetFormat]}
       webAppJsonLd={parsed.isInfoPage ? undefined : { kind: 'converter', locale, parsed }}
     >
+      {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- server-generated Schema.org JSON-LD escaped via serializeJsonLd */}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbLd }} />
       <ConverterPageView parsed={parsed} dailyLimit={getAnonymousDailyLimit()} serverMeta={serverMeta} />
     </PageMessages>
   );

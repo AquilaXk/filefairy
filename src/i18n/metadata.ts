@@ -92,6 +92,54 @@ export function serializeJsonLd(data: Record<string, unknown>): string {
   return JSON.stringify(data).replace(/</g, '\\u003c');
 }
 
+function publicOrigin(): string {
+  return siteMetadataBase()?.origin ?? PUBLIC_DEFAULT_ORIGIN;
+}
+
+/** Schema.org `Organization` structured data for the FileFairy publisher identity. */
+export function organizationJsonLd(): string {
+  const origin = publicOrigin();
+  return serializeJsonLd({
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'FileFairy',
+    url: origin,
+    logo: `${origin}/apple-icon.png`,
+  });
+}
+
+/** Schema.org `WebSite` structured data for a localized FileFairy home page. */
+export function webSiteJsonLd(locale: AppLocale): string {
+  const origin = publicOrigin();
+  return serializeJsonLd({
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'FileFairy',
+    url: `${origin}${getPathname({ locale, href: '/' })}`,
+    inLanguage: locale,
+  });
+}
+
+export interface BreadcrumbItem {
+  readonly name: string;
+  readonly pathname: string;
+}
+
+/** Schema.org `BreadcrumbList` structured data with 1-based positions and absolute localized URLs. */
+export function breadcrumbJsonLd(locale: AppLocale, items: readonly BreadcrumbItem[]): string {
+  const origin = publicOrigin();
+  return serializeJsonLd({
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: item.name,
+      item: `${origin}${getPathname({ locale, href: item.pathname })}`,
+    })),
+  });
+}
+
 /** Schema.org `WebApplication` structured data for the home page and converter landing pages. */
 export function webApplicationJsonLd(params: {
   locale: AppLocale;
@@ -99,7 +147,7 @@ export function webApplicationJsonLd(params: {
   name: string;
   description: string;
 }): string {
-  const origin = siteMetadataBase()?.origin ?? PUBLIC_DEFAULT_ORIGIN;
+  const origin = publicOrigin();
   const url = `${origin}${getPathname({ locale: params.locale, href: params.pathname })}`;
   return serializeJsonLd({
     '@context': 'https://schema.org',

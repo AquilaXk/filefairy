@@ -659,19 +659,18 @@ print("PY_OK")
       expect('max-lines-per-function' in warnings).toBe(false);
     });
 
-    it('verifies worktree-setup.sh checks all web bundles and ci-setup-isolated-check.sh has shasum fallback', () => {
+    it('verifies worktree-setup.sh checks all manifest bundles and ci-setup-isolated-check.sh has shasum fallback', () => {
       const worktreePath = path.join(ROOT_DIR, 'scripts', 'worktree-setup.sh');
       const isolatedPath = path.join(ROOT_DIR, 'scripts', 'ci-setup-isolated-check.sh');
       const worktreeScript = fs.readFileSync(worktreePath, 'utf8');
       expect(worktreeScript.includes('BUNDLE_MANIFEST')).toBe(true);
       expect(worktreeScript.includes('dist/ocr-layout-onnx-child.js')).toBe(true);
+      expect(worktreeScript.includes('dist/worker.js')).toBe(true);
 
-      const webBundles = Object.values(BUNDLE_MANIFEST)
-        .filter((spec) => spec.groups.includes('web'))
-        .map((spec) => spec.outfile);
-      expect(webBundles.length).toBeGreaterThanOrEqual(7);
-      // Guard: fallback bundle list inside worktree-setup.sh must stay in sync with BUNDLE_MANIFEST web group.
-      for (const bundle of webBundles) {
+      const allBundles = Object.values(BUNDLE_MANIFEST).map((spec) => spec.outfile);
+      expect(allBundles.length).toBeGreaterThanOrEqual(18);
+      // Guard: fallback bundle list inside worktree-setup.sh must stay in sync with every entry in BUNDLE_MANIFEST.
+      for (const bundle of allBundles) {
         expect(worktreeScript, `worktree-setup.sh fallback missing ${bundle}`).toContain(`"${bundle}"`);
       }
 
@@ -687,7 +686,7 @@ print("PY_OK")
       });
       expect(skipBundlesOut).toMatch(/node_modules/);
 
-      // Hermetically test full --check against BUNDLE_MANIFEST in a temp git repo so CI does not depend on prebuilt dist/.
+      // Hermetically test full --check against ALL BUNDLE_MANIFEST entries in a temp git repo so CI does not depend on prebuilt dist/.
       const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-setup-manifest-'));
       try {
         execFileSync('git', ['init', '-q'], { cwd: tempRepo });
@@ -697,7 +696,27 @@ print("PY_OK")
         fs.copyFileSync(path.join(ROOT_DIR, 'scripts', 'build-bundles.mjs'), path.join(tempRepo, 'scripts', 'build-bundles.mjs'));
         fs.mkdirSync(path.join(tempRepo, 'dist'), { recursive: true });
 
-        for (const bundle of webBundles.slice(0, -1)) {
+        // Having only web bundles (missing worker/admin bundles) must fail --check.
+        const webBundles = Object.values(BUNDLE_MANIFEST)
+          .filter((spec) => spec.groups.includes('web'))
+          .map((spec) => spec.outfile);
+        for (const bundle of webBundles) {
+          fs.writeFileSync(path.join(tempRepo, bundle), '// bundle\n');
+        }
+        let webOnlyErr: Error | undefined;
+        try {
+          execFileSync('bash', [worktreePath, '--check'], {
+            cwd: tempRepo,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          webOnlyErr = err as Error;
+        }
+        expect(webOnlyErr).toBeDefined();
+        expect(String((webOnlyErr as { stderr?: string }).stderr ?? webOnlyErr?.message)).toMatch(/dist\/ worker bundles are missing/);
+
+        for (const bundle of allBundles.slice(0, -1)) {
           fs.writeFileSync(path.join(tempRepo, bundle), '// bundle\n');
         }
         let partialErr: Error | undefined;
@@ -713,9 +732,9 @@ print("PY_OK")
         expect(partialErr).toBeDefined();
         expect(String((partialErr as { stderr?: string }).stderr ?? partialErr?.message)).toMatch(/dist\/ worker bundles are missing/);
 
-        fs.writeFileSync(path.join(tempRepo, webBundles[webBundles.length - 1]), '// bundle\n');
+        fs.writeFileSync(path.join(tempRepo, allBundles[allBundles.length - 1]), '// bundle\n');
         const checkOut = execFileSync('bash', [worktreePath, '--check'], { cwd: tempRepo, encoding: 'utf8' });
-        expect(checkOut.includes(`${webBundles.length} verified`)).toBe(true);
+        expect(checkOut.includes(`${allBundles.length} verified`)).toBe(true);
       } finally {
         fs.rmSync(tempRepo, { recursive: true, force: true });
       }

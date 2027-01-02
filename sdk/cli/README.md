@@ -45,6 +45,9 @@ filefairy dlq list --limit 50
 filefairy dlq replay <entry-id>
 filefairy dlq clear
 
+# Rotate a webhook signing secret with a 24-hour dual-signature grace period
+filefairy webhooks secrets rotate --endpoint-id <endpoint-id> --grace-hours 24 --json
+
 # Generate a local HMAC-SHA256 Signed URL
 filefairy signed-url sign --base-id <id> --secret <secret> --job '<json>'
 ```
