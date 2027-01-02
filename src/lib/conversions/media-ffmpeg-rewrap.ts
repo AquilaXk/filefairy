@@ -477,6 +477,82 @@ async function audioCopyRemuxArguments(
   return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
 }
 
+function isVideoRemuxEligible(
+  inputFormat: string,
+  tgt: string,
+  container: CopyVideoContainer,
+  options: ConversionOptions
+): { eligible: boolean; fullExplicitCopy: boolean; explicitVideo: boolean; explicitAudio: boolean } {
+  const explicitVideo = wantsVideoCopy(options);
+  const explicitAudio = wantsAudioCopy(options);
+  const sameFmt = isSameFormat(inputFormat, tgt);
+  const hasTrim = options.trim !== undefined;
+  const autoEligible =
+    (!sameFmt && AUTO_REMUX_VIDEO_SOURCES.has(inputFormat.toLowerCase()) && (!hasTrim || isHeadAnchoredTrim(options))) ||
+    (sameFmt && isHeadAnchoredTrim(options) && container.streamPlanContainer !== undefined);
+  const fullExplicitCopy = explicitVideo && (!hasAnyNonCopyAudioCodec(options) || explicitAudio);
+  return { eligible: autoEligible || fullExplicitCopy, fullExplicitCopy, explicitVideo, explicitAudio };
+}
+
+function autoVideoRemuxBlocked(
+  video: InputStream | undefined,
+  mappedAudio: readonly InputStream[],
+  options: ConversionOptions
+): boolean {
+  if (video?.colorTransfer !== undefined && HDR_TRANSFERS.has(video.colorTransfer) && options.toneMap !== 'none') return true;
+  if (video !== undefined && (video.rotation !== 0 || video.cropped === true)) return true;
+  return hasLateAudioStart(video, mappedAudio);
+}
+
+function checkCopyStreamCompatibility(
+  tgt: string,
+  container: CopyVideoContainer,
+  video: InputStream | undefined,
+  mappedAudio: readonly InputStream[],
+  explicitVideo: boolean,
+  explicitAudio: boolean
+): boolean {
+  if (video !== undefined && !container.videoCodecs.has(video.codecName)) {
+    if (explicitVideo) assertVideoCodecFitsCopyContainer(tgt, video);
+    return false;
+  }
+  if (!mappedAudio.every((stream) => container.audioCodecs.has(stream.codecName))) {
+    if (explicitAudio) assertAudioCodecsFitCopyContainer(tgt, mappedAudio);
+    return false;
+  }
+  return true;
+}
+
+function appendVideoCopyOutputArgs(params: {
+  ctx: RewrapContext;
+  container: CopyVideoContainer;
+  probe: InputProbe;
+  plan: ReturnType<typeof planStreamMapping> | undefined;
+  video: InputStream | undefined;
+  mappedAudio: readonly InputStream[];
+}): void {
+  const { ctx, container, probe, plan, video, mappedAudio } = params;
+  const { input, tgt, options, outputArgs } = ctx;
+  if (plan) {
+    for (const operand of plan.maps) outputArgs.push('-map', operand);
+    if (CHAPTER_CONTAINERS.has(tgt)) appendChapterArgs(ctx, probe);
+    for (const { outputIndex, name } of plan.handlerNames) {
+      outputArgs.push(`-metadata:s:${outputIndex}`, `handler_name=${name}`);
+    }
+    if (plan.subtitleCodec) outputArgs.push('-c:s', plan.subtitleCodec);
+  } else {
+    if (video !== undefined) outputArgs.push('-map', `0:${video.index}`);
+    if (mappedAudio.length > 0) outputArgs.push('-map', `0:${mappedAudio[0].index}`);
+  }
+  if (video !== undefined) outputArgs.push('-c:v', 'copy');
+  if (mappedAudio.length > 0) {
+    outputArgs.push('-c:a', 'copy');
+    if (needsAacAdtsToAsc(input.format, tgt, mappedAudio)) outputArgs.push('-bsf:a', 'aac_adtstoasc');
+  }
+  if (resolveFastStart(options, tgt, container.fastStart)) outputArgs.push('-movflags', '+faststart');
+  outputArgs.push('-f', container.muxer);
+}
+
 async function videoCopyRemuxArguments(
   ctx: RewrapContext,
   outputPath: string,
@@ -486,15 +562,8 @@ async function videoCopyRemuxArguments(
   const container = COPY_VIDEO_CONTAINERS.get(tgt);
   if (!container || !fs.existsSync(input.path) || !hasCleanRemuxOptions(options)) return undefined;
 
-  const explicitVideo = wantsVideoCopy(options);
-  const explicitAudio = wantsAudioCopy(options);
-  const sameFmt = isSameFormat(input.format, tgt);
-  const hasTrim = options.trim !== undefined;
-  const autoEligible =
-    (!sameFmt && AUTO_REMUX_VIDEO_SOURCES.has(input.format.toLowerCase()) && (!hasTrim || isHeadAnchoredTrim(options))) ||
-    (sameFmt && isHeadAnchoredTrim(options) && container.streamPlanContainer !== undefined);
-  const fullExplicitCopy = explicitVideo && (!hasAnyNonCopyAudioCodec(options) || explicitAudio);
-  if (!autoEligible && !fullExplicitCopy) return undefined;
+  const { eligible, fullExplicitCopy, explicitVideo, explicitAudio } = isVideoRemuxEligible(input.format, tgt, container, options);
+  if (!eligible) return undefined;
 
   const probe = await probeInput(input, resolveFfprobeBinary(ffmpegBin), options.signal);
   const plan = container.streamPlanContainer
@@ -513,51 +582,14 @@ async function videoCopyRemuxArguments(
     : probe.streams.filter((stream) => stream.type === 'audio').slice(0, 1);
 
   if (video === undefined && (!fullExplicitCopy || mappedAudio.length === 0)) return undefined;
-  if (!fullExplicitCopy) {
-    if (video?.colorTransfer !== undefined && HDR_TRANSFERS.has(video.colorTransfer) && options.toneMap !== 'none') return undefined;
-    if (video !== undefined && (video.rotation !== 0 || video.cropped === true)) return undefined;
-    if (hasLateAudioStart(video, mappedAudio)) return undefined;
-  }
-
-  const videoFits = video === undefined || container.videoCodecs.has(video.codecName);
-  const audioFits = mappedAudio.every((stream) => container.audioCodecs.has(stream.codecName));
-  if (!videoFits) {
-    if (explicitVideo) assertVideoCodecFitsCopyContainer(tgt, video);
-    return undefined;
-  }
-  if (!audioFits) {
-    if (explicitAudio) assertAudioCodecsFitCopyContainer(tgt, mappedAudio);
-    return undefined;
-  }
+  if (!fullExplicitCopy && autoVideoRemuxBlocked(video, mappedAudio, options)) return undefined;
+  if (!checkCopyStreamCompatibility(tgt, container, video, mappedAudio, explicitVideo, explicitAudio)) return undefined;
 
   addTrimInputArgs(ctx);
   inputArgs.push(...mediaInputArgs(input));
   const outputDuration = await resolveOutputDuration(options, input, ffmpegBin);
   if (outputDuration !== undefined) outputArgs.push('-t', String(outputDuration));
-
-  if (plan) {
-    for (const operand of plan.maps) outputArgs.push('-map', operand);
-    if (CHAPTER_CONTAINERS.has(tgt)) appendChapterArgs(ctx, probe);
-    for (const { outputIndex, name } of plan.handlerNames) {
-      outputArgs.push(`-metadata:s:${outputIndex}`, `handler_name=${name}`);
-    }
-    if (plan.subtitleCodec) outputArgs.push('-c:s', plan.subtitleCodec);
-  } else {
-    if (video !== undefined) outputArgs.push('-map', `0:${video.index}`);
-    if (mappedAudio.length > 0) outputArgs.push('-map', `0:${mappedAudio[0].index}`);
-  }
-
-  if (video !== undefined) outputArgs.push('-c:v', 'copy');
-  if (mappedAudio.length > 0) {
-    outputArgs.push('-c:a', 'copy');
-    if (needsAacAdtsToAsc(input.format, tgt, mappedAudio)) {
-      outputArgs.push('-bsf:a', 'aac_adtstoasc');
-    }
-  }
-  if (resolveFastStart(options, tgt, container.fastStart)) {
-    outputArgs.push('-movflags', '+faststart');
-  }
-  outputArgs.push('-f', container.muxer);
+  appendVideoCopyOutputArgs({ ctx, container, probe, plan, video, mappedAudio });
   return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
 }
 
