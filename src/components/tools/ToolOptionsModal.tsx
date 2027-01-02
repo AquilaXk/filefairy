@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslations } from '#intl';
 import { X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/useModalDialog';
-import { defaultToolOptions, type MetadataEditsMap, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
+import { defaultToolOptions, PDF_TOOL_DEFAULT_COLORS, type MetadataEditsMap, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SECTION_HEADING_CLASS, SELECT_CLASS } from '../workbench/options/section-primitives';
 import {
   CHECKBOX_ROW_CLASS,
@@ -302,7 +302,7 @@ function WatermarkTextFields({
           label={t('watermark.fontColor')}
           pickerAriaLabel={t('watermark.fontColorPicker')}
           value={watermark.fontColor}
-          defaultHex="#808080"
+          defaultHex={PDF_TOOL_DEFAULT_COLORS.watermarkText}
           onChange={(fontColor) => onPatch({ fontColor })}
         />
       </div>

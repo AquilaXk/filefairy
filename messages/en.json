@@ -2504,7 +2504,7 @@
         "mode": "Redaction mode",
         "modes": {
           "auto": "Auto (stream excision with raster fallback)",
-          "stream": "Stream excision only (lossless)",
+          "stream": "Stream excision only",
           "rasterize": "Rasterize affected pages"
         },
         "dpi": "Raster DPI (150-300)",

@@ -2504,7 +2504,7 @@
         "mode": "Mode de biffage",
         "modes": {
           "auto": "Automatique (flux avec secours rastérisé)",
-          "stream": "Suppression du flux uniquement (sans perte)",
+          "stream": "Suppression du flux uniquement",
           "rasterize": "Rastériser les pages concernées"
         },
         "dpi": "DPI de rastérisation (150-300)",

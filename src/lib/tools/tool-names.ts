@@ -194,6 +194,14 @@ export function defaultToolOptions(tool: WebTool): WebToolOptions {
   return {};
 }
 
+/** Default PDF document color option values (document output ink/fill colors, distinct from UI theme tokens). */
+export const PDF_TOOL_DEFAULT_COLORS = {
+  signStampBorder: '#475569',
+  signStampBackground: '#f8fafc',
+  redactFill: '#000000',
+  watermarkText: '#808080',
+} as const;
+
 /** The tools that have options to choose. */
 export const TOOLS_WITH_OPTIONS: ReadonlySet<WebTool> = new Set<WebTool>([
   'archive-create',

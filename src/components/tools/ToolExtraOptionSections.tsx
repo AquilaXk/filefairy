@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import type { CropPosition, MetadataEditsMap, WebToolOptions } from '@/lib/tools/tool-names';
+import { PDF_TOOL_DEFAULT_COLORS, type CropPosition, type MetadataEditsMap, type WebToolOptions } from '@/lib/tools/tool-names';
 import type { PdfRedactRegion, PdfSignOptions } from '@/lib/pdf-postprocess-types';
 import {
   HELP_TEXT_CLASS,
@@ -215,7 +215,7 @@ function SignVisibleStampFields({
           label={t('sign.visibleBorderColor')}
           pickerAriaLabel={t('sign.visibleBorderColorPicker')}
           value={visible.borderColor}
-          defaultHex="#475569"
+          defaultHex={PDF_TOOL_DEFAULT_COLORS.signStampBorder}
           onChange={(borderColor) => onPatch({ borderColor })}
         />
         <ColorField
@@ -223,7 +223,7 @@ function SignVisibleStampFields({
           label={t('sign.visibleBackgroundColor')}
           pickerAriaLabel={t('sign.visibleBackgroundColorPicker')}
           value={visible.backgroundColor}
-          defaultHex="#f8fafc"
+          defaultHex={PDF_TOOL_DEFAULT_COLORS.signStampBackground}
           onChange={(backgroundColor) => onPatch({ backgroundColor })}
         />
       </div>
@@ -822,7 +822,7 @@ export function RedactPdfSection({ options, onChange, t }: Readonly<ToolSectionP
         label={t('redact.color')}
         pickerAriaLabel={t('redact.colorPicker')}
         value={redact.color}
-        defaultHex="#000000"
+        defaultHex={PDF_TOOL_DEFAULT_COLORS.redactFill}
         onChange={(color) => patchRedact({ color })}
       />
 

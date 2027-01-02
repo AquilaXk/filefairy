@@ -2504,7 +2504,7 @@
         "mode": "Schwärzungsmodus",
         "modes": {
           "auto": "Automatisch (Stream-Entfernung mit Raster-Fallback)",
-          "stream": "Nur Stream-Entfernung (verlustfrei)",
+          "stream": "Nur Stream-Entfernung",
           "rasterize": "Betroffene Seiten rastern"
         },
         "dpi": "Raster-DPI (150-300)",

@@ -2504,7 +2504,7 @@
         "mode": "Modo de censura",
         "modes": {
           "auto": "Automático (flujo con respaldo rasterizado)",
-          "stream": "Solo extracción de flujo (sin pérdida)",
+          "stream": "Solo extracción de flujo",
           "rasterize": "Rasterizar páginas afectadas"
         },
         "dpi": "DPI de rasterizado (150-300)",
