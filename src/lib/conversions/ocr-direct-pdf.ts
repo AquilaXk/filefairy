@@ -42,10 +42,13 @@ export async function renderOcrSearchablePdf(
   precheckedHeader?: Metadata,
   frameFields: Record<string, unknown> = {}
 ): Promise<ConversionResult> {
+  options.signal?.throwIfAborted();
   const recognized = await recognizePage(imageBuffer, options.ocrLanguage, {
     detectOrientation: options.ocrDetectOrientation,
     precheckedHeader,
+    signal: options.signal,
   });
+  options.signal?.throwIfAborted();
   const ocrResult = calibrateOcrResult(recognized.result, recognized.enginePath);
   // decodePdfPages emits PNGs at 72 dpi when no print density is declared (or statesDensity is false);
   // keep that page size when passing upright PNG/JPEG directly so geometry matches assemblePicturePdf.

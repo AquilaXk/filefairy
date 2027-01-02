@@ -149,7 +149,7 @@ export interface WebToolOptions {
   };
   crop?: { width?: number; height?: number; left?: number; top?: number; position?: CropPosition };
   trim?: { start?: string | number; end?: string | number };
-  extractAudio?: { format?: 'aac' | 'aiff' | 'flac' | 'm4a' | 'mp3' | 'wav' | 'wma' };
+  extractAudio?: { format?: 'aac' | 'aiff' | 'flac' | 'm4a' | 'mp3' | 'ogg' | 'opus' | 'wav' | 'wma' };
   password?: string;
   confirmEditRights?: boolean;
   pages?: string;

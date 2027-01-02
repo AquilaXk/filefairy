@@ -52,7 +52,13 @@ function deflatePiece(piece: Uint8Array, level: number, dictionary: Uint8Array |
  * compressed in one piece. In-flight `DeflateRaw` state count is bounded by `os.availableParallelism()` (matching
  * `madler/pigz` worker-pool bounding and `bzip2.ts`), preserving exact block order and byte-identical output.
  */
-export async function deflateRawInBlocks(data: Uint8Array, level: number, blockBytes = DEFLATE_BLOCK_BYTES): Promise<Buffer> {
+export async function deflateRawInBlocks(
+  data: Uint8Array,
+  level: number,
+  blockBytes = DEFLATE_BLOCK_BYTES,
+  signal?: AbortSignal
+): Promise<Buffer> {
+  signal?.throwIfAborted();
   const pieces = Math.max(1, Math.ceil(data.length / blockBytes));
   if (pieces === 1) return deflatePiece(data, level, undefined, true);
   const results = new Array<Buffer>(pieces);
@@ -60,6 +66,7 @@ export async function deflateRawInBlocks(data: Uint8Array, level: number, blockB
   let nextIndex = 0;
   const runWorker = async (): Promise<void> => {
     for (;;) {
+      signal?.throwIfAborted();
       const index = nextIndex++;
       if (index >= pieces) return;
       const start = index * blockBytes;
@@ -76,6 +83,7 @@ export async function deflateRawInBlocks(data: Uint8Array, level: number, blockB
   const workers: Promise<void>[] = [];
   for (let w = 0; w < concurrency; w++) workers.push(runWorker());
   await Promise.all(workers);
+  signal?.throwIfAborted();
   return Buffer.concat(results);
 }
 
@@ -163,13 +171,18 @@ export function zlibFrame(deflated: Uint8Array, data: Uint8Array, level: number)
 }
 
 /** One zlib stream of `data` at a zlib level (0 to 9), its deflate stream written in parallel blocks ({@link deflateRawInBlocks}) when `data` is longer than one block. */
-export async function zlibInBlocks(data: Uint8Array, level: number, blockBytes = DEFLATE_BLOCK_BYTES): Promise<Buffer> {
-  return zlibFrame(await deflateRawInBlocks(data, level, blockBytes), data, level);
+export async function zlibInBlocks(
+  data: Uint8Array,
+  level: number,
+  blockBytes = DEFLATE_BLOCK_BYTES,
+  signal?: AbortSignal
+): Promise<Buffer> {
+  return zlibFrame(await deflateRawInBlocks(data, level, blockBytes, signal), data, level);
 }
 
 /** Raw deflate stream of `data` at a product level (the mapping of {@link zlibLevelFor}). */
-export async function deflateRawBlocks(data: Uint8Array, productLevel: number): Promise<Buffer> {
-  return deflateRawInBlocks(data, zlibLevelFor(productLevel));
+export async function deflateRawBlocks(data: Uint8Array, productLevel: number, signal?: AbortSignal): Promise<Buffer> {
+  return deflateRawInBlocks(data, zlibLevelFor(productLevel), DEFLATE_BLOCK_BYTES, signal);
 }
 
 // ---------------------------------------------------------------------------
@@ -202,9 +215,10 @@ function gzipHeader(level: number): Buffer {
  * One gzip member of `data` at a zlib level, deflated in parallel blocks ({@link deflateRawInBlocks}) when it is large; the
  * CRC-32 is zlib's, taken once over the whole. A buffer of up to 64 KiB is `zlib.gzipSync`'s output, byte for byte.
  */
-export async function gzipInBlocks(data: Uint8Array, level: number): Promise<Buffer> {
+export async function gzipInBlocks(data: Uint8Array, level: number, signal?: AbortSignal): Promise<Buffer> {
+  signal?.throwIfAborted();
   if (data.length <= GZIP_SYNC_MAX_BYTES) return zlib.gzipSync(data, { level });
-  const deflated = await deflateRawInBlocks(data, level);
+  const deflated = await deflateRawInBlocks(data, level, DEFLATE_BLOCK_BYTES, signal);
   const trailer = Buffer.alloc(GZIP_TRAILER_BYTES);
   trailer.writeUInt32LE(zlib.crc32(data), 0);
   trailer.writeUInt32LE(data.length % UINT32_MODULUS, 4);

@@ -43,6 +43,7 @@ import { resolveKoreanPageSegMode, resolveOcrEnginePath } from './ocr-neural';
 import { ocrPageConcurrency } from './ocr-page-batch';
 import {
   preprocessOcrImage,
+  type OcrPreprocessCache,
   type OcrPreprocessResult,
   type OcrPreprocessSteps,
 } from './ocr-preprocess';
@@ -152,7 +153,8 @@ function resolveBandEligibleImageMode(
 /** Prepares the page (turned by `quarterTurn`) with `steps` and reads it with the WebAssembly engine, then the native tool. */
 export async function readPreparedPage(
   attempt: RecognitionAttempt,
-  steps: OcrPreprocessSteps
+  steps: OcrPreprocessSteps,
+  preprocessCache?: OcrPreprocessCache
 ): Promise<{ page: RecognizedPage; prepared: OcrPreprocessResult; uncoveredRuledTable: boolean }> {
   const { imageBuffer, quarterTurn, tesseractLang, enginePath, language, signal } = attempt;
   signal?.throwIfAborted();
@@ -166,7 +168,7 @@ export async function readPreparedPage(
   // ocr-preprocess.ts), which both engines below then read.
   let prepared: OcrPreprocessResult;
   try {
-    prepared = await preprocessOcrImage(imageBuffer, steps, quarterTurn, attempt.precheckedHeader);
+    prepared = await preprocessOcrImage(imageBuffer, steps, quarterTurn, attempt.precheckedHeader, preprocessCache);
   } catch (err) {
     rethrowInputPixelLimit(err);
     if (err instanceof OcrPreprocessError || err instanceof OcrEngineUnavailableError) throw err;

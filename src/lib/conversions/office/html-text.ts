@@ -42,7 +42,7 @@ const MAX_CODE_POINT = 0x10ffff;
 const HEX_RADIX = 16;
 const DECIMAL_RADIX = 10;
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   if (!text.includes('&')) return text;
   return text.replace(ENTITY_PATTERN, (whole, body: string) => {
     if (body.startsWith('#')) {
@@ -144,6 +144,26 @@ function consumeHtmlTag(inner: string, state: TextState, skipped: string[], dept
   return nextDepth;
 }
 
+const RAW_TEXT_SKIPPED: ReadonlySet<string> = new Set(['script', 'style']);
+
+function findRawTextCloseEnd(html: string, tagName: string, from: number): number {
+  const lower = html.toLowerCase();
+  const needle = `</${tagName}`;
+  let search = from;
+  while (search < lower.length) {
+    const idx = lower.indexOf(needle, search);
+    if (idx === -1) return html.length;
+    const afterName = idx + needle.length;
+    const ch = lower.charCodeAt(afterName);
+    if (ch === 0x3e || ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d || ch === 0x0c || ch === 0x2f) {
+      const gt = lower.indexOf('>', afterName);
+      return gt === -1 ? html.length : gt + 1;
+    }
+    search = afterName;
+  }
+  return html.length;
+}
+
 /** The text of `html`: paragraphs separated by one blank line, lines by a line break, no markup. */
 export function htmlToText(html: string): string {
   const state: TextState = { out: [], pending: '', atLineStart: true };
@@ -170,6 +190,14 @@ export function htmlToText(html: string): string {
     if (end === -1) break;
     const inner = html.slice(lt + 1, end);
     pos = end + 1;
+    if (skipped.length === 0) {
+      const match = TAG_NAME_PATTERN.exec(inner);
+      const rawName = match && !inner.startsWith('/') ? match[1].toLowerCase() : '';
+      if (rawName && RAW_TEXT_SKIPPED.has(rawName) && !inner.endsWith('/')) {
+        pos = findRawTextCloseEnd(html, rawName, pos);
+        continue;
+      }
+    }
     depth = consumeHtmlTag(inner, state, skipped, depth);
   }
   return trimBlanksBeforeLineBreaks(state.out.join('').replace(/ {2,}/g, ' ')).replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, PARAGRAPH_BREAK).trim();

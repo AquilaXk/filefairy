@@ -77,7 +77,7 @@ export const EXTRACT_AUDIO_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
   ...TRIM_VIDEO_EXTENSIONS,
   ...TRIM_AUDIO_EXTENSIONS,
 ]);
-export const EXTRACT_AUDIO_FORMATS: ReadonlySet<string> = new Set(['aac', 'aiff', 'flac', 'm4a', 'mp3', 'wav', 'wma']);
+export const EXTRACT_AUDIO_FORMATS: ReadonlySet<string> = new Set(['aac', 'aiff', 'flac', 'm4a', 'mp3', 'ogg', 'opus', 'wav', 'wma']);
 
 const MAX_IMAGE_TOOL_SIDE = 32_767;
 const VALID_RESIZE_FITS: ReadonlySet<string> = new Set(['cover', 'contain', 'fill', 'inside', 'outside']);
@@ -847,10 +847,11 @@ export async function runImageWatermarkTool(
   buffer: Buffer,
   filename: string,
   srcExt: string,
-  options: WebToolOptions
+  options: WebToolOptions,
+  signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'image';
-  const outBuf = await applyImageWatermark(buffer, srcExt, (options.watermark ?? {}) as PdfWatermarkOptions);
+  const outBuf = await applyImageWatermark(buffer, srcExt, (options.watermark ?? {}) as PdfWatermarkOptions, signal);
   const mimeType = getFormatByExtension(srcExt)?.mimeType ?? 'application/octet-stream';
   return { filename: `${base}-watermarked.${srcExt}`, mimeType, buffer: outBuf };
 }

@@ -427,7 +427,7 @@ ENV NODE_ENV=production
 # trixie-backports moves on, the build stops on this line and the three values are bumped together, after
 # `tests/worker-libreoffice-packaging.test.ts` and the office parity rows have been read on the new build
 # (docs/policy-decisions.md, "LibreOffice 26.8 from trixie-backports").
-ARG LIBREOFFICE_VERSION=4:26.8.3.1-3~bpo13+1
+ARG LIBREOFFICE_VERSION=4:26.8.4.1-1~bpo13+1
 ARG LIBORCUS_VERSION=0.21.0-4~bpo13+1
 
 # 1. Install Tini Init, util-linux (prlimit), libcap2-bin (capsh, used by scripts/verify-worker-container.sh), Native Conversion Engines (7-Zip and FFmpeg come from the pinned stages, FFmpeg with the runtime libraries of the codecs it was built against; libdeflate-tools is the deflate encoder for ZIP and gzip payloads past 4 MiB; lbzip2 is the bzip2 encoder for tarballs of up to two blocks; xz-utils is the .xz encoder and decoder, which the node base image installs only to unpack Node and then purges), and CJK Font Packages
@@ -443,7 +443,7 @@ ARG LIBORCUS_VERSION=0.21.0-4~bpo13+1
 # The date of the last Debian security refresh. The registry layer cache otherwise keeps the packages of the build that made it, so a
 # fixed package (an OpenSSL update the image scan reports as HIGH) reaches the image only when this date moves: raise it to the day of the
 # fix whenever the scan of the image fails on a Debian package that has a fixed version.
-ARG SECURITY_UPDATES=2026-12-17
+ARG SECURITY_UPDATES=2027-01-02
 RUN echo "security updates of ${SECURITY_UPDATES}" \
     && sed -i 's/Components: main/Components: main contrib non-free/g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true \
     && echo 'path-exclude=/usr/share/opencascade/*' > /etc/dpkg/dpkg.cfg.d/opencascade-unused-files \

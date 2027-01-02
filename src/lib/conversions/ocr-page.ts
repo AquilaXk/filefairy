@@ -42,6 +42,7 @@ import {
 import {
   OCR_PREPROCESS_STEPS,
   OCR_UNEVEN_BACKGROUND_RATIO,
+  type OcrPreprocessCache,
   type OcrPreprocessResult,
   type OcrPreprocessSteps,
 } from './ocr-preprocess';
@@ -133,6 +134,7 @@ export async function recognizePage(
   options: OcrRecognitionOptions = {}
 ): Promise<RecognizedPage> {
   const { steps = OCR_PREPROCESS_STEPS, enginePath, detectOrientation, parallelBands, signal, rescue, precheckedHeader, preferOnnx, skipOnnxRescue } = options;
+  signal?.throwIfAborted();
   const requested = resolveOcrLanguages(language);
   const requestedLanguage = requested.joined;
   // The Tesseract data is looked for when Tesseract reads the page: a page the ONNX engine reads needs none of it.
@@ -417,7 +419,8 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   const koreanNeural =
     includesKoreanLanguage(attempt.tesseractLang) &&
     (attempt.enginePath === 'neural' || attempt.enginePath === undefined);
-  const plain = await readPreparedPage(attempt, { ...steps, binarize: false });
+  const preprocessCache: OcrPreprocessCache = {};
+  const plain = await readPreparedPage(attempt, { ...steps, binarize: false }, preprocessCache);
   const koreanAlternativeNeeded =
     koreanNeural &&
     shouldEvaluateKoreanNeuralAlternative(
@@ -464,7 +467,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   let bestEvidence = scorePage(plain);
   for (const alternative of alternatives) {
     signal?.throwIfAborted();
-    const candidate = await readPreparedPage(attempt, alternative);
+    const candidate = await readPreparedPage(attempt, alternative, preprocessCache);
     const evidence = scorePage(candidate);
     const better = koreanNeural
       ? evidence >= bestEvidence * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN

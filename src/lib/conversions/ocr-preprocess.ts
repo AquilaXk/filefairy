@@ -712,6 +712,38 @@ function quarterTurnGeometry(
 
 const preparationSlots = new Semaphore(OCR_PREPROCESS_MAX_CONCURRENCY, ocrQueue(OCR_PREPROCESS_MAX_QUEUED, 'page preparations'));
 
+export interface OcrPreprocessCacheStats {
+  decodes: number;
+  analyses: number;
+  transforms: number;
+}
+
+/**
+ * Per-attempt preprocessing cache shared between the unbinarized `plain` pass and its alternative passes
+ * (`binarize: true` and `rescale: false`) for the same page and `quarterTurn`. Reuses the decoded grayscale
+ * page, skew/line-height analysis, and rescaled+deskewed pixels so the binarized retry runs only Sauvola
+ * thresholding with bit-identical output.
+ */
+export interface OcrPreprocessCache {
+  decodedGray?: GrayPage;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  polarityInverted?: boolean;
+  sourceBitonal?: boolean;
+  hasInk?: boolean;
+  analysis?: PageAnalysis & { hasPaper: boolean };
+  transformed?: {
+    rescale: boolean;
+    deskew: boolean;
+    page: GrayPage;
+    scale: number;
+    turned: boolean;
+    scaledWidth: number;
+    scaledHeight: number;
+  };
+  stats?: OcrPreprocessCacheStats;
+}
+
 /**
  * Decodes the page, measures its text and applies the enabled steps. The page is decoded upright
  * (EXIF orientation applied). A page above OCR_PREPROCESS_MAX_PIXELS is only re-encoded. At most
@@ -725,9 +757,10 @@ export function preprocessOcrImage(
   source: Buffer,
   steps: OcrPreprocessSteps = OCR_PREPROCESS_STEPS,
   quarterTurn: OcrQuarterTurn = 0,
-  precheckedMeta?: Metadata
+  precheckedMeta?: Metadata,
+  cache?: OcrPreprocessCache
 ): Promise<OcrPreprocessResult> {
-  return preparationSlots.run(() => withImageThreads(() => prepare(source, steps, quarterTurn, precheckedMeta)));
+  return preparationSlots.run(() => withImageThreads(() => prepare(source, steps, quarterTurn, precheckedMeta, cache)));
 }
 
 /**
@@ -894,11 +927,98 @@ async function finalizeTransformedPage(params: TransformedPageParams): Promise<O
   };
 }
 
+interface CachedDecodedGray {
+  page: GrayPage;
+  sourceWidth: number;
+  sourceHeight: number;
+  polarityInverted: boolean;
+  sourceBitonal: boolean | undefined;
+  hasInk: boolean | undefined;
+}
+
+async function decodeGrayCached(
+  source: Buffer,
+  meta: Metadata,
+  quarterTurn: OcrQuarterTurn,
+  sourceIsGray: boolean,
+  cache?: OcrPreprocessCache
+): Promise<CachedDecodedGray> {
+  if (cache?.decodedGray !== undefined && cache.sourceWidth !== undefined && cache.sourceHeight !== undefined) {
+    return {
+      page: cache.decodedGray,
+      sourceWidth: cache.sourceWidth,
+      sourceHeight: cache.sourceHeight,
+      polarityInverted: cache.polarityInverted === true,
+      sourceBitonal: cache.sourceBitonal,
+      hasInk: cache.hasInk,
+    };
+  }
+  if (cache?.stats) cache.stats.decodes += 1;
+  let page = await decodeGray(source, meta);
+  const sourceWidth = page.width;
+  const sourceHeight = page.height;
+  const polarityInverted = page.inverted === true;
+  const sourceBitonal = sourceIsGray && !meta.hasAlpha ? isBitonal(page.data) : undefined;
+  const grayMarked = grayExceedsSpread(page.data, OCR_BLANK_IMAGE_MAX_SPREAD);
+  // A marked gray projection implies at least one RGB channel exceeds the spread; a flat RGB page still defers to per-channel stats.
+  const hasInk: boolean | undefined = sourceIsGray || grayMarked ? grayMarked : undefined;
+  if (quarterTurn !== 0) {
+    const turnedPage = await turnByQuarters({ ...page, channels: GRAY_CHANNELS }, quarterTurn);
+    page = { data: turnedPage.data, width: turnedPage.width, height: turnedPage.height, inverted: polarityInverted };
+  }
+  if (cache) {
+    cache.decodedGray = page;
+    cache.sourceWidth = sourceWidth;
+    cache.sourceHeight = sourceHeight;
+    cache.polarityInverted = polarityInverted;
+    cache.sourceBitonal = sourceBitonal;
+    cache.hasInk = hasInk;
+  }
+  return { page, sourceWidth, sourceHeight, polarityInverted, sourceBitonal, hasInk };
+}
+
+async function analyzeAndTransformCached(
+  decodedPage: GrayPage,
+  steps: OcrPreprocessSteps,
+  sourceBitonal: boolean,
+  cache?: OcrPreprocessCache
+): Promise<{
+  analysis: PageAnalysis;
+  transformed: { page: GrayPage; scale: number; turned: boolean; scaledWidth: number; scaledHeight: number };
+}> {
+  let analysis: PageAnalysis;
+  if (cache?.analysis !== undefined && (!steps.deskew || cache.analysis.hasPaper)) {
+    analysis = cache.analysis;
+  } else {
+    if (cache?.stats) cache.stats.analyses += 1;
+    analysis = await analyzePage(decodedPage, steps.deskew, sourceBitonal);
+    if (cache) {
+      cache.analysis = { ...analysis, hasPaper: steps.deskew };
+    }
+  }
+  let transformed: { page: GrayPage; scale: number; turned: boolean; scaledWidth: number; scaledHeight: number };
+  if (
+    cache?.transformed !== undefined &&
+    cache.transformed.rescale === steps.rescale &&
+    cache.transformed.deskew === steps.deskew
+  ) {
+    transformed = cache.transformed;
+  } else {
+    if (cache?.stats) cache.stats.transforms += 1;
+    transformed = await applyScaleAndRotation(decodedPage, steps, analysis.lineHeightPx, analysis.skew, analysis.paper);
+    if (cache) {
+      cache.transformed = { rescale: steps.rescale, deskew: steps.deskew, ...transformed };
+    }
+  }
+  return { analysis, transformed };
+}
+
 async function prepare(
   source: Buffer,
   steps: OcrPreprocessSteps,
   quarterTurn: OcrQuarterTurn,
-  precheckedMeta?: Metadata
+  precheckedMeta?: Metadata,
+  cache?: OcrPreprocessCache
 ): Promise<OcrPreprocessResult> {
   const meta = precheckedMeta ?? (await sharp(source).metadata());
   const sourceIsGray = meta.space === 'b-w' || meta.space === 'grey16';
@@ -959,23 +1079,12 @@ async function prepare(
     return unchanged({ lineHeightPx: null, skewDegrees: 0 });
   }
 
-  // Only the current page is referenced, so the previous stage's buffer can be freed.
-  let page = await decodeGray(source, meta);
-  const sourceWidth = page.width;
-  const sourceHeight = page.height;
-  const polarityInverted = page.inverted === true;
-  const sourceBitonal = sourceIsGray && !meta.hasAlpha ? isBitonal(page.data) : undefined;
-  const grayMarked = grayExceedsSpread(page.data, OCR_BLANK_IMAGE_MAX_SPREAD);
-  // A marked gray projection implies at least one RGB channel exceeds the spread; a flat RGB page still defers to per-channel stats.
-  const hasInk: boolean | undefined = sourceIsGray || grayMarked ? grayMarked : undefined;
-  if (quarterTurn !== 0) {
-    const turnedPage = await turnByQuarters({ ...page, channels: GRAY_CHANNELS }, quarterTurn);
-    page = { data: turnedPage.data, width: turnedPage.width, height: turnedPage.height, inverted: polarityInverted };
-  }
-  const { unevenBackground, paper, skew, lineHeightPx } = await analyzePage(page, steps.deskew, sourceBitonal === true);
-
-  const transformed = await applyScaleAndRotation(page, steps, lineHeightPx, skew, paper);
-  page = transformed.page;
+  // Only the current page is referenced, so the previous stage's buffer can be freed (unless shared via `cache`).
+  const decoded = await decodeGrayCached(source, meta, quarterTurn, sourceIsGray, cache);
+  const { sourceWidth, sourceHeight, polarityInverted, sourceBitonal, hasInk } = decoded;
+  const { analysis, transformed } = await analyzeAndTransformCached(decoded.page, steps, sourceBitonal === true, cache);
+  const { unevenBackground, skew, lineHeightPx } = analysis;
+  let page = transformed.page;
   const { scale, turned, scaledWidth, scaledHeight } = transformed;
 
   const scaledLineHeight = lineHeightPx === null ? null : lineHeightPx * scale;
@@ -983,11 +1092,14 @@ async function prepare(
   const binarizeWindow = steps.binarize ? binarizableWindow : null;
   // On unevenly lit light-paper pages where hard Sauvola binarization is unsafe (small/unmeasured strokes),
   // apply clean-room Leptonica multiplicative illumination flattening while preserving grayscale anti-aliasing.
-  const illuminationFlattened =
+  const willFlatten =
     sourceBitonal !== true &&
     binarizableWindow === null &&
-    unevenBackground >= OCR_UNEVEN_BACKGROUND_RATIO &&
-    flattenUnevenIlluminationGray(page.data, page.width, page.height);
+    unevenBackground >= OCR_UNEVEN_BACKGROUND_RATIO;
+  if (willFlatten && cache !== undefined && (page.data === cache.decodedGray?.data || page.data === cache.transformed?.page.data)) {
+    page = { ...page, data: Buffer.from(page.data) };
+  }
+  const illuminationFlattened = willFlatten && flattenUnevenIlluminationGray(page.data, page.width, page.height);
   if (scale === 1 && !turned && binarizeWindow === null) {
     return unchanged({
       lineHeightPx,

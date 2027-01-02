@@ -38,7 +38,7 @@ export const DEFAULT_JOB_RETRY_OPTIONS = {
   backoff: { type: 'exponential' as const, delay: 1000 },
 } as const;
 
-const DATA_DROPPED_ON_FINISH: readonly (keyof ConversionJobData)[] = ['inputBufferBase64', 'webhookSecret', 'captureJob'];
+const DATA_DROPPED_ON_FINISH: readonly (keyof ConversionJobData)[] = ['inputBufferBase64', 'webhookSecret', 'captureJob', 'toolJob'];
 
 /**
  * How long an ended conversion job is kept, in milliseconds: while its result can still be downloaded

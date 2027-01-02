@@ -9,7 +9,6 @@ import { probeFile, withMediaFile } from './helpers/ffmpeg-measure';
 import { requireRealworldSample } from './helpers/realworld-sample';
 import { skipWithoutTools } from './helpers/strict-skip';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
-import { ConversionFailedError } from '../src/lib/types';
 
 /**
  * A file converted to its own format is written again into its own container. These containers failed before: their
@@ -216,11 +215,12 @@ describe.skipIf(skip)('a same-format conversion writes the container again', () 
     })).toEqual([19, 20]);
   }, TIMEOUT_MS);
 
-  it('a request that asks for another sound is not a rewrap and keeps its earlier answer', async () => {
+  it('a request that asks for another sound is not a rewrap and transcodes through the video pipeline', async () => {
     const source = mobile();
-    const failure = await convertFile(source, '3gpp', '3gpp', { audioVolume: 50 }, 'sample.3gpp').catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(ConversionFailedError);
-    expect((failure as Error).message).toBe('Native FFmpeg transcoding failed for 3gpp -> 3gpp: the target container has no FFmpeg muxer.');
+    expect(rewrapContainerFor('3gpp', '3gpp', { audioVolume: 50 })).toBeUndefined();
+    const result = await convertFile(source, '3gpp', '3gpp', { audioVolume: 50 }, 'sample.3gpp');
+    // Re-encoding replaces the source MPEG-4 video stream with H.264 instead of stream-copying it.
+    expectRewritten(factsOf(result.buffer, '3gp'), '3gp', ['h264', 'aac']);
   }, TIMEOUT_MS);
 });
 

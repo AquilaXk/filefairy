@@ -468,29 +468,11 @@ function needsEvenDimensionFilter(plan: VideoPlan): boolean {
  */
 function videoFilterChain(ctx: BuildContext, plan: VideoPlan, stage: VideoStageInput): string[] {
   const { options } = ctx;
-  const videoOpts = options.video;
-  const videoFilters: string[] = [];
+  const videoFilters = buildAnimatedImageVideoFilters(options, stage.aspect);
   const add = (filter: string | undefined) => {
     if (filter !== undefined) videoFilters.push(filter);
   };
 
-  if (videoOpts?.deinterlace) {
-    videoFilters.push(DEINTERLACE_FILTER);
-  }
-  if (videoOpts?.crop) {
-    const { w, h, x, y } = videoOpts.crop;
-    videoFilters.push(`crop=${w}:${h}:${x}:${y}`);
-  }
-  if (typeof videoOpts?.rotate === 'number') {
-    add(rotateFilter(videoOpts.rotate));
-  }
-  add(scaleFilter(options));
-  // Aspect ratio by padding or cropping (the default mode only sets the display ratio, below)
-  const reshape = stage.aspect ? aspectReshapeFilter(stage.aspect) : undefined;
-  if (reshape) {
-    videoFilters.push(reshape);
-  }
-  add(fpsFilter(options));
   // HDR to SDR after the geometry filters so fewer pixels go through the 16-bit chain, before any burn-in
   add(plan.hdrToSdr?.filter);
   if (stage.mapping.burnRequested && !stage.mapping.burnBitmapStream) {
@@ -534,27 +516,107 @@ function addVideoFilterArgs(ctx: BuildContext, plan: VideoPlan, stage: VideoStag
   }
 }
 
+/**
+ * Video geometry and cadence filters shared by animated image targets (`webp`, `gif`), in the same
+ * canonical order as `videoFilterChain`: bwdif -> crop -> transpose -> scale -> aspect -> fps.
+ */
+export function buildAnimatedImageVideoFilters(
+  options: ConversionOptions,
+  aspect: AspectPlan | undefined
+): string[] {
+  const videoOpts = options.video;
+  const filters: string[] = [];
+  if (videoOpts?.deinterlace) filters.push(DEINTERLACE_FILTER);
+  if (videoOpts?.crop) {
+    const { w, h, x, y } = videoOpts.crop;
+    filters.push(`crop=${w}:${h}:${x}:${y}`);
+  }
+  if (typeof videoOpts?.rotate === 'number') {
+    const rotated = rotateFilter(videoOpts.rotate);
+    if (rotated !== undefined) filters.push(rotated);
+  }
+  const scaled = scaleFilter(options);
+  if (scaled !== undefined) filters.push(scaled);
+  const reshaped = aspect ? aspectReshapeFilter(aspect) : undefined;
+  if (reshaped !== undefined) filters.push(reshaped);
+  const fps = fpsFilter(options);
+  if (fps !== undefined) filters.push(fps);
+  return filters;
+}
+
+const MP4_FAMILY_TARGETS: ReadonlySet<string> = new Set([
+  'mp4', 'mov', 'mkv', 'm4v', 'f4v', 'flv', '3gp', '3gpp', '3g2', 'ts', 'm2ts', 'mts', 'qt', 'nut',
+]);
+const FASTSTART_VIDEO_TARGETS: ReadonlySet<string> = new Set(['mp4', 'mov', 'm4v', 'qt']);
+const AVI_FAMILY_TARGETS: ReadonlySet<string> = new Set(['avi', 'divx', 'xvid']);
+const WMV_FAMILY_TARGETS: ReadonlySet<string> = new Set(['wmv', 'asf', 'dvr']);
+const MPEG_PS_TARGETS: ReadonlySet<string> = new Set(['mpg', 'mpeg', 'mpe', 'm2v', 'vob', 'mod', 'wtv']);
+const REALMEDIA_TARGETS: ReadonlySet<string> = new Set(['rm', 'rmvb']);
+const THEORA_DEFAULT_QSCALE = 7;
+
+/** Explicit FFmpeg muxer when the output extension is not a muxer name on its own. */
+const VIDEO_TARGET_MUXER_OVERRIDES: Readonly<Record<string, string>> = {
+  '3gpp': '3gp',
+  cavs: 'cavsvideo',
+  divx: 'avi',
+  dvr: 'asf',
+  mod: 'mpeg',
+  mpe: 'mpeg',
+  qt: 'mov',
+  rmvb: 'rm',
+  vob: 'vob',
+  xvid: 'avi',
+};
+
+function addFixedCodecVideoArgs(
+  ctx: BuildContext,
+  plan: VideoPlan,
+  encoder: string,
+  defaultQscale: number
+): void {
+  const { options, outputArgs } = ctx;
+  outputArgs.push('-c:v', encoder);
+  const rateArgs = bitrateControlArgs(plan.rateControl, options, encoder);
+  outputArgs.push(...(rateArgs.length > 0 ? rateArgs : ['-q:v', String(defaultQscale)]));
+}
+
 /** Video Encoder Selection and Arguments */
 function addVideoEncoderArgs(ctx: BuildContext, plan: VideoPlan, stage: VideoStageInput): void {
   const { tgt, options, passStage, outputArgs } = ctx;
   const { codec, rateControl } = plan;
-  if (tgt === 'mp4' || tgt === 'mov' || tgt === 'mkv') {
+  if (MP4_FAMILY_TARGETS.has(tgt)) {
     addMp4FamilyEncoderArgs(ctx, plan);
     outputArgs.push(...bitrateControlArgs(rateControl, options, codec));
 
-    if ((tgt === 'mp4' || tgt === 'mov') && stage.fastStart && passStage?.pass !== 1) {
+    if (FASTSTART_VIDEO_TARGETS.has(tgt) && stage.fastStart && passStage?.pass !== 1) {
       outputArgs.push('-movflags', '+faststart');
     }
   } else if (tgt === 'webm') {
     addWebmEncoderArgs(ctx, plan);
     outputArgs.push(...bitrateControlArgs(rateControl, options, codec));
-  } else if (tgt === 'avi') {
+  } else if (AVI_FAMILY_TARGETS.has(tgt)) {
     // The MP3 encoder's priming gives the audio a negative start; shifting every stream to make it
     // non-negative moves the video by one frame in AVI (a frame lost at 0.04 s). Keep the timestamps.
     outputArgs.push('-c:v', 'mpeg4', '-vtag', 'XVID', ...MPEG4_QUALITY_ARGS, '-avoid_negative_ts', 'disabled');
     const rateArgs = bitrateControlArgs(rateControl, options, 'mpeg4');
     // Without a requested rate, constant quality instead of the encoder's 200 kbit/s default.
     outputArgs.push(...(rateArgs.length > 0 ? rateArgs : ['-q:v', String(MPEG4_DEFAULT_QSCALE)]));
+  } else if (WMV_FAMILY_TARGETS.has(tgt)) {
+    addFixedCodecVideoArgs(ctx, plan, 'wmv2', MPEG4_DEFAULT_QSCALE);
+  } else if (tgt === 'ogv') {
+    addFixedCodecVideoArgs(ctx, plan, 'libtheora', THEORA_DEFAULT_QSCALE);
+  } else if (MPEG_PS_TARGETS.has(tgt) || tgt === 'mxf') {
+    addFixedCodecVideoArgs(ctx, plan, 'mpeg2video', MPEG4_DEFAULT_QSCALE);
+  } else if (REALMEDIA_TARGETS.has(tgt)) {
+    addFixedCodecVideoArgs(ctx, plan, tgt === 'rmvb' ? 'rv20' : 'rv10', MPEG4_DEFAULT_QSCALE);
+  } else if (tgt === 'swf') {
+    addFixedCodecVideoArgs(ctx, plan, 'flv1', MPEG4_DEFAULT_QSCALE);
+  } else if (tgt === 'dv') {
+    outputArgs.push('-c:v', 'dvvideo');
+  }
+  const muxerOverride = VIDEO_TARGET_MUXER_OVERRIDES[tgt];
+  if (muxerOverride !== undefined && passStage?.pass !== 1) {
+    outputArgs.push('-f', muxerOverride);
   }
 }
 

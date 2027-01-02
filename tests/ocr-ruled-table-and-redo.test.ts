@@ -8,7 +8,10 @@ import sharp from 'sharp';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { wordF1 } from '../bench/text-metrics';
 import { convertFile } from '../src/lib/conversions/index';
+import * as ocrMod from '../src/lib/conversions/ocr';
 import { performOcr, recognizePage, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
+import { renderOcrSearchablePdf } from '../src/lib/conversions/ocr-direct-pdf';
+import { readPdfContentForOffice } from '../src/lib/conversions/pdf-office';
 import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import * as onnxHelper from '../src/lib/conversions/ocr-onnx-helper';
 import { onnxOcrUnavailableReason } from '../src/lib/conversions/ocr-onnx-helper';
@@ -668,5 +671,59 @@ describe('Borderless table column recovery via whitespace-gutter projection (ocr
     ];
     expect(hasUncoveredRuledTableInk(pnm, proseBlocks)).toBe(false);
     expect(tagRuledTableCells(pnm, proseBlocks).taggedCount).toBe(0);
+  });
+});
+
+describe('OCR AbortSignal propagation and pdf-office redo digital-page guard (policy 653)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('aborts renderOcrSearchablePdf and image-to-hocr OCR early when options.signal is already aborted', async () => {
+    const png = await sharp({ create: { width: 32, height: 16, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+      .png()
+      .toBuffer();
+    const controller = new AbortController();
+    controller.abort(new Error('cancelled by caller'));
+
+    const recognizeSpy = vi.spyOn(ocrMod, 'recognizePage');
+    const performSpy = vi.spyOn(ocrMod, 'performOcr');
+
+    await expect(
+      renderOcrSearchablePdf(png, { ocrEnabled: true, ocrLanguage: 'eng', signal: controller.signal }, 'scan', true)
+    ).rejects.toThrow('cancelled by caller');
+    expect(recognizeSpy).not.toHaveBeenCalled();
+
+    await expect(
+      convertFile(png, 'png', 'hocr', { ocrEnabled: true, ocrLanguage: 'eng', signal: controller.signal }, 'scan.png')
+    ).rejects.toThrow('cancelled by caller');
+    expect(performSpy).not.toHaveBeenCalled();
+  });
+
+  it('preserves digital vector PDF layout in readPdfContentForOffice when ocrMode is redo', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText('Digital vector invoice line one with clear selectable text.', {
+      x: 50,
+      y: 720,
+      size: 14,
+      font,
+      color: rgb(0, 0, 0),
+    });
+    const digitalPdf = Buffer.from(await doc.save());
+
+    const ocrSpy = vi.spyOn(ocrMod, 'recognizeRenderedPdfPages');
+    const content = await readPdfContentForOffice(digitalPdf, {
+      ocrEnabled: true,
+      ocrMode: 'redo',
+      ocrLanguage: 'eng',
+    });
+
+    expect(ocrSpy).not.toHaveBeenCalled();
+    expect(content.kind).toBe('layout');
+    if (content.kind === 'layout') {
+      expect(content.extracted.text).toContain('Digital vector invoice line one');
+    }
   });
 });

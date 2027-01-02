@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GET as getOpenApiSpec } from '../src/app/api/openapi.json/route';
-import { WEB_TOOLS } from '../src/lib/tools/tool-names';
+import { isWatermarkTool, WEB_TOOLS } from '../src/lib/tools/tool-names';
 
 /** The OpenAPI document of the web tool routes (`/api/tools/<tool>`) against the tools the route runs. */
 
@@ -29,7 +29,8 @@ describe('the web tool routes in the OpenAPI document', () => {
     expect(operation['x-internal']).toBe(true);
     expect(operation.security).toContainEqual({});
     const form = operation.requestBody.content['multipart/form-data'].schema;
-    expect(Object.keys(form.properties).sort()).toEqual(['files', 'options']);
+    const expectedProperties = isWatermarkTool(tool) ? ['files', 'options', 'watermarkImage'] : ['files', 'options'];
+    expect(Object.keys(form.properties).sort()).toEqual(expectedProperties);
     expect(form.required).toEqual(['files']);
   });
 

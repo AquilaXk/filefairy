@@ -5,6 +5,7 @@ import { plainTextModel } from './document-model/plain';
 import { remainingJobMs } from './job-time';
 import { evaluatePageOcrDecisions, recognizeRenderedPdfPages } from './ocr';
 import type { OcrResult } from './ocr-pdf-combiner';
+import { filterRedoOcrPages } from './ocr-pdf-sandwich';
 import { pageSelectionOf, type PageSelectionOptions } from './page-range';
 import { openPdfForReading } from './pdf-access';
 import { readPdfDocument, type ExtractedPdfDocument } from './pdf-text-document';
@@ -77,7 +78,11 @@ export async function readPdfContentForOffice(source: Buffer, options: Conversio
   const extracted = read?.extracted ?? null;
   const hasText = (extracted?.text.trim() ?? '') !== '';
   const analyses = read?.analyses ?? [];
-  const { pagesNeedingOcr } = evaluatePageOcrDecisions(analyses, options.ocrMode || 'skip_text');
+  const ocrMode = options.ocrMode || 'skip_text';
+  let { pagesNeedingOcr } = evaluatePageOcrDecisions(analyses, ocrMode);
+  if (ocrMode === 'redo' && pagesNeedingOcr.length > 0) {
+    pagesNeedingOcr = await filterRedoOcrPages(inputBuffer, pagesNeedingOcr);
+  }
   const needsOcr = !hasText || (options.ocrEnabled === true && (pagesNeedingOcr.length > 0 || analyses.length === 0));
   if (!needsOcr && extracted) return { kind: 'layout', extracted };
 

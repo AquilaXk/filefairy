@@ -471,6 +471,7 @@ export async function applyPdfWatermark(
   const asset = await prepareWatermarkAsset(doc, options, { fontSize, color: textColor, opacity });
 
   for (const [idx, page] of doc.getPages().entries()) {
+    access.signal?.throwIfAborted();
     if (!targetSet.has(idx + 1)) {
       continue;
     }
@@ -493,6 +494,7 @@ export async function applyPdfWatermark(
     }
   }
 
+  access.signal?.throwIfAborted();
   // pdf-lib writes the font dictionary again at save because drawing text marks the font as modified, so the CMap is
   // attached last, to the dictionary that is written.
   if (asset.standardFont) await attachWinAnsiToUnicode(doc, asset.standardFont);

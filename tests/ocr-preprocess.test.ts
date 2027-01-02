@@ -28,6 +28,7 @@ import {
   flattenUnevenIlluminationGray,
   flattenUnevenIlluminationRgb,
   OCR_MAX_UPSCALE,
+  type OcrPreprocessCache,
   OCR_PREPROCESS_MAX_CONCURRENCY,
   OCR_PREPROCESS_MAX_PIXELS,
   OCR_PREPROCESS_MAX_QUEUED,
@@ -947,5 +948,56 @@ describe('preprocessOcrImage', () => {
     const copyBefore = colorfulRgb.slice();
     expect(flattenUnevenIlluminationRgb(colorfulRgb, w, h)).toBe(false);
     expect(Buffer.from(colorfulRgb).equals(Buffer.from(copyBefore))).toBe(true);
+  });
+
+  it('caches decoded gray, skew analysis, and rescaled+deskewed pixels across alternative passes with bit-identical output (policy 653)', async () => {
+    // 2.5-degree skewed grayscale page with 18 px bands so both rescale (>1) and deskew activate, and binarization is eligible.
+    const raw = bandPage(320, 260, 6, 18, 34);
+    for (let i = 0; i < raw.length; i++) {
+      raw[i] = raw[i] === SAUVOLA_INK ? 28 : 234;
+    }
+    const png = await sharp(Buffer.from(raw), { raw: { width: 320, height: 260, channels: 1 } })
+      .rotate(2.5, { background: { r: 234, g: 234, b: 234, alpha: 1 } })
+      .toColourspace('b-w')
+      .png()
+      .toBuffer();
+
+    const plainSteps = { rescale: true, deskew: true, binarize: false };
+    const binarizeSteps = { rescale: true, deskew: true, binarize: true };
+    const noRescaleSteps = { rescale: false, deskew: true, binarize: false };
+
+    const cache: OcrPreprocessCache = { stats: { decodes: 0, analyses: 0, transforms: 0 } };
+    const plain = await preprocessOcrImage(png, plainSteps, 0, undefined, cache);
+    expect(plain.applied.binarize).toBe(false);
+    expect(plain.binarizable).toBe(true);
+    expect(cache.stats).toEqual({ decodes: 1, analyses: 1, transforms: 1 });
+
+    // Binarize alternative pass must skip decode, skew analysis, rescale, and rotation, running only Sauvola binarization.
+    const cachedBinarized = await preprocessOcrImage(png, binarizeSteps, 0, undefined, cache);
+    expect(cache.stats).toEqual({ decodes: 1, analyses: 1, transforms: 1 });
+
+    const uncachedBinarized = await preprocessOcrImage(png, binarizeSteps, 0);
+    expect(cachedBinarized.image.equals(uncachedBinarized.image)).toBe(true);
+    expect(cachedBinarized.geometry).toEqual(uncachedBinarized.geometry);
+    expect(cachedBinarized.lineHeightPx).toBe(uncachedBinarized.lineHeightPx);
+    expect(cachedBinarized.skewDegrees).toBe(uncachedBinarized.skewDegrees);
+    expect(cachedBinarized.unevenBackground).toBe(uncachedBinarized.unevenBackground);
+    expect(cachedBinarized.applied).toEqual(uncachedBinarized.applied);
+
+    // Unscaled alternative pass reuses decoded gray + skew analysis and only recomputes transform.
+    const cachedNoRescale = await preprocessOcrImage(png, noRescaleSteps, 0, undefined, cache);
+    expect(cache.stats).toEqual({ decodes: 1, analyses: 1, transforms: 2 });
+    const uncachedNoRescale = await preprocessOcrImage(png, noRescaleSteps, 0);
+    expect(cachedNoRescale.image.equals(uncachedNoRescale.image)).toBe(true);
+    expect(cachedNoRescale.geometry).toEqual(uncachedNoRescale.geometry);
+
+    // Quarter-turned cache must stay bit-identical to uncached quarter-turn preparation.
+    const turnedCache: OcrPreprocessCache = { stats: { decodes: 0, analyses: 0, transforms: 0 } };
+    await preprocessOcrImage(png, plainSteps, 90, undefined, turnedCache);
+    const cachedTurnedBin = await preprocessOcrImage(png, binarizeSteps, 90, undefined, turnedCache);
+    const uncachedTurnedBin = await preprocessOcrImage(png, binarizeSteps, 90);
+    expect(turnedCache.stats).toEqual({ decodes: 1, analyses: 1, transforms: 1 });
+    expect(cachedTurnedBin.image.equals(uncachedTurnedBin.image)).toBe(true);
+    expect(cachedTurnedBin.geometry).toEqual(uncachedTurnedBin.geometry);
   });
 });

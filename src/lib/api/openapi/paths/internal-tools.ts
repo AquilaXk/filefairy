@@ -20,6 +20,7 @@ import {
 } from '../shared';
 import { formatBytes } from '@/lib/format-bytes';
 import {
+  isWatermarkTool,
   MAX_EXTRACTED_BYTES,
   MAX_EXTRACTED_ENTRIES,
   MAX_TOOL_FILES,
@@ -241,17 +242,17 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
     operationId: 'toolExtractAudioInternal',
     description: `Extracts the audio track of one video or audio file into the requested audio format. Runs the media \`convert\` task. ${TOOL_RUN_NOTE}`,
     files: 'One supported video or audio file.',
-    options: 'JSON under `extractAudio` with `format` (`aac`, `aiff`, `flac`, `m4a`, `mp3`, `wav`, or `wma`); MP3 by default.',
+    options: 'JSON under `extractAudio` with `format` (`aac`, `aiff`, `flac`, `m4a`, `mp3`, `ogg`, `opus`, `wav`, or `wma`); MP3 by default.',
     answer: {
       description: 'The extracted audio file in the requested format.',
-      mediaTypes: ['audio/aac', 'audio/x-aiff', 'audio/flac', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/x-ms-wma'],
+      mediaTypes: ['audio/aac', 'audio/x-aiff', 'audio/flac', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/opus', 'audio/wav', 'audio/x-ms-wma'],
     },
   },
   'watermark-image': {
     summary: 'Watermark an Image (Web Application)',
     operationId: 'toolWatermarkImageInternal',
-    description: `Overlays a text or PNG/JPEG image watermark onto one raster image (PNG, JPG, WebP, TIFF). Runs \`watermark\`. ${TOOL_RUN_NOTE}`,
-    files: 'One PNG, JPG, JPEG, WebP, or TIFF image.',
+    description: `Overlays a text or PNG/JPEG image watermark onto one raster image (PNG, JPG, WebP, TIFF, TIF). Runs \`watermark\`. ${TOOL_RUN_NOTE}`,
+    files: 'One PNG, JPG, JPEG, WebP, TIFF, or TIF image.',
     options: 'JSON under `watermark` with text or image overlay settings, opacity, scale, rotation, and position.',
     answer: { description: 'The watermarked image.', mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff'] },
   },
@@ -299,6 +300,12 @@ const toolAnswer = (answer: ToolAnswer) => {
   };
 };
 
+const WATERMARK_IMAGE_FIELD_SCHEMA = {
+  type: 'string',
+  format: 'binary',
+  description: 'Optional PNG, JPEG, or WebP watermark overlay image (up to 5 MiB) for watermark tools.',
+};
+
 const toolPath = (tool: WebTool) => {
   const doc = TOOL_DOCS[tool];
   return {
@@ -309,7 +316,11 @@ const toolPath = (tool: WebTool) => {
       operationId: doc.operationId,
       security: ANONYMOUS_OR_SCOPE('convert:write'),
       requestBody: multipartBody(
-        { files: TOOL_FILES_PROPERTY(doc.files), options: { type: 'string', description: doc.options } },
+        {
+          files: TOOL_FILES_PROPERTY(doc.files),
+          options: { type: 'string', description: doc.options },
+          ...(isWatermarkTool(tool) ? { watermarkImage: WATERMARK_IMAGE_FIELD_SCHEMA } : {}),
+        },
         ['files']
       ),
       responses: {
@@ -373,6 +384,7 @@ export const internalToolPaths = {
               files: TOOL_FILES_PROPERTY('Files for the tool job.'),
               tool: { type: 'string', description: 'The web tool name.' },
               options: { type: 'string', description: 'JSON stringified tool options.' },
+              watermarkImage: WATERMARK_IMAGE_FIELD_SCHEMA,
             },
             ['files', 'tool']
           ).content,

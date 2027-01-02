@@ -133,6 +133,7 @@ export async function protectPdf(
       `--print=${printPerm}`,
       `--modify=${modifyPerm}`,
       `--extract=${extractPerm}`,
+      ...(perms.annotate !== undefined ? [`--annotate=${perms.annotate ? 'y' : 'n'}`] : []),
       '--',
       inputPath,
       output,

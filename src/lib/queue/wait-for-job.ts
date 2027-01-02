@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { inspectArchive } from '../conversions';
 import { dispatchConversion } from '../conversions/dispatch';
+import { mapWithConcurrency } from '../conversions/ocr-page-batch';
 import { readMetadata, type MetadataReport } from '../jobs/metadata/read';
 import { getFormatByExtension } from '../registry';
 import { JOB_DEADLINE_AT, type JobDeadlined } from '../conversions/job-time';
@@ -662,14 +663,15 @@ export async function dispatchSyncWebTool(params: {
   let enqueued = false;
   let pendingCancel: Promise<unknown> | undefined;
   try {
-    for (let i = 0; i < params.files.length; i++) {
-      const file = params.files[i];
+    const staged = await mapWithConcurrency(params.files, 8, async (file, i) => {
+      params.signal?.throwIfAborted();
       const safeName = sanitizeNodeOutputFilename(file.name, `input_${i + 1}.bin`);
       const key = stagedInputKey(params.userId, `${jobId}_${i}_${safeName}`);
       await storageProvider.saveObject(key, file.buffer, 'application/octet-stream', safeName);
-      storedRefs.push({ key, name: file.name });
       cleanupKeys.push(key);
-    }
+      return { key, name: file.name };
+    });
+    storedRefs.push(...staged);
 
     await enqueueConversionJob(
       targetQueue,

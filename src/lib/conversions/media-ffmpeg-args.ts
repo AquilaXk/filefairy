@@ -80,6 +80,7 @@ import {
 
 import {
   addVideoArguments,
+  buildAnimatedImageVideoFilters,
   BURN_GRAPH_OUTPUT,
   hasRequestedFrameRate,
   type VideoStageInput,
@@ -282,7 +283,18 @@ export interface StreamMapping {
   audioOnlyMapArgs: string[];
 }
 
-const VIDEO_TARGETS: ReadonlySet<string> = new Set(['mp4', 'mkv', 'avi', 'mov', 'webm']);
+const ANIMATED_IMAGE_TARGETS: ReadonlySet<string> = new Set(['webp', 'gif']);
+const GIF_PALETTE_FILTER =
+  'split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3';
+
+const VIDEO_TARGETS: ReadonlySet<string> = new Set([
+  'mp4', 'mkv', 'avi', 'mov', 'webm',
+  'flv', 'wmv', '3gp', '3gpp', '3g2', 'm4v',
+  'ts', 'm2ts', 'mts', 'ogv', 'mpg', 'mpeg', 'mpe', 'm2v', 'vob', 'mod',
+  'asf', 'f4v', 'mxf', 'rm', 'rmvb', 'nut', 'wtv', 'dvr', 'dv', 'swf', 'cavs',
+  'qt', 'divx', 'xvid',
+]);
+const VIDEO_ONLY_ELEMENTARY_TARGETS: ReadonlySet<string> = new Set(['m2v', 'cavs']);
 const SOFT_SUBTITLE_TARGETS: ReadonlySet<string> = new Set(['mp4', 'mov', 'mkv', 'webm']);
 const MIN_AUDIO_SAMPLE_RATE = 8000;
 const MAX_AUDIO_SAMPLE_RATE = 192000;
@@ -308,7 +320,32 @@ export async function buildFfmpegArguments(
   if (options.thumbnail) return thumbnailArguments(ctx, outputPath, overrideTimestamp);
   if (options.subtitles?.mode === 'extract') return subtitleExtractionArguments(ctx, outputPath);
   if (STILL_IMAGE_TARGETS.has(tgt)) return stillImageArguments(ctx, outputPath);
+  if (ANIMATED_IMAGE_TARGETS.has(tgt)) return animatedImageArguments(ctx, outputPath);
   return (await rewrapArguments(ctx, outputPath, addTrimInputArgs)) ?? (await transcodeArguments(ctx, outputPath));
+}
+
+/** Animated WebP or palette-quantised GIF from a video/animation input; never injects audio streams or audio codecs. */
+async function animatedImageArguments(ctx: BuildContext, outputPath: string): Promise<string[]> {
+  const { input, tgt, options, ffmpegBin, globalArgs, inputArgs, outputArgs } = ctx;
+  addTrimInputArgs(ctx);
+  inputArgs.push(...mediaInputArgs(input));
+  const outputDuration = await resolveOutputDuration(options, input, ffmpegBin);
+  if (outputDuration !== undefined) {
+    outputArgs.push('-t', String(outputDuration));
+  }
+  const aspect = resolveAspectRatio(options.aspectRatio);
+  const filters = buildAnimatedImageVideoFilters(options, aspect);
+  outputArgs.push('-an', '-sn', '-dn');
+  if (tgt === 'webp') {
+    if (filters.length > 0) {
+      outputArgs.push('-vf', filters.join(','));
+    }
+    outputArgs.push('-c:v', 'libwebp_anim', '-compression_level', '2', '-quality', '75', '-loop', '0');
+  } else {
+    const gifFilter = filters.length > 0 ? `${filters.join(',')},${GIF_PALETTE_FILTER}` : GIF_PALETTE_FILTER;
+    outputArgs.push('-vf', gifFilter, '-loop', '0');
+  }
+  return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
 }
 
 /** A single frame image. */
@@ -406,6 +443,11 @@ async function transcodeArguments(ctx: BuildContext, outputPath: string): Promis
   // Timing: keep the source's own frame timestamps (variable frame rate) unless a rate was requested,
   // in which case the fps filter has already produced a constant rate.
   addVariableFrameRateTiming(ctx, isVideo);
+
+  if (VIDEO_ONLY_ELEMENTARY_TARGETS.has(tgt)) {
+    outputArgs.push('-an', '-sn', '-dn');
+    return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
+  }
 
   const measureArguments = await addAudioArguments(ctx, { isVideo, audioSpec, specEncoderInUse, mapping });
   if (measureArguments) return measureArguments;
@@ -646,14 +688,35 @@ interface AudioStageInput {
   mapping: StreamMapping;
 }
 
+const VIDEO_TARGET_DEFAULT_AUDIO: Readonly<Record<string, string>> = {
+  webm: 'libopus',
+  avi: 'libmp3lame',
+  divx: 'libmp3lame',
+  xvid: 'libmp3lame',
+  swf: 'libmp3lame',
+  wmv: 'wmav2',
+  asf: 'wmav2',
+  dvr: 'wmav2',
+  ogv: 'libvorbis',
+  mpg: 'mp2',
+  mpeg: 'mp2',
+  mpe: 'mp2',
+  vob: 'mp2',
+  mod: 'mp2',
+  wtv: 'mp2',
+  rm: 'ac3',
+  rmvb: 'ac3',
+  mxf: 'pcm_s16le',
+  dv: 'pcm_s16le',
+};
+
 function resolveAudioEncoder(ctx: BuildContext, stage: AudioStageInput): string {
   const { tgt, options } = ctx;
   if (options.audio?.codec) {
     return AUDIO_CODEC_MAP[options.audio.codec];
   }
   if (stage.isVideo) {
-    if (tgt === 'webm') return 'libopus';
-    return tgt === 'avi' ? 'libmp3lame' : 'aac';
+    return VIDEO_TARGET_DEFAULT_AUDIO[tgt] ?? 'aac';
   }
   return stage.audioSpec ? stage.audioSpec.encoder : 'aac';
 }
@@ -722,8 +785,8 @@ async function addAudioBitrateArgs(ctx: BuildContext, stage: AudioStageInput, re
     } else if (audioSpec.defaultQuality !== undefined) {
       outputArgs.push('-q:a', audioSpec.defaultQuality);
     }
-  } else if (audioSpec && resolvedAudioCodec === 'libvorbis') {
-    // A caller-selected Vorbis codec on another container (webm) needs the same rate-safe default.
+  } else if (resolvedAudioCodec === 'libvorbis') {
+    // A caller-selected Vorbis codec or Ogg video target needs the same rate-safe default.
     outputArgs.push('-q:a', VORBIS_DEFAULT_QUALITY);
   } else if (resolvedAudioCodec !== 'flac' && resolvedAudioCodec !== 'pcm_s16le') {
     if (tgt === 'webm' || resolvedAudioCodec === 'libopus') {
@@ -759,6 +822,9 @@ async function audioSampleRateArgs(ctx: BuildContext, stage: AudioStageInput): P
   }
   if (audioSpec?.defaultSampleRate !== undefined && specEncoderInUse) {
     return ['-ar', String(audioSpec.defaultSampleRate)];
+  }
+  if (ctx.tgt === 'swf') {
+    return ['-ar', '44100'];
   }
   return [];
 }

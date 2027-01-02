@@ -911,8 +911,8 @@ const WEB_TOOL_RUNNERS: Readonly<Record<WebTool, WebToolRunner>> = {
     fileOutput(`${base}-unlocked.pdf`, 'application/pdf', await unlockPdf(first.buffer, access)),
   watermark: async ({ first, base, options, access }) =>
     fileOutput(`${base}-watermarked.pdf`, 'application/pdf', await applyPdfWatermark(first.buffer, options.watermark as PdfWatermarkOptions, access)),
-  'watermark-image': ({ first, options }) =>
-    runSingleOutputTool(() => runImageWatermarkTool(first.buffer, first.name, resolveToolExt('watermark-image', first.name), options)),
+  'watermark-image': ({ first, options, signal }) =>
+    runSingleOutputTool(() => runImageWatermarkTool(first.buffer, first.name, resolveToolExt('watermark-image', first.name), options, signal)),
   'watermark-video': ({ first, options, signal }) =>
     runSingleOutputTool(() => runVideoWatermarkTool(first.buffer, first.name, resolveToolExt('watermark-video', first.name), options, signal)),
   'extract-pages': async ({ first, base, options, access }) =>

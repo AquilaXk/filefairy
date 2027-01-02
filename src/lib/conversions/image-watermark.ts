@@ -1,4 +1,4 @@
-import sharp, { type OverlayOptions } from 'sharp';
+import sharp, { type OverlayOptions, type Sharp } from 'sharp';
 import {
   ConversionFailedError,
   PayloadLimitError,
@@ -10,7 +10,7 @@ import { escapeXmlText } from './document-model/xml-text';
 import { assertEncodedImageWithinLimit } from './image-input-limits';
 import { WATERMARK_MAX_CHARS } from './pdf-postprocess/watermark';
 
-export const IMAGE_WATERMARK_FORMATS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'webp', 'tiff']);
+export const IMAGE_WATERMARK_FORMATS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'webp', 'tiff', 'tif']);
 
 const ALLOWED_POSITIONS: ReadonlySet<PdfWatermarkPosition> = new Set([
   'tile',
@@ -405,24 +405,64 @@ function overlayCoordinates(
   }
 }
 
+async function buildImageWatermarkComposites(
+  validated: ValidatedWatermarkOptions,
+  width: number,
+  height: number,
+  signal?: AbortSignal
+): Promise<OverlayOptions[]> {
+  if (validated.type === 'text') {
+    const svg = buildTextWatermarkSvg(width, height, validated);
+    return [{ input: Buffer.from(svg, 'utf-8'), top: 0, left: 0 }];
+  }
+  const prepared = await prepareImageOverlayRaw(validated.imageBuffer!, width, height, validated);
+  signal?.throwIfAborted();
+  if (validated.position === 'tile') {
+    return buildTiledImageComposites(prepared, width, height);
+  }
+  const { left, top } = overlayCoordinates(validated.position, width, height, prepared.width, prepared.height);
+  return [{ input: prepared.data, raw: { width: prepared.width, height: prepared.height, channels: 4 }, top, left }];
+}
+
+function encodeWatermarkedImage(pipeline: Sharp, fmt: string): Sharp {
+  switch (fmt) {
+    case 'png':
+      return pipeline.png();
+    case 'jpg':
+    case 'jpeg':
+      return pipeline.jpeg({ quality: 90, mozjpeg: true });
+    case 'webp':
+      return pipeline.webp({ quality: 90 });
+    case 'tif':
+    case 'tiff':
+      return pipeline.tiff();
+    default:
+      return pipeline;
+  }
+}
+
 /**
- * Applies a text or image watermark to a raster image (`png`, `jpg`, `jpeg`, `webp`, `tiff`) via sharp/libvips.
+ * Applies a text or image watermark to a raster image (`png`, `jpg`, `jpeg`, `webp`, `tiff`, `tif`) via sharp/libvips.
  */
 export async function applyImageWatermark(
   inputBuffer: Buffer,
   format: string,
-  options: PdfWatermarkOptions
+  options: PdfWatermarkOptions,
+  signal?: AbortSignal
 ): Promise<Buffer> {
+  signal?.throwIfAborted();
   const fmt = format.trim().replace(/^\./, '').toLowerCase();
   if (!IMAGE_WATERMARK_FORMATS.has(fmt)) {
     throw new UnsupportedOptionError(`Image watermark does not support format "${fmt}".`);
   }
   const validated = validateWatermarkOptions(options);
   await assertEncodedImageWithinLimit(inputBuffer);
+  signal?.throwIfAborted();
 
   try {
     const base = sharp(inputBuffer, { failOn: 'error' }).rotate();
     const meta = await base.metadata();
+    signal?.throwIfAborted();
     const swapsAxes = (meta.orientation ?? 1) >= 5 && (meta.orientation ?? 1) <= 8;
     const width = (swapsAxes ? meta.height : meta.width) ?? 0;
     const height = (swapsAxes ? meta.width : meta.height) ?? 0;
@@ -430,44 +470,16 @@ export async function applyImageWatermark(
       throw new ConversionFailedError('Image watermark failed: input image has invalid dimensions.');
     }
 
-    const composites: OverlayOptions[] = [];
-    if (validated.type === 'text') {
-      const svg = buildTextWatermarkSvg(width, height, validated);
-      composites.push({ input: Buffer.from(svg, 'utf-8'), top: 0, left: 0 });
-    } else {
-      const prepared = await prepareImageOverlayRaw(validated.imageBuffer!, width, height, validated);
-      if (validated.position === 'tile') {
-        composites.push(...buildTiledImageComposites(prepared, width, height));
-      } else {
-        const { left, top } = overlayCoordinates(validated.position, width, height, prepared.width, prepared.height);
-        composites.push({
-          input: prepared.data,
-          raw: { width: prepared.width, height: prepared.height, channels: 4 },
-          top,
-          left,
-        });
-      }
-    }
-
-    let out = base.keepIccProfile().composite(composites);
-    switch (fmt) {
-      case 'png':
-        out = out.png();
-        break;
-      case 'jpg':
-      case 'jpeg':
-        out = out.jpeg({ quality: 90, mozjpeg: true });
-        break;
-      case 'webp':
-        out = out.webp({ quality: 90 });
-        break;
-      case 'tiff':
-        out = out.tiff();
-        break;
-    }
-    return await out.toBuffer();
+    const composites = await buildImageWatermarkComposites(validated, width, height, signal);
+    signal?.throwIfAborted();
+    return await encodeWatermarkedImage(base.keepIccProfile().composite(composites), fmt).toBuffer();
   } catch (err) {
-    if (err instanceof UnsupportedOptionError || err instanceof PayloadLimitError || err instanceof ConversionFailedError) {
+    if (
+      signal?.aborted ||
+      err instanceof UnsupportedOptionError ||
+      err instanceof PayloadLimitError ||
+      err instanceof ConversionFailedError
+    ) {
       throw err;
     }
     throw new ConversionFailedError(`Image watermark failed: ${err instanceof Error ? err.message : String(err)}`);

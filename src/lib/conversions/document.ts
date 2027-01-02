@@ -72,6 +72,7 @@ import {
   UNTRUSTED_HTML_CSP,
 } from './office/eml-reader';
 import { isMarkupTextSource, markupToMarkdown, markupToPlainText, replaceMarkdownLinksLinear, texToPlainText } from './office/markup-text';
+import { decodeEntities as decodeHtmlEntities, htmlToText } from './office/html-text';
 import { sourceBytesAsText } from './office/text-source';
 import { markdownToSafeHtml } from './markdown-pdf';
 import { renderMarkdownFragment } from '../markdown/safe-markdown';
@@ -950,7 +951,7 @@ async function renderDocumentXpsTarget(textContent: string, baseName: string, tg
 }
 
 function renderDocumentTxtTarget(src: string, textContent: string, inputBuffer: Buffer): string {
-  if (HTML_SOURCE_FORMATS.has(src)) return stripHtmlTags(textContent, src === 'xhtml');
+  if (HTML_SOURCE_FORMATS.has(src)) return htmlToText(textContent);
   if (isMarkupTextSource(src)) return markupToPlainText(sourceBytesAsText(inputBuffer, src), src);
   if (src === 'md') return stripMarkdownSyntax(textContent);
   return textContent;
@@ -1174,27 +1175,132 @@ const HTML_MARKDOWN_ELEMENTS: ReadonlyArray<readonly [name: string, wrap: (conte
   ['code', (content) => `\`${content}\``],
 ];
 
+const HTML_MARKDOWN_SUPPRESSED_CONTAINERS: readonly string[] = [
+  'script', 'style', 'head', 'title', 'nav', 'svg', 'noscript',
+];
+
 function stripHtmlStructuralContainers(html: string, xmlSelfClosing = false): string {
-  return withoutHtmlRawElement(
-    withoutHtmlRawElement(
-      withoutHtmlRawElement(
-        withoutHtmlRawElement(html, 'script', xmlSelfClosing),
-        'style',
-        xmlSelfClosing
-      ),
-      'head',
-      xmlSelfClosing
-    ),
-    'title',
-    xmlSelfClosing
-  );
+  let out = html;
+  for (const tag of HTML_MARKDOWN_SUPPRESSED_CONTAINERS) {
+    out = withoutHtmlRawElement(out, tag, xmlSelfClosing);
+  }
+  return out;
+}
+
+const HAS_HTML_TABLE_TAG = /<\/?(?:table|tr|td|th)(?=[\s/>])/i;
+
+interface MarkdownTableState {
+  out: string[];
+  inRow: boolean;
+  inCell: boolean;
+  rowHasHeader: boolean;
+  tableHasSeparator: boolean;
+  cells: string[];
+  currentCell: string[];
+}
+
+function flushMarkdownTableCell(state: MarkdownTableState): void {
+  if (!state.inCell) return;
+  const text = stripAngleTags(state.currentCell.join('')).replace(/\s+/g, ' ').trim();
+  state.currentCell = [];
+  state.inCell = false;
+  if (state.inRow) {
+    state.cells.push(text);
+  } else if (text.length > 0) {
+    state.out.push(`${text} `);
+  }
+}
+
+function flushMarkdownTableRow(state: MarkdownTableState): void {
+  flushMarkdownTableCell(state);
+  if (!state.inRow) return;
+  if (state.cells.length > 0) {
+    state.out.push(`| ${state.cells.join(' | ')} |\n`);
+    if (state.rowHasHeader && !state.tableHasSeparator) {
+      state.out.push(`| ${state.cells.map(() => '---').join(' | ')} |\n`);
+      state.tableHasSeparator = true;
+    }
+  }
+  state.cells = [];
+  state.inRow = false;
+  state.rowHasHeader = false;
+}
+
+/** Rewrites HTML table rows and cells into GFM pipe-table rows in one linear O(N) pass so cells never glue. */
+function formatHtmlTablesForMarkdown(html: string): string {
+  if (!HAS_HTML_TABLE_TAG.test(html)) return html;
+  const state: MarkdownTableState = {
+    out: [],
+    inRow: false,
+    inCell: false,
+    rowHasHeader: false,
+    tableHasSeparator: false,
+    cells: [],
+    currentCell: [],
+  };
+  let pos = 0;
+  const emit = (chunk: string): void => {
+    if (chunk.length === 0) return;
+    if (state.inCell) state.currentCell.push(chunk);
+    else if (!state.inRow) state.out.push(chunk);
+  };
+  while (pos < html.length) {
+    const lt = html.indexOf('<', pos);
+    if (lt === -1) {
+      emit(html.slice(pos));
+      break;
+    }
+    emit(html.slice(pos, lt));
+    const next = html.charCodeAt(lt + 1);
+    if (next === 0x21 || next === 0x3f) {
+      const stop = skipNonTagToken(html, lt);
+      emit(html.slice(lt, stop));
+      pos = stop;
+      continue;
+    }
+    const isEnd = next === 0x2f;
+    const nameStart = isEnd ? lt + 2 : lt + 1;
+    if (!isAsciiLetterCode(html.charCodeAt(nameStart))) {
+      emit('<');
+      pos = lt + 1;
+      continue;
+    }
+    const nameEnd = scanTagNameEnd(html, nameStart);
+    const tag = asciiLower(html.slice(nameStart, nameEnd));
+    const endInfo = findHtmlTagEnd(html, nameEnd, false);
+    if (!endInfo.closed) {
+      emit(html.slice(lt));
+      break;
+    }
+    const afterTag = endInfo.end + 1;
+    if (tag === 'table') {
+      flushMarkdownTableRow(state);
+      if (!isEnd) state.tableHasSeparator = false;
+      state.out.push('\n');
+    } else if (tag === 'tr') {
+      flushMarkdownTableRow(state);
+      if (!isEnd) state.inRow = true;
+    } else if (tag === 'th' || tag === 'td') {
+      flushMarkdownTableCell(state);
+      if (!isEnd) {
+        state.inCell = true;
+        if (tag === 'th') state.rowHasHeader = true;
+      }
+    } else {
+      emit(html.slice(lt, afterTag));
+    }
+    pos = afterTag;
+  }
+  flushMarkdownTableRow(state);
+  return state.out.join('');
 }
 
 function htmlToMarkdown(html: string, xmlSelfClosing = false): string {
   let cleaned = stripHtmlStructuralContainers(html, xmlSelfClosing);
   for (const [name, wrap] of HTML_MARKDOWN_ELEMENTS) cleaned = replaceHtmlElements(cleaned, name, wrap);
+  cleaned = formatHtmlTablesForMarkdown(cleaned);
   cleaned = removeHtmlOpenings(cleaned.replace(/<br\s*[\/]?>/gi, '\n').replace(/<\/p>/gi, '\n\n'), 'p');
-  return stripAngleTags(cleaned).trim();
+  return decodeHtmlEntities(stripAngleTags(cleaned)).trim();
 }
 
 export function stripHtmlTags(html: string, xmlSelfClosing = false): string {

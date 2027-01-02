@@ -696,19 +696,20 @@ async function recognizeImagePagesForOcr(
   options: ConversionOptions,
   parallelBands: boolean
 ): Promise<OcrResult[]> {
+  options.signal?.throwIfAborted();
   const isBmp = src === 'bmp' || inputBuffer.subarray(0, 2).toString('ascii') === 'BM';
   if (isBmp) {
     const png = await (await pipelineFromBitmap(decodeBmp(inputBuffer))).png().toBuffer();
-    return [await performOcr(png, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands)];
+    return [await performOcr(png, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands, options.signal)];
   }
   const header = await assertEncodedImageWithinLimit(inputBuffer);
   if ((header.pages ?? 1) <= 1 && options.page === undefined && options.pages === undefined) {
-    return [await performOcr(inputBuffer, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands)];
+    return [await performOcr(inputBuffer, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands, options.signal)];
   }
   const { pages } = await decodePdfPages(inputBuffer, options, src, true);
   assertPageImageCount(pages.length);
   if (pages.length === 1) {
-    return [await performOcr(pages[0].png, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands)];
+    return [await performOcr(pages[0].png, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands, options.signal)];
   }
   const recognized = await recognizeEncodedImagePages(
     pages.map((p, idx) => ({ pageNumber: idx + 1, read: async () => p.png })),

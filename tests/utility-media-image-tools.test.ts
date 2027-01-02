@@ -4,12 +4,32 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
 import { getFfmpegPath, getFfprobePath } from '../src/lib/conversions/media';
+import { applyImageWatermark, IMAGE_WATERMARK_FORMATS } from '../src/lib/conversions/image-watermark';
+import { deflateRawInBlocks } from '../src/lib/conversions/deflate-blocks';
+import { applyPdfWatermark } from '../src/lib/conversions/pdf-postprocess/watermark';
+import { unlockPdf } from '../src/lib/conversions/pdf-postprocess/unlock';
+import * as pageTreeMod from '../src/lib/conversions/pdf-postprocess/page-tree';
+import * as pdfAccessMod from '../src/lib/conversions/pdf-access';
+import { internalToolPaths } from '../src/lib/api/openapi/paths/internal-tools';
 import * as metadataWrite from '../src/lib/jobs/metadata/write';
+import { Queue } from '../src/lib/queue/bullmq-engine';
+import { enqueueConversionJob } from '../src/lib/queue/enqueue';
+import { finishedData } from '../src/lib/queue/ended-jobs';
 import { dispatchEngine } from '../src/lib/queue/dispatch-engine';
+import { dispatchSyncWebTool } from '../src/lib/queue/wait-for-job';
+import * as workerPresence from '../src/lib/queue/worker-presence';
+import { storageProvider } from '../src/lib/storage';
+import * as enqueueMod from '../src/lib/queue/enqueue';
 import { resultNameOf } from '../src/lib/tools/tool-client';
 import { MAX_TOOL_OUTPUT_BYTES } from '../src/lib/tools/tool-names';
-import { editMetadataOptionsOf, runMediaPackageTool, runResizeImageTool } from '../src/lib/tools/web-tool-ops';
+import {
+  EXTRACT_AUDIO_FORMATS,
+  editMetadataOptionsOf,
+  runMediaPackageTool,
+  runResizeImageTool,
+} from '../src/lib/tools/web-tool-ops';
 import { parseToolOptions, runWebTool } from '../src/lib/tools/web-tools';
 import { PayloadLimitError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
@@ -72,7 +92,7 @@ describe('utility image and media tool options', () => {
       extractAudio: { format: 'wav' },
     });
     expect(parseToolOptions('extract-audio', '{}')).toEqual({ extractAudio: { format: 'mp3' } });
-    expect(() => parseToolOptions('extract-audio', JSON.stringify({ format: 'ogg' }))).toThrow(/must be one of/);
+    expect(() => parseToolOptions('extract-audio', JSON.stringify({ format: 'mp4' }))).toThrow(/must be one of/);
   });
 
   it('names the result of each utility tool', () => {
@@ -413,5 +433,143 @@ describe('utility tool AbortSignal forwarding, bounded file reads, cleanup, and 
       )
     ).toThrow(/maximum of 64 items/);
     expect(refused).toHaveLength(1);
+  });
+});
+
+describe('Batch 1 tools security hygiene, AbortSignal propagation, and format/OpenAPI consistency (policy 653)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('accepts tif for image watermarks and ogg/opus for extract-audio, and documents watermarkImage in OpenAPI', async () => {
+    expect(IMAGE_WATERMARK_FORMATS.has('tif')).toBe(true);
+    const tiffInput = await sharp({ create: { width: 32, height: 24, channels: 3, background: { r: 220, g: 220, b: 220 } } })
+      .tiff()
+      .toBuffer();
+    const watermarkedTif = await applyImageWatermark(tiffInput, 'tif', { text: 'PROOF', opacity: 0.4 });
+    const meta = await sharp(watermarkedTif).metadata();
+    expect(meta.format).toBe('tiff');
+
+    expect(EXTRACT_AUDIO_FORMATS.has('ogg')).toBe(true);
+    expect(EXTRACT_AUDIO_FORMATS.has('opus')).toBe(true);
+    expect(parseToolOptions('extract-audio', JSON.stringify({ extractAudio: { format: 'ogg' } }))).toEqual({
+      extractAudio: { format: 'ogg' },
+    });
+    expect(parseToolOptions('extract-audio', JSON.stringify({ extractAudio: { format: 'opus' } }))).toEqual({
+      extractAudio: { format: 'opus' },
+    });
+
+    const jobsMultipart = (internalToolPaths['/api/tools/jobs'].post.requestBody.content as Record<string, { schema: { properties: Record<string, unknown> } }>)['multipart/form-data'];
+    expect(jobsMultipart.schema.properties).toHaveProperty('watermarkImage');
+    const watermarkImagePath = (internalToolPaths as unknown as Record<string, { post: { requestBody: { content: Record<string, { schema: { properties: Record<string, unknown> } }> } } }>)['/api/tools/watermark-image'];
+    expect(watermarkImagePath.post.requestBody.content['multipart/form-data'].schema.properties).toHaveProperty('watermarkImage');
+  });
+
+  it('drops toolJob from Redis job data on finish via DATA_DROPPED_ON_FINISH', async () => {
+    const queue = new Queue<any, any>('test-tool-drop');
+    const job = await enqueueConversionJob(
+      queue,
+      'web-tool-sync',
+      {
+        jobId: 'tool-drop-1',
+        originalFilename: 'sign-pdf',
+        sourceFormat: 'pdf',
+        targetFormat: 'pdf',
+        fileSize: 128,
+        options: {},
+        userId: 'user-1',
+        toolJob: {
+          tool: 'sign-pdf',
+          options: { sign: { certificatePem: 'PEM', privateKeyPem: 'SECRET' } },
+          storedRefs: [{ key: 'uploads/user-1/in.pdf', name: 'in.pdf' }],
+        },
+      },
+      { jobId: 'tool-drop-1' },
+      { tier: 'free', inputBytes: 128 }
+    );
+    expect(job.opts.removeDataOnFinish).toContain('toolJob');
+    expect(finishedData(job.data, job.opts.removeDataOnFinish).toolJob).toBeUndefined();
+  });
+
+  it('propagates AbortSignal into applyImageWatermark, watermark-image, applyPdfWatermark, unlockPdf, and deflateRawInBlocks', async () => {
+    const aborted = new AbortController();
+    aborted.abort(new Error('aborted by test'));
+
+    const png = await samplePng(16, 16);
+    await expect(applyImageWatermark(png, 'png', { text: 'STOP' }, aborted.signal)).rejects.toThrow('aborted by test');
+    await expect(
+      runWebTool('watermark-image', [{ name: 'a.png', buffer: png }], { watermark: { text: 'STOP' } }, aborted.signal)
+    ).rejects.toThrow('aborted by test');
+
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.addPage([200, 200]);
+    const pdfBytes = Buffer.from(await pdfDoc.save());
+    const midAbort = new AbortController();
+    vi.spyOn(pdfAccessMod, 'openPdfForEditing').mockImplementationOnce(async (buf) => {
+      midAbort.abort(new Error('watermark loop aborted'));
+      return buf;
+    });
+    await expect(
+      applyPdfWatermark(pdfBytes, { text: 'CONFIDENTIAL' }, { signal: midAbort.signal })
+    ).rejects.toThrow('watermark loop aborted');
+
+    const unlockSignal = new AbortController().signal;
+    vi.spyOn(pdfAccessMod, 'openPdfForUnlocking').mockResolvedValueOnce({ plain: pdfBytes, pageTreeLoops: true });
+    const repairSpy = vi.spyOn(pageTreeMod, 'repairPageTree').mockResolvedValueOnce(pdfBytes);
+    await unlockPdf(pdfBytes, { signal: unlockSignal });
+    expect(repairSpy).toHaveBeenCalledWith(pdfBytes, { knownLooping: true, signal: unlockSignal });
+
+    const payload = Buffer.alloc(600 * 1024, 0x41);
+    await expect(deflateRawInBlocks(payload, 6, 128 * 1024, aborted.signal)).rejects.toThrow('aborted by test');
+  });
+
+  it('stages sync tool inputs concurrently (bounded to 8) while preserving exact storedRefs order in dispatchSyncWebTool', async () => {
+    vi.spyOn(workerPresence, 'isQueueOnlyWebMode').mockReturnValue(true);
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(true);
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    vi.spyOn(storageProvider, 'saveObject').mockImplementation(async (key, buffer, mimeType, filename) => {
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      inFlight -= 1;
+      return {
+        key,
+        buffer,
+        mimeType,
+        filename,
+        size: buffer.length,
+        etag: 'test-etag',
+        uploadedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+      };
+    });
+    vi.spyOn(storageProvider, 'deleteObject').mockResolvedValue(true);
+
+    let capturedOrder: string[] = [];
+    vi.spyOn(enqueueMod, 'enqueueConversionJob').mockImplementationOnce(async (_q, _name, data) => {
+      capturedOrder = (data.toolJob?.storedRefs ?? []).map((r) => r.name);
+      throw new Error('stop after staging');
+    });
+
+    const files = Array.from({ length: 12 }, (_, idx) => ({
+      name: `doc-${idx + 1}.pdf`,
+      buffer: Buffer.from(`%PDF-1.4 file ${idx + 1}`),
+    }));
+
+    await expect(
+      dispatchSyncWebTool({
+        tool: 'merge',
+        files,
+        options: {},
+        userId: 'user-parallel',
+        tier: 'pro',
+      })
+    ).rejects.toThrow('stop after staging');
+
+    expect(peakInFlight).toBeGreaterThan(1);
+    expect(peakInFlight).toBeLessThanOrEqual(8);
+    expect(capturedOrder).toEqual(files.map((f) => f.name));
   });
 });

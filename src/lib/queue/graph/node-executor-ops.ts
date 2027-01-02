@@ -159,7 +159,7 @@ async function applyWatermarkByFormat(
     return applyPdfWatermark(buffer, watermarkOpts, runtime.pdfAccessOf(nodeOptions, runtime.attemptSignal));
   }
   if (IMAGE_WATERMARK_FORMATS.has(ext)) {
-    return applyImageWatermark(buffer, ext, watermarkOpts);
+    return applyImageWatermark(buffer, ext, watermarkOpts, runtime.attemptSignal);
   }
   if (VIDEO_WATERMARK_FORMATS.has(ext)) {
     return applyVideoWatermark(buffer, ext, watermarkOpts, {

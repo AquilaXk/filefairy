@@ -32,6 +32,7 @@ import { readSandboxOutput } from '../../security/sandbox-output';
 import { getGhostscriptBinaryPath } from './gs-path';
 import { qpdfListsPages, repairPageTree } from './page-tree';
 import { QPDF_MEMORY_LIMIT_MB, QPDF_RUN_TIMEOUT_MS, runQpdfToBuffer, withQpdfInputFile, withQpdfWorkspace, type QpdfRunLimits } from './qpdf-run';
+import { launchQpdf } from './qpdf-runner';
 
 /**
  * PDF compression with named profiles. The result is never larger than the input: when a profile gains nothing the
@@ -390,7 +391,7 @@ async function rewriteMendingPageTree(opened: Buffer, rewrite: Rewrite, clock: C
 async function isCleanPdf(pdf: Buffer, limits: QpdfRunLimits): Promise<boolean> {
   return withQpdfInputFile(pdf, async (workspace) => {
     try {
-      await launchSandboxedBinary(workspace.qpdf, ['--check', workspace.inputPath], {
+      await launchQpdf(workspace.qpdf, ['--check', workspace.inputPath], {
         cwd: workspace.dir,
         ...workspace.files,
         timeoutMs: limits.timeoutMs ?? QPDF_RUN_TIMEOUT_MS,
