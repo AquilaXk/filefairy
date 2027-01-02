@@ -1,5 +1,5 @@
 /**
- * Complete live production test suite covering ALL 27 `/api/tools/**` route endpoints.
+ * Complete live production test suite covering ALL 34 `/api/tools/**` route endpoints.
  * Every single tool output is validated by an independent local CLI tool (pdfinfo, pdftotext, qpdf,
  * identify, exiftool, ffprobe, unzip, 7z), with strict LIFO cleanup of all stored keys and jobs.
  */
@@ -29,7 +29,7 @@ import {
 import type { SuiteCaseResult, SuiteContext, SuiteRunSummary } from './types';
 
 /**
- * Exhaustive list of all 27 route slugs under `src/app/api/tools/**\/route.ts`.
+ * Exhaustive list of all 34 route slugs under `src/app/api/tools/**\/route.ts`.
  * Verified by unit tests for 100% route-file parity (zero unverified tools).
  */
 export const COVERED_TOOL_SLUGS = [
@@ -37,19 +37,25 @@ export const COVERED_TOOL_SLUGS = [
   'archive-extract',
   'create-thumbnail',
   'crop-image',
+  'crop-pdf',
   'delete-pages',
   'edit-metadata',
   'edit-metadata/inspect',
   'extract-audio',
   'extract-pages',
+  'flatten-pdf',
   'jobs',
   'jobs/[id]',
+  'linearize-pdf',
   'media-package',
   'merge',
+  'nup-pdf',
+  'page-numbers',
   'protect',
   'redact-pdf',
   'remove-exif',
   'reorder-pages',
+  'repair-pdf',
   'resize-image',
   'rotate',
   'sign-pdf',
@@ -57,6 +63,7 @@ export const COVERED_TOOL_SLUGS = [
   'trim-audio',
   'trim-video',
   'unlock',
+  'verify-pdf-signature',
   'watermark',
   'watermark-image',
   'watermark-video',
@@ -91,6 +98,103 @@ function buildToolForm(
     );
   }
   return form;
+}
+
+async function runBackendPdfToolCases(
+  ctx: SuiteContext,
+  multiPagePdf: Buffer,
+  expectedPages: number,
+  cases: SuiteCaseResult[]
+): Promise<void> {
+  cases.push(
+    await runCase(ctx, 'tools', 'tool-page-numbers', 'POST /api/tools/page-numbers stamps page numbers onto every page', async () => {
+      const form = buildToolForm([{ bytes: multiPagePdf, name: 'doc.pdf', mime: 'application/pdf' }], {
+        pageNumbers: { position: 'bottom-center', format: 'Page {n} of {total}' },
+      });
+      const res = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/page-numbers', form));
+      assertCond(res.status === 200, `page-numbers failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
+      const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
+      assertCond(pdf.pages === expectedPages && pdf.text.includes(`Page 1 of ${expectedPages}`), 'Missing stamped page number');
+      return { httpStatus: res.status, validation: `pages=${pdf.pages}, stamped Page 1 of ${expectedPages}` };
+    })
+  );
+
+  cases.push(
+    await runCase(ctx, 'tools', 'tool-repair-pdf', 'POST /api/tools/repair-pdf salvages PDF structure', async () => {
+      const form = buildToolForm([{ bytes: multiPagePdf, name: 'repair.pdf', mime: 'application/pdf' }], {});
+      const res = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/repair-pdf', form));
+      assertCond(res.status === 200, `repair-pdf failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
+      const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
+      assertCond(pdf.pages === expectedPages, `Expected ${expectedPages} pages, got ${pdf.pages}`);
+      return { httpStatus: res.status, validation: `pages=${pdf.pages}, repaired` };
+    })
+  );
+
+  cases.push(
+    await runCase(ctx, 'tools', 'tool-linearize-pdf', 'POST /api/tools/linearize-pdf writes Fast Web View PDF', async () => {
+      const form = buildToolForm([{ bytes: multiPagePdf, name: 'lin.pdf', mime: 'application/pdf' }], {});
+      const res = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/linearize-pdf', form));
+      assertCond(res.status === 200, `linearize-pdf failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
+      const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
+      assertCond(res.body.subarray(0, 1024).toString('latin1').includes('/Linearized'), 'Missing /Linearized header');
+      return { httpStatus: res.status, validation: `pages=${pdf.pages}, /Linearized verified` };
+    })
+  );
+
+  cases.push(
+    await runCase(ctx, 'tools', 'tool-flatten-pdf', 'POST /api/tools/flatten-pdf flattens forms and annotations', async () => {
+      const form = buildToolForm([{ bytes: multiPagePdf, name: 'flat.pdf', mime: 'application/pdf' }], {});
+      const res = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/flatten-pdf', form));
+      assertCond(res.status === 200, `flatten-pdf failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
+      const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
+      assertCond(pdf.pages === expectedPages, `Expected ${expectedPages} pages, got ${pdf.pages}`);
+      return { httpStatus: res.status, validation: `pages=${pdf.pages}, flattened` };
+    })
+  );
+
+  cases.push(
+    await runCase(ctx, 'tools', 'tool-crop-pdf', 'POST /api/tools/crop-pdf crops page margins cleanly', async () => {
+      const form = buildToolForm([{ bytes: multiPagePdf, name: 'crop.pdf', mime: 'application/pdf' }], {
+        cropPdf: { top: 20, right: 20, bottom: 20, left: 20 },
+      });
+      const res = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/crop-pdf', form));
+      assertCond(res.status === 200, `crop-pdf failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
+      const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
+      assertCond(pdf.pages === expectedPages, `Expected ${expectedPages} pages, got ${pdf.pages}`);
+      return { httpStatus: res.status, validation: `pages=${pdf.pages}, cropped` };
+    })
+  );
+
+  cases.push(
+    await runCase(ctx, 'tools', 'tool-nup-pdf', 'POST /api/tools/nup-pdf imposes 2-up sheets cleanly', async () => {
+      const form = buildToolForm([{ bytes: multiPagePdf, name: 'nup.pdf', mime: 'application/pdf' }], {
+        nupPdf: { pagesPerSheet: 2, pageSize: 'a4', orientation: 'landscape' },
+      });
+      const res = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/nup-pdf', form));
+      assertCond(res.status === 200, `nup-pdf failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
+      const pdf = validatePdf(res.body, { strictTools: ctx.strictTools });
+      const expectedSheets = Math.ceil(expectedPages / 2);
+      assertCond(pdf.pages === expectedSheets, `Expected ${expectedSheets} sheets, got ${pdf.pages}`);
+      return { httpStatus: res.status, validation: `sheets=${pdf.pages} (2-up)` };
+    })
+  );
+
+  cases.push(
+    await runCase(ctx, 'tools', 'tool-verify-pdf-signature', 'POST /api/tools/verify-pdf-signature verifies signed PDF integrity', async () => {
+      const { certificatePem, privateKeyPem } = generateSelfSignedCert(ctx.strictTools);
+      const signForm = buildToolForm([{ bytes: multiPagePdf, name: 'sign.pdf', mime: 'application/pdf' }], {
+        sign: { certificatePem, privateKeyPem, reason: 'Verify Roundtrip' },
+      });
+      const signed = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/sign-pdf', signForm));
+      assertCond(signed.status === 200, `sign-pdf failed: HTTP ${signed.status}`);
+      const verifyForm = buildToolForm([{ bytes: signed.body, name: 'signed.pdf', mime: 'application/pdf' }], {});
+      const res = await governedCall(ctx, 1, () => ctx.client.postMultipart('/api/tools/verify-pdf-signature', verifyForm));
+      assertCond(res.status === 200, `verify-pdf-signature failed: HTTP ${res.status} (${bodySnippet(res, ctx.apiKey)})`);
+      const report = JSON.parse(res.body.toString('utf8')) as { valid?: boolean; signatureCount?: number };
+      assertCond(report.valid === true && (report.signatureCount ?? 0) >= 1, `Unexpected signature report: ${res.body.toString('utf8')}`);
+      return { httpStatus: res.status, validation: `valid=${report.valid}, signatures=${report.signatureCount}` };
+    })
+  );
 }
 
 export async function runToolsSuite(parentCtx: SuiteContext): Promise<SuiteRunSummary> {
@@ -696,6 +800,8 @@ export async function runToolsSuite(parentCtx: SuiteContext): Promise<SuiteRunSu
         return { httpStatus: 201, validation: `jobId=${jobId}, rot=${pdf.pageRot}, deleted=404` };
       })
     );
+    // 28..34. Backend PDF tools (page-numbers, repair-pdf, linearize-pdf, flatten-pdf, crop-pdf, nup-pdf, verify-pdf-signature)
+    await runBackendPdfToolCases(ctx, multiPagePdf, baseMultiInfo.pages, cases);
   } finally {
     cleanupErrors = await registry.runAll(ctx.apiKey, ctx.log);
   }

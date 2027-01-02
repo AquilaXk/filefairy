@@ -728,12 +728,16 @@ describe('F-16 & F-17: Batch Problem Details, /api/tools/jobs aliases, OpenAPI s
     const archiveCreateOptionsDesc =
       archiveCreateOp?.requestBody?.content?.['multipart/form-data']?.schema?.properties?.options?.description ?? '';
     expect(archiveCreateOptionsDesc).toContain('tar.bz2');
+    expect(archiveCreateOptionsDesc).toContain('tar.xz');
+    expect(archiveCreateOptionsDesc).toContain('tar.zst');
     expect(Object.keys(archiveCreateOp?.responses?.['200']?.content ?? {}).sort()).toEqual([
       'application/gzip',
       'application/x-7z-compressed',
       'application/x-bzip2',
       'application/x-tar',
+      'application/x-xz',
       'application/zip',
+      'application/zstd',
     ]);
 
     const toolJob201Props =

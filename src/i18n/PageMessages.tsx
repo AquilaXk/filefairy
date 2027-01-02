@@ -40,11 +40,13 @@ export default async function PageMessages({
   page,
   formatIds,
   webAppJsonLd,
+  extraJsonLd,
   children,
 }: Readonly<{
   page: ClientMessagesPage;
   formatIds?: readonly string[];
   webAppJsonLd?: PageWebAppJsonLd;
+  extraJsonLd?: readonly string[];
   children: ReactNode;
 }>) {
   const [locale, messages, jsonLd] = await Promise.all([
@@ -56,6 +58,10 @@ export default async function PageMessages({
     <>
       {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- server-generated Schema.org JSON-LD escaped via webApplicationJsonLd */}
       {jsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />}
+      {extraJsonLd?.map((script, idx) => (
+        // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- server-generated Schema.org JSON-LD escaped via serializeJsonLd
+        <script key={idx} type="application/ld+json" dangerouslySetInnerHTML={{ __html: script }} />
+      ))}
       <NextIntlClientProvider locale={locale} messages={clientMessages(messages, page, formatIds)}>
         <ViewerTimeZone>{children}</ViewerTimeZone>
       </NextIntlClientProvider>

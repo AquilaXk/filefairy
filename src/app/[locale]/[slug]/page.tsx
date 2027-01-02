@@ -98,9 +98,8 @@ export default async function ConverterPage({ params }: Readonly<ConverterPagePr
       page="converter"
       formatIds={[parsed.sourceFormat, parsed.targetFormat]}
       webAppJsonLd={parsed.isInfoPage ? undefined : { kind: 'converter', locale, parsed }}
+      extraJsonLd={[breadcrumbLd]}
     >
-      {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- server-generated Schema.org JSON-LD escaped via serializeJsonLd */}
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbLd }} />
       <ConverterPageView parsed={parsed} dailyLimit={getAnonymousDailyLimit()} serverMeta={serverMeta} />
     </PageMessages>
   );

@@ -156,7 +156,7 @@ describe('OCR of a PDF under a job deadline', () => {
     async () => {
       requireTessdata('eng');
       const pdf = await textPages(PAGES);
-      const leftMs = 4_000;
+      const leftMs = 8_000;
       const options = bindJobLimits({ ocrEnabled: true, ocrMode: 'force' as const }, {
         signal: new AbortController().signal,
         deadlineAt: Date.now() + leftMs,

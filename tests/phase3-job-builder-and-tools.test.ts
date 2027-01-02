@@ -1471,7 +1471,7 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
         });
       }
 
-      // Fail-closed contracts: explicit XMP:Description on XMP JPEG, conflicting Author+Artist, and unsupported PDF Copyright still 422.
+      // Lossless XMP packet merging (policy decision 656): explicit XMP:Description updates XMP while preserving existing XMP and EXIF properties.
       expect(normalizeWebToolMetadataEdits('photo.jpg', { 'XMP:Description': 'Explicit' })).toEqual({
         'XMP:Description': 'Explicit',
       });
@@ -1485,7 +1485,18 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
           body: xmpForm,
         })
       );
-      expect(xmpRes.status).toBe(422);
+      expect(xmpRes.status).toBe(200);
+      const mergedXmpReport = await readMetadata(Buffer.from(await xmpRes.arrayBuffer()), 'photo.jpg');
+      expect(mergedXmpReport.XMP).toMatchObject({
+        Title: 'Existing XMP Title',
+        Description: 'Overwrite',
+      });
+      expect(mergedXmpReport.EXIF).toMatchObject({
+        Artist: 'Alice Photo',
+        Copyright: '2026 Studio',
+      });
+
+      // Fail-closed contracts: conflicting Author+Artist and unsupported PDF Copyright still 422.
 
       const conflictForm = new FormData();
       conflictForm.append('files', new Blob([new Uint8Array(jpegWithExifAndXmp)], { type: 'image/jpeg' }), 'photo.jpg');

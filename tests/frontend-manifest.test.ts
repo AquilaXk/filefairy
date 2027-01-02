@@ -139,19 +139,17 @@ describe('Schema.org JSON-LD helpers and zero-visual page wiring', () => {
   });
 
   it('wires WebSite + Organization JSON-LD on HomePage and BreadcrumbList JSON-LD on Converter/Tool pages', () => {
+    const pageMessagesSource = fs.readFileSync(path.join(ROOT, 'src/i18n/PageMessages.tsx'), 'utf8');
+    expect(pageMessagesSource).toMatch(/extraJsonLd\?\.map\(/);
+    expect(pageMessagesSource).toMatch(/<script key=\{idx\} type="application\/ld\+json" dangerouslySetInnerHTML=\{\{ __html: script \}\} \/>/);
+
     const homeSource = fs.readFileSync(path.join(ROOT, 'src/app/[locale]/page.tsx'), 'utf8');
-    const homeScripts = [...homeSource.matchAll(/<script type="application\/ld\+json" dangerouslySetInnerHTML=\{\{ __html: (\w+) \}\} \/>/g)].map(
-      (m) => m[1]
-    );
-    expect(homeScripts).toEqual(['orgLd', 'siteLd']);
+    expect(homeSource).toMatch(/extraJsonLd=\{\[orgLd, siteLd\]\}/);
     expect(homeSource).toMatch(/const orgLd = organizationJsonLd\(\);/);
     expect(homeSource).toMatch(/const siteLd = webSiteJsonLd\(locale\);/);
 
     const slugSource = fs.readFileSync(path.join(ROOT, 'src/app/[locale]/[slug]/page.tsx'), 'utf8');
-    const slugScripts = [...slugSource.matchAll(/<script type="application\/ld\+json" dangerouslySetInnerHTML=\{\{ __html: (\w+) \}\} \/>/g)].map(
-      (m) => m[1]
-    );
-    expect(slugScripts).toEqual(['breadcrumbLd']);
+    expect(slugSource).toMatch(/extraJsonLd=\{\[breadcrumbLd\]\}/);
     expect(slugSource).toMatch(/const breadcrumbLd = breadcrumbJsonLd\(locale, \[/);
   });
 });

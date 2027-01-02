@@ -224,15 +224,15 @@ describe('deep-samples-manifest.json integrity', () => {
   });
 });
 
-describe('27-tool exact route parity', () => {
-  it('COVERED_TOOL_SLUGS covers 100% (27/27) of src/app/api/tools/**/route.ts routes', () => {
+describe('34-tool exact route parity', () => {
+  it('COVERED_TOOL_SLUGS covers 100% (34/34) of src/app/api/tools/**/route.ts routes', () => {
     const toolsDir = path.join(REPO_ROOT, 'src', 'app', 'api', 'tools');
     const actualSlugs = walkRouteFiles(toolsDir, toolsDir);
     const coveredSlugs = [...COVERED_TOOL_SLUGS].sort();
 
-    expect(actualSlugs).toHaveLength(27);
+    expect(actualSlugs).toHaveLength(34);
     expect(coveredSlugs).toEqual(actualSlugs);
-    expect(new Set(coveredSlugs).size).toBe(27);
+    expect(new Set(coveredSlugs).size).toBe(34);
   });
 });
 

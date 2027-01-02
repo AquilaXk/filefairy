@@ -13,11 +13,7 @@ export default async function HomePage({ params }: Readonly<{ params: LocalePara
   const orgLd = organizationJsonLd();
   const siteLd = webSiteJsonLd(locale);
   return (
-    <PageMessages page="home" webAppJsonLd={{ kind: 'home', locale }}>
-      {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- server-generated Schema.org JSON-LD escaped via serializeJsonLd */}
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: orgLd }} />
-      {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- server-generated Schema.org JSON-LD escaped via serializeJsonLd */}
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: siteLd }} />
+    <PageMessages page="home" webAppJsonLd={{ kind: 'home', locale }} extraJsonLd={[orgLd, siteLd]}>
       <HomePageView dailyLimit={getAnonymousDailyLimit()} apiOrigin={siteMetadataBase()?.origin ?? ''} />
     </PageMessages>
   );
