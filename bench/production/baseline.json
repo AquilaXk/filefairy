@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "commit": "4c064a9fd92eb99f8839bd5909bba0a6d90662f0",
-  "updatedAt": "2026-12-06T23:38:43.197Z",
+  "commit": "13a73ad8b17fab25b86df9eb031f74a99b4e2360",
+  "updatedAt": "2027-01-02T15:57:21.490Z",
   "pairs": {
     "123->csv": {
       "verdict": "ok",
@@ -86,7 +86,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        134
+        134,
+        302
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -275,7 +276,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        84
+        84,
+        125
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -8995,7 +8997,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        96
+        96,
+        383
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -9212,7 +9215,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        109
+        109,
+        132
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -9475,7 +9479,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        281
+        281,
+        752
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -10100,7 +10105,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        1035
+        1035,
+        3774
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -10226,11 +10232,12 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        955
+        955,
+        1840
       ],
       "quality": {
         "metric": "duration-ratio",
-        "value": 0.9739130434782608
+        "value": 0.9526123936816526
       }
     },
     "mts->zip": {
@@ -10289,7 +10296,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        147
+        147,
+        203
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -11118,11 +11126,12 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        132
+        132,
+        254
       ],
       "quality": {
         "metric": "duration-ratio",
-        "value": 0.9651898854961832
+        "value": 0.9698178042356704
       }
     },
     "ogv->gif": {
@@ -13959,11 +13968,12 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        199
+        199,
+        259
       ],
       "quality": {
         "metric": "duration-ratio",
-        "value": 0.99303875586275
+        "value": 0.9917167932156592
       }
     },
     "rm->gif": {
@@ -16706,7 +16716,8 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        287
+        287,
+        763
       ],
       "quality": {
         "metric": "duration-ratio",
@@ -17414,11 +17425,12 @@
       "verdict": "ok",
       "family": "video>video",
       "samplesMs": [
-        85
+        85,
+        816
       ],
       "quality": {
         "metric": "duration-ratio",
-        "value": 0.5
+        "value": 0.9816311535635561
       }
     },
     "vob->zip": {
@@ -20381,7 +20393,7 @@
     "video>video": {
       "pairs": 205,
       "passRate": 0.9853658536585366,
-      "p50ConvertMs": 181
+      "p50ConvertMs": 195
     }
   }
 }
