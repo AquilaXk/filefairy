@@ -25,7 +25,7 @@ describe('free mode (PRICING_ENABLED=false): unconfirmed accounts are not blocke
   it('allows an unconfirmed password account to reserve conversions without 403', async () => {
     const unconfirmed = await passwordAccount('free.unconfirmed');
     const unit = await reserveConversionUnit(redisUserStore.sanitizeUser(unconfirmed));
-    expect(unit).toEqual({ reserved: true });
+    expect(unit).toEqual({ reserved: true, reservationId: `free-activity:${encodeURIComponent(unconfirmed.id)}` });
     const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken(redisUserStore.sanitizeUser(unconfirmed))}`;
     const auth = await validateApiAccess(new Request('http://localhost:3000/api/v1/convert', { headers: { cookie } }), { requiredUnits: 1 });
     expect(auth.authorized).toBe(true);
