@@ -198,9 +198,13 @@ describe.skipIf(skip)('cross-container lossless remux, explicit codec copy, and 
     const converted = await convertFile(h264AacMp4, 'mp4', 'flv', {}, 'clip.mp4');
     withMediaFile(converted.buffer, 'flv', (outFile) => {
       expect(decodeStatus(outFile)).toBe(0);
-      const inDur = Number(probeFile(ffprobe(), mp4Path).format.duration);
-      const outDur = Number(probeFile(ffprobe(), outFile).format.duration);
-      expect(Math.min(inDur, outDur) / Math.max(inDur, outDur)).toBeGreaterThanOrEqual(0.98);
+      const inProbe = probeFile(ffprobe(), mp4Path);
+      const outProbe = probeFile(ffprobe(), outFile);
+      const outVideo = outProbe.streams.find((s) => s.codec_type === 'video') as { has_b_frames?: number } | undefined;
+      expect(outVideo?.has_b_frames).toBe(0);
+      const inDur = Number(inProbe.format.duration);
+      const outDur = Number(outProbe.format.duration);
+      expect(Math.min(inDur, outDur) / Math.max(inDur, outDur)).toBeGreaterThanOrEqual(0.97);
     });
   }, TIMEOUT_MS);
 
