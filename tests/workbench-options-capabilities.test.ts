@@ -1026,4 +1026,59 @@ describe('OCR options sanitization and modal controls', () => {
     expect(pdfJsonVis.ocrAlwaysEnabled).toBe(true);
     expect(computeVisibleSections('csv', 'json').canConfigureOcr).toBe(false);
   });
+
+  it('exposes the HTML-to-PDF rendering engine selector only for html/htm/xhtml -> pdf when capture is enabled and sanitizes engine safely', () => {
+    for (const src of ['html', 'htm', 'xhtml'] as const) {
+      const enabled = computeVisibleSections(src, 'pdf', undefined, true);
+      expect(enabled.canSelectHtmlPdfEngine).toBe(true);
+      expect(enabled.showDocument).toBe(true);
+
+      const disabled = computeVisibleSections(src, 'pdf', undefined, false);
+      expect(disabled.canSelectHtmlPdfEngine).toBe(false);
+    }
+
+    expect(computeVisibleSections('docx', 'pdf').canSelectHtmlPdfEngine).toBe(false);
+    expect(computeVisibleSections('html', 'docx').canSelectHtmlPdfEngine).toBe(false);
+
+    expect(sanitizeOptionsForPair({ engine: 'chrome', orientation: 'landscape' }, 'html', 'pdf', true)).toEqual({
+      engine: 'chrome',
+      orientation: 'landscape',
+    });
+    expect(sanitizeOptionsForPair({ engine: 'libreoffice' }, 'htm', 'pdf', true)).toEqual({
+      engine: 'libreoffice',
+    });
+    expect(sanitizeOptionsForPair({ engine: 'chrome' }, 'html', 'pdf', false)).toEqual({});
+    expect(sanitizeOptionsForPair({ engine: 'chrome' }, 'docx', 'pdf', true)).toEqual({});
+    expect(sanitizeOptionsForPair({ engine: 'unknown-engine' }, 'html', 'pdf', true)).toEqual({});
+
+    const htmlPdfModalDom = renderDom(
+      createElement(OptionsModal, {
+        filename: 'page.html',
+        sourceFormat: 'html',
+        targetFormat: 'pdf',
+        initialOptions: { engine: 'chrome' },
+        onSave: () => undefined,
+        onClose: () => undefined,
+      })
+    );
+    const engineSelect = select(htmlPdfModalDom, 'select', 'id', 'opt-doc-engine');
+    expect(engineSelect).toHaveLength(1);
+    const engineValues = select(engineSelect[0], 'option').map((o) => attrOf(o, 'value'));
+    expect(engineValues).toEqual(['', 'libreoffice', 'chrome']);
+
+    let docOpts: ConversionOptions = {};
+    const renderDoc = () =>
+      DocumentOptionsSection({
+        options: docOpts,
+        onChange: (next) => { docOpts = next; },
+        canSelectPages: false,
+        canConfigureLayout: true,
+        canSelectHtmlPdfEngine: true,
+        canConfigureOcr: false,
+      });
+    findControlProps(renderDoc(), 'opt-doc-engine')!.onChange!({ target: { value: 'chrome' } });
+    expect(docOpts.engine).toBe('chrome');
+    findControlProps(renderDoc(), 'opt-doc-engine')!.onChange!({ target: { value: '' } });
+    expect(docOpts.engine).toBeUndefined();
+  });
 });

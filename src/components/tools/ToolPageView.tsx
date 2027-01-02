@@ -2,7 +2,7 @@
 
 import React, { useRef, useState } from 'react';
 import { useTranslations } from '#intl';
-import { ArrowDown, ArrowUp, CircleCheck, Download, Eye, Loader2, Package, Sliders, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Download, Eye, Info, Loader2, Package, Sliders, X } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { usePublishedHeight } from '@/components/ConversionQueue';
@@ -32,7 +32,12 @@ const SECONDARY_BUTTON_CLASS =
   'transition-colors min-h-[44px] md:min-h-[40px] px-3.5 rounded-xs border border-rule bg-canvas text-sm font-medium text-ink hover:border-rule-strong cursor-pointer';
 const DOWNLOAD_CLASS = 'btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-9 px-4 rounded-xs text-sm font-medium';
 
-const extensionOf = (name: string): string => (/\.tar\.gz$/i.test(name) ? 'tar.gz' : (name.split('.').pop() ?? '').toLowerCase());
+const COMPOUND_TAR_RE = /\.(tar\.(?:gz|bz2|xz|zst))$/i;
+const extensionOf = (name: string): string => {
+  const compound = COMPOUND_TAR_RE.exec(name);
+  if (compound?.[1]) return compound[1].toLowerCase();
+  return (name.split('.').pop() ?? '').toLowerCase();
+};
 
 interface ToolPageViewProps {
   tool: WebTool;
@@ -148,8 +153,143 @@ export function ToolResultRow({ file, label }: Readonly<{ file: ToolResultFile; 
   );
 }
 
+interface ParsedSignatureEntry {
+  byteRangeValid: boolean;
+  integrityValid: boolean;
+  signer: string | null;
+  issuer: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  subFilter: string | null;
+  coversWholeDocument: boolean;
+  reason: string | null;
+}
+
+function readNullableString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+function parseSignatureEntries(raw: unknown): ParsedSignatureEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    .map((item) => ({
+      byteRangeValid: item.byteRangeValid === true,
+      integrityValid: item.integrityValid === true,
+      signer: readNullableString(item.signer),
+      issuer: readNullableString(item.issuer),
+      validFrom: readNullableString(item.validFrom),
+      validTo: readNullableString(item.validTo),
+      subFilter: readNullableString(item.subFilter),
+      coversWholeDocument: item.coversWholeDocument === true,
+      reason: readNullableString(item.reason),
+    }));
+}
+
+export function SignatureReportResult({ payload }: Readonly<{ payload: Record<string, unknown> }>) {
+  const t = useTranslations('tools.result.signatureReport');
+  const signatures = parseSignatureEntries(payload.signatures);
+  const signatureCount = typeof payload.signatureCount === 'number' ? payload.signatureCount : signatures.length;
+  const isValid = payload.valid === true && signatureCount > 0;
+  const hasSignatures = signatureCount > 0;
+  const unknown = t('unknown');
+
+  let statusClass = 'border-rule bg-sunken text-ink';
+  let statusTitle = t('statusNone');
+  let StatusIcon = Info;
+  if (hasSignatures && isValid) {
+    statusClass = 'border-success/40 bg-success-soft text-success';
+    statusTitle = t('statusValid');
+    StatusIcon = CircleCheck;
+  } else if (hasSignatures) {
+    statusClass = 'border-danger/40 bg-danger-soft text-danger';
+    statusTitle = t('statusInvalid');
+    StatusIcon = CircleAlert;
+  }
+
+  return (
+    <section aria-label={t('heading')} className="mt-8 space-y-4">
+      <h2 className="text-sm font-semibold text-ink-2">{t('heading')}</h2>
+      <div className={`rounded-xs border px-4 py-3.5 sm:px-5 space-y-1.5 ${statusClass}`}>
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <StatusIcon aria-hidden="true" className="size-4 shrink-0" />
+          <span>{statusTitle}</span>
+        </div>
+        <p className="text-xs text-ink-2">{t('count', { count: signatureCount })}</p>
+        {hasSignatures && <p className="text-xs text-ink-2">{t('integrityNote')}</p>}
+      </div>
+
+      {signatures.length > 0 && (
+        <ul className="flex flex-col gap-3.5">
+          {signatures.map((sig, index) => (
+            <li key={`${sig.signer ?? 'sig'}-${sig.validFrom ?? ''}-${index}`} className="rounded-xs border border-rule bg-surface px-4 py-4 sm:px-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-ink">
+                  {t('entryTitle', { index: index + 1 })}
+                </h3>
+                <span
+                  className={
+                    sig.byteRangeValid && sig.integrityValid
+                      ? 'text-xs font-medium text-success'
+                      : 'text-xs font-medium text-danger'
+                  }
+                >
+                  {sig.byteRangeValid && sig.integrityValid ? t('entryValid') : t('entryInvalid')}
+                </span>
+              </div>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                <div>
+                  <dt className="text-xs text-ink-3">{t('signer')}</dt>
+                  <dd className="text-ink break-words">{sig.signer ?? unknown}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-3">{t('issuer')}</dt>
+                  <dd className="text-ink break-words">{sig.issuer ?? unknown}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-3">{t('validFrom')}</dt>
+                  <dd className="text-ink">{sig.validFrom ?? unknown}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-3">{t('validTo')}</dt>
+                  <dd className="text-ink">{sig.validTo ?? unknown}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-3">{t('byteRange')}</dt>
+                  <dd className="text-ink">{sig.byteRangeValid ? t('yes') : t('no')}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-3">{t('integrity')}</dt>
+                  <dd className="text-ink">{sig.integrityValid ? t('yes') : t('no')}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-3">{t('wholeDocument')}</dt>
+                  <dd className="text-ink">{sig.coversWholeDocument ? t('yes') : t('no')}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-3">{t('subFilter')}</dt>
+                  <dd className="text-ink break-words">{sig.subFilter ?? unknown}</dd>
+                </div>
+                {sig.reason && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs text-ink-3">{t('reason')}</dt>
+                    <dd className="text-ink break-words">{sig.reason}</dd>
+                  </div>
+                )}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function ResultList({ result }: Readonly<{ result: ToolResult }>) {
   const t = useTranslations('tools.result');
+  if (result.kind === 'json') {
+    return <SignatureReportResult payload={result.payload} />;
+  }
   const files = result.kind === 'file' ? [result.file] : result.entries;
   return (
     <section aria-label={t('label')} className="mt-8">
@@ -284,7 +424,9 @@ type MissingOptionKey =
   | 'needRedactTargets'
   | 'needMetadataFields'
   | 'needSize'
-  | 'needTrim';
+  | 'needTrim'
+  | 'needCropArea'
+  | 'needPageNumberFormat';
 
 type MissingOptionChecker = (options: WebToolOptions) => MissingOptionKey | null;
 
@@ -350,6 +492,28 @@ const MISSING_OPTION_CHECKERS: Partial<Record<WebTool, MissingOptionChecker>> = 
     const hasBoundary =
       (start !== undefined && String(start).trim() !== '') || (end !== undefined && String(end).trim() !== '');
     return hasBoundary ? null : 'needTrim';
+  },
+  'page-numbers': (options) =>
+    options.pageNumbers?.format !== undefined && options.pageNumbers.format.trim() === ''
+      ? 'needPageNumberFormat'
+      : null,
+  'crop-pdf': (options) => {
+    const crop = options.cropPdf;
+    if (!crop) return 'needCropArea';
+    const hasMargins =
+      crop.top !== undefined || crop.right !== undefined || crop.bottom !== undefined || crop.left !== undefined;
+    const hasAnyBox =
+      crop.x !== undefined || crop.y !== undefined || crop.width !== undefined || crop.height !== undefined;
+    const hasValidBox =
+      crop.x !== undefined &&
+      crop.y !== undefined &&
+      crop.width !== undefined &&
+      crop.width > 0 &&
+      crop.height !== undefined &&
+      crop.height > 0;
+    if (hasMargins && !hasAnyBox) return null;
+    if (hasValidBox && !hasMargins) return null;
+    return 'needCropArea';
   },
 };
 

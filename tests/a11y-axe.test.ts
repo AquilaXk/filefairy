@@ -29,6 +29,7 @@ const { LegalDocument } = await import('../src/components/legal/LegalDocument');
 const { default: StatusPageView } = await import('../src/components/pages/StatusPageView');
 const { AccountQuotaPanel } = await import('../src/components/dashboard/AccountQuotaPanel');
 const { DashboardHeader } = await import('../src/components/dashboard/DashboardHeader');
+const { SignatureReportResult } = await import('../src/components/tools/ToolPageView');
 
 const PUBLIC_STATUS = {
   state: 'operational' as const,
@@ -69,6 +70,37 @@ const PAGES: PageCase[] = [
   { name: 'website capture /save-website-as-pdf', locale: 'en', page: () => createElement(ConverterPageView, { parsed: parsedSlug('save-website-as-pdf'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
   { name: 'website capture /save-website-as-pdf in Korean', locale: 'ko', page: () => createElement(ConverterPageView, { parsed: parsedSlug('save-website-as-pdf'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
   { name: 'website capture /website-png-screenshot', locale: 'en', page: () => createElement(ConverterPageView, { parsed: parsedSlug('website-png-screenshot'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
+  { name: 'pdf tool /add-pdf-page-numbers', locale: 'en', page: () => createElement(ConverterPageView, { parsed: parsedSlug('add-pdf-page-numbers'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
+  { name: 'pdf tool /verify-pdf-signature in Korean', locale: 'ko', page: () => createElement(ConverterPageView, { parsed: parsedSlug('verify-pdf-signature'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
+  {
+    name: 'verify-pdf-signature report card',
+    locale: 'en',
+    page: () =>
+      createElement(
+        'main',
+        { id: 'main-content' },
+        createElement('h1', null, 'Verify PDF Signature'),
+        createElement(SignatureReportResult, {
+          payload: {
+            valid: true,
+            signatureCount: 1,
+            signatures: [
+              {
+                byteRangeValid: true,
+                integrityValid: true,
+                signer: 'CN=Signer Example',
+                issuer: 'CN=Example CA',
+                validFrom: '2026-01-01T00:00:00Z',
+                validTo: '2028-01-01T00:00:00Z',
+                subFilter: 'adbe.pkcs7.detached',
+                coversWholeDocument: true,
+                reason: 'Document approval',
+              },
+            ],
+          },
+        })
+      ),
+  },
   { name: 'pricing', locale: 'en', page: () => createElement(PricingPageView, { anonymousDaily: ANONYMOUS_DAILY_CREDITS, billing: null }) },
   { name: 'pricing in Korean', locale: 'ko', page: () => createElement(PricingPageView, { anonymousDaily: ANONYMOUS_DAILY_CREDITS, billing: null }) },
   { name: 'job builder', locale: 'en', page: () => createElement(JobBuilderPageView) },

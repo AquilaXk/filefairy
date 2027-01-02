@@ -121,19 +121,39 @@ describe('what a tool run is called and starts with', () => {
     expect(defaultToolOptions('trim-video')).toEqual({ trim: { start: '00:00:00' } });
     expect(defaultToolOptions('trim-audio')).toEqual({ trim: { start: '00:00:00' } });
     expect(defaultToolOptions('extract-audio')).toEqual({ extractAudio: { format: 'mp3' } });
+    expect(defaultToolOptions('page-numbers')).toEqual({
+      pageNumbers: {
+        position: 'bottom-center',
+        format: '{n} / {total}',
+        startNumber: 1,
+        fontSize: 11,
+        margin: 24,
+        color: '#333333',
+      },
+    });
+    expect(defaultToolOptions('crop-pdf')).toEqual({ cropPdf: { top: 36, right: 36, bottom: 36, left: 36 } });
+    expect(defaultToolOptions('nup-pdf')).toEqual({
+      nup: { pagesPerSheet: 2, orientation: 'auto', pageSize: 'a4', margin: 18, border: false },
+    });
     expect([...TOOLS_WITH_OPTIONS].sort()).toEqual([
       'archive-create',
       'archive-extract',
       'create-thumbnail',
       'crop-image',
+      'crop-pdf',
       'delete-pages',
       'edit-metadata',
       'extract-audio',
       'extract-pages',
+      'flatten-pdf',
+      'linearize-pdf',
       'media-package',
+      'nup-pdf',
+      'page-numbers',
       'protect',
       'redact-pdf',
       'reorder-pages',
+      'repair-pdf',
       'resize-image',
       'rotate',
       'sign-pdf',
@@ -173,6 +193,13 @@ describe('what a tool run is called and starts with', () => {
       'trim-video',
       'trim-audio',
       'extract-audio',
+      'add-pdf-page-numbers',
+      'repair-pdf',
+      'linearize-pdf',
+      'flatten-pdf',
+      'verify-pdf-signature',
+      'crop-pdf',
+      'nup-pdf',
     ].map((slug) => parseConverterSlug(slug)?.canonicalPath);
     expect(paths).toEqual([
       '/merge-pdf',
@@ -199,6 +226,13 @@ describe('what a tool run is called and starts with', () => {
       '/trim-video',
       '/trim-audio',
       '/extract-audio',
+      '/add-pdf-page-numbers',
+      '/repair-pdf',
+      '/linearize-pdf',
+      '/flatten-pdf',
+      '/verify-pdf-signature',
+      '/crop-pdf',
+      '/nup-pdf',
     ]);
     expect(WEB_TOOLS).toHaveLength(paths.length);
   });
@@ -546,8 +580,8 @@ describe('the archive format', () => {
       expect(element).not.toBeNull();
       return element!;
     });
-    const { ARCHIVE_CREATE_FORMATS } = await import('../src/lib/jobs/graph-operations');
-    expect([...select.options].map((option) => option.value).sort()).toEqual([...ARCHIVE_CREATE_FORMATS].sort());
+    const { WEB_TOOL_ARCHIVE_CREATE_FORMATS } = await import('../src/lib/tools/web-tool-pdf-archive-ops');
+    expect([...select.options].map((option) => option.value).sort()).toEqual([...WEB_TOOL_ARCHIVE_CREATE_FORMATS].sort());
   });
 });
 
@@ -973,5 +1007,63 @@ describe('Batch 5 UI-vs-API option parity and P0 fixes', () => {
     const parsed = parseToolOptions(tool, String((calls[0].body as FormData).get('options')));
     expect(parsed.password).toBe('locked-123');
     expect(parsed.confirmEditRights).toBe(true);
+  });
+
+  it('switches crop-pdf between margins and explicit box modes without sending conflicting keys', async () => {
+    const host = await mountSlug(ConverterPageView, 'crop-pdf');
+    await inQueue(host, [pdf('sheet.pdf')]);
+    buttonNamed('Options')!.click();
+    const radios = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLInputElement>('input[name="tool-crop-pdf-mode"]')];
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    radios[1].click();
+    const widthInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#tool-crop-pdf-width');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    setInput(widthInput, '400');
+    applyModal();
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+
+    buttonNamed('Crop PDF')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const parsed = parseToolOptions('crop-pdf', String((calls[0].body as FormData).get('options')));
+    expect(parsed.cropPdf).toMatchObject({ x: 0, y: 0, width: 400, height: 842 });
+    expect(parsed.cropPdf?.top).toBeUndefined();
+    expect(parsed.cropPdf?.left).toBeUndefined();
+  });
+
+  it('renders structured signature verification states for verify-pdf-signature without claiming CA trust', async () => {
+    const host = await mountSlug(ConverterPageView, 'verify-pdf-signature');
+    await inQueue(host, [pdf('signed.pdf')]);
+    expect(buttonNamed('Options')).toBeUndefined();
+    buttonNamed('Verify signatures')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].settle(
+      Response.json({
+        valid: true,
+        signatureCount: 1,
+        signatures: [
+          {
+            byteRangeValid: true,
+            integrityValid: true,
+            signer: 'CN=Alice Example',
+            issuer: null,
+            validFrom: '2026-01-01T00:00:00Z',
+            validTo: '2028-01-01T00:00:00Z',
+            subFilter: 'adbe.pkcs7.detached',
+            coversWholeDocument: true,
+            reason: null,
+          },
+        ],
+      })
+    );
+    await vi.waitFor(() => expect(host.textContent).toContain('Signature cryptographic integrity verified'));
+    expect(host.textContent).toContain('CN=Alice Example');
+    expect(host.textContent).toContain('Certificate authority trust is not evaluated');
+    expect(host.textContent).toContain('Not available');
   });
 });

@@ -1211,7 +1211,14 @@
           "trimVideo": "동영상 자르기",
           "trimAudio": "오디오 자르기",
           "extractAudio": "오디오 추출",
-          "captureWebsite": "웹사이트 캡처"
+          "captureWebsite": "웹사이트 캡처",
+          "pageNumbers": "PDF 페이지 번호 추가",
+          "repairPdf": "PDF 복구",
+          "linearizePdf": "PDF 웹 최적화",
+          "flattenPdf": "PDF 양식 병합",
+          "verifyPdfSignature": "PDF 전자서명 검증",
+          "cropPdf": "PDF 자르기",
+          "nupPdf": "PDF 다중 페이지 배치"
         },
         "pair": "{from} → {to}",
         "fromPackage": "충전 크레딧에서 {count, number}크레딧",
@@ -1727,6 +1734,41 @@
         "fileInputLabel": "소리를 추출할 동영상 또는 오디오 선택",
         "heading": "소리를 추출할 동영상이나 오디오 파일을 선택하세요",
         "selectFile": "파일 선택"
+      },
+      "pageNumbersPdf": {
+        "fileInputLabel": "페이지 번호를 넣을 PDF 선택",
+        "heading": "페이지 번호를 추가할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "repairPdf": {
+        "fileInputLabel": "복구할 PDF 선택",
+        "heading": "복구할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "linearizePdf": {
+        "fileInputLabel": "웹 스트리밍용으로 최적화할 PDF 선택",
+        "heading": "웹 스트리밍용으로 최적화할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "flattenPdf": {
+        "fileInputLabel": "양식을 병합할 PDF 선택",
+        "heading": "양식과 주석을 병합할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "verifyPdfSignature": {
+        "fileInputLabel": "전자서명을 검증할 PDF 선택",
+        "heading": "전자서명을 검증할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "cropPdf": {
+        "fileInputLabel": "자를 PDF 선택",
+        "heading": "페이지를 자를 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "nupPdf": {
+        "fileInputLabel": "다중 배치할 PDF 선택",
+        "heading": "한 장에 여러 페이지를 배치할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
       }
     },
     "dropzone": {
@@ -2114,7 +2156,12 @@
         "pdfa-1b": "PDF/A-1b",
         "pdfa-2b": "PDF/A-2b",
         "pdfa-3b": "PDF/A-3b"
-      }
+      },
+      "engine": "HTML 변환 엔진",
+      "engineDefault": "기본값 (LibreOffice)",
+      "engineLibreoffice": "LibreOffice",
+      "engineChrome": "Chromium (오프라인)",
+      "engineHelp": "기본 엔진은 LibreOffice입니다. 외부 네트워크 없이 최신 CSS 레이아웃을 쓰려면 Chromium (오프라인)을 선택하세요."
     },
     "password": {
       "zipConstraint": "ZIP 비밀번호는 영문, 숫자, 기호, 공백으로 최대 99자까지 쓸 수 있습니다.",
@@ -2321,7 +2368,14 @@
       "remove-exif": "EXIF 제거",
       "trim-video": "동영상 자르기",
       "trim-audio": "오디오 자르기",
-      "extract-audio": "오디오 추출"
+      "extract-audio": "오디오 추출",
+      "page-numbers": "페이지 번호 추가",
+      "repair-pdf": "PDF 복구",
+      "linearize-pdf": "웹 최적화",
+      "flatten-pdf": "양식 병합",
+      "verify-pdf-signature": "서명 검증",
+      "crop-pdf": "PDF 자르기",
+      "nup-pdf": "다중 배치"
     },
     "running": "처리 중입니다",
     "cancel": "취소",
@@ -2346,7 +2400,9 @@
       "needTrim": "옵션에서 시작 또는 끝 시간을 입력하세요",
       "empty": "내용이 없는 파일이 있습니다",
       "tooMany": "한 번에 파일 {max}개까지 처리할 수 있습니다",
-      "tooLarge": "한 번에 합쳐서 {size}까지 처리할 수 있습니다"
+      "tooLarge": "한 번에 합쳐서 {size}까지 처리할 수 있습니다",
+      "needCropArea": "옵션에서 자르기 여백이나 영역 좌표를 입력하세요",
+      "needPageNumberFormat": "옵션에서 페이지 번호 형식을 입력하세요"
     },
     "row": {
       "moveUp": "{name} 위로 옮기기",
@@ -2358,7 +2414,30 @@
       "downloadAll": "모두 받기",
       "files": "파일 {count}개",
       "startOver": "처음부터",
-      "downloadName": "{name} 내려받기"
+      "downloadName": "{name} 내려받기",
+      "signatureReport": {
+        "heading": "전자서명 검증 결과",
+        "statusNone": "전자서명이 없습니다",
+        "statusValid": "서명 무결성 검증을 통과했습니다",
+        "statusInvalid": "서명 검증에 실패했거나 문서가 변경되었습니다",
+        "count": "검사한 전자서명 {count}건",
+        "integrityNote": "PDF 바이트 범위와 CMS 다이제스트 무결성만 확인합니다. 인증 기관 신뢰 여부는 평가하지 않습니다.",
+        "entryTitle": "서명 #{index}",
+        "entryValid": "무결성 통과",
+        "entryInvalid": "검증 실패",
+        "signer": "서명자",
+        "issuer": "발급 기관",
+        "validFrom": "유효 시작일",
+        "validTo": "유효 만료일",
+        "byteRange": "바이트 범위 검사",
+        "integrity": "다이제스트 무결성",
+        "wholeDocument": "전체 문서 적용",
+        "subFilter": "서명 형식",
+        "reason": "서명 사유",
+        "yes": "예",
+        "no": "아니요",
+        "unknown": "정보 없음"
+      }
     },
     "options": {
       "label": "{tool} 옵션",
@@ -2368,7 +2447,9 @@
         "7z": "7Z",
         "tar": "TAR",
         "tarGz": "TAR.GZ",
-        "tarBz2": "TAR.BZ2"
+        "tarBz2": "TAR.BZ2",
+        "tarZst": "TAR.ZST",
+        "tarXz": "TAR.XZ"
       },
       "split": {
         "label": "나누는 방법",
@@ -2643,6 +2724,61 @@
         "passwordHint": "잠긴 PDF일 때 암호를 입력하세요",
         "help": "입력 PDF에 암호나 편집 제한이 있을 때만 필요합니다.",
         "confirmRights": "이 문서를 편집할 권한이 있습니다"
+      },
+      "pageNumbers": {
+        "position": "위치",
+        "posBottomCenter": "하단 가운데",
+        "posBottomRight": "하단 오른쪽",
+        "posBottomLeft": "하단 좌측",
+        "posTopCenter": "상단 가운데",
+        "posTopRight": "상단 오른쪽",
+        "posTopLeft": "상단 좌측",
+        "format": "번호 형식",
+        "formatHint": "'{n}'/'{total}'",
+        "formatHelp": "현재 페이지는 '{n}', 전체 페이지 수는 '{total}' 토큰을 쓰세요. 영문, 숫자, ASCII 문자만 지원합니다.",
+        "startNumber": "시작 번호",
+        "fontSize": "글꼴 크기 (pt)",
+        "margin": "여백 (pt)",
+        "color": "글자 색상",
+        "colorPicker": "페이지 번호 글자 색상 선택",
+        "pages": "적용 페이지",
+        "pagesHint": "모든 페이지 (예: 1-3,5)"
+      },
+      "cropPdf": {
+        "modeLabel": "자르기 방식",
+        "modeMargins": "여백 잘라내기",
+        "modeBox": "좌표 영역 지정 (X / Y / 너비 / 높이)",
+        "top": "위쪽 여백 (pt)",
+        "right": "오른쪽 여백 (pt)",
+        "bottom": "아래쪽 여백 (pt)",
+        "left": "좌측 여백 (pt)",
+        "x": "시작 X (pt)",
+        "y": "시작 Y (pt)",
+        "width": "영역 너비 (pt)",
+        "height": "영역 높이 (pt)",
+        "unitsHelp": "단위는 PDF 포인트(pt)입니다. 72 pt는 1인치입니다.",
+        "pages": "적용 페이지",
+        "pagesHint": "모든 페이지 (예: 1-3,5)"
+      },
+      "nup": {
+        "pagesPerSheet": "한 장당 페이지 수",
+        "pages2": "한 장에 2페이지",
+        "pages4": "한 장에 4페이지",
+        "pages6": "한 장에 6페이지",
+        "pages9": "한 장에 9페이지",
+        "pageSize": "출력 용지 크기",
+        "size": {
+          "a4": "A4",
+          "letter": "US Letter"
+        },
+        "orientation": "용지 방향",
+        "orient": {
+          "auto": "자동",
+          "portrait": "세로",
+          "landscape": "가로"
+        },
+        "margin": "용지 여백 (pt)",
+        "border": "각 페이지 테두리 그리기"
       }
     }
   },
@@ -2719,7 +2855,14 @@
     "contact": "문의",
     "pricing": "요금",
     "apiKeys": "API 키",
-    "status": "상태"
+    "status": "상태",
+    "pageNumbersPdf": "PDF 페이지 번호 추가",
+    "repairPdf": "PDF 복구",
+    "linearizePdf": "PDF 웹 최적화",
+    "flattenPdf": "PDF 양식 병합",
+    "verifyPdfSignature": "PDF 전자서명 검증",
+    "cropPdf": "PDF 자르기",
+    "nupPdf": "PDF 다중 페이지 배치"
   },
   "slugPages": {
     "info": {
@@ -2932,6 +3075,34 @@
       "ocr": "문자 인식",
       "password": "비밀번호",
       "compression": "압축 수준"
+    },
+    "pageNumbersPdf": {
+      "title": "PDF 페이지 번호 추가",
+      "description": "PDF의 전체 또는 선택한 페이지에 원하는 형식의 페이지 번호를 넣습니다."
+    },
+    "repairPdf": {
+      "title": "PDF 복구",
+      "description": "손상된 PDF 문서를 검사하고 구조를 다시 작성해 복구합니다."
+    },
+    "linearizePdf": {
+      "title": "PDF 웹 최적화",
+      "description": "웹에서 페이지 단위로 바로 열 수 있도록 PDF를 스트리밍 구조로 정리합니다."
+    },
+    "flattenPdf": {
+      "title": "PDF 양식 병합",
+      "description": "PDF의 입력 양식과 주석을 수정할 수 없는 일반 페이지 내용으로 합칩니다."
+    },
+    "verifyPdfSignature": {
+      "title": "PDF 전자서명 검증",
+      "description": "PDF에 포함된 전자서명의 바이트 범위와 암호화 무결성을 검사합니다."
+    },
+    "cropPdf": {
+      "title": "PDF 자르기",
+      "description": "PDF 페이지의 여백을 잘라내거나 원하는 영역 좌표로 크기를 조정합니다."
+    },
+    "nupPdf": {
+      "title": "PDF 다중 페이지 배치",
+      "description": "PDF 여러 페이지를 A4 또는 Letter 용지 한 장에 2, 4, 6, 9쪽씩 배치합니다."
     }
   },
   "theme": {

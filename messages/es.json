@@ -1211,7 +1211,14 @@
           "trimVideo": "Recortar video",
           "trimAudio": "Recortar audio",
           "extractAudio": "Extraer audio",
-          "captureWebsite": "Captura de sitio web"
+          "captureWebsite": "Captura de sitio web",
+          "pageNumbers": "Añadir números de página PDF",
+          "repairPdf": "Reparar PDF",
+          "linearizePdf": "Linealizar PDF",
+          "flattenPdf": "Aplanar PDF",
+          "verifyPdfSignature": "Verificar firma PDF",
+          "cropPdf": "Recortar PDF",
+          "nupPdf": "PDF N-up"
         },
         "pair": "{from} a {to}",
         "fromPackage": "{count, number} de tu paquete",
@@ -1727,6 +1734,41 @@
         "fileInputLabel": "Seleccionar un video o audio",
         "heading": "Selecciona un video o archivo de audio para extraer el sonido",
         "selectFile": "Seleccionar archivo"
+      },
+      "pageNumbersPdf": {
+        "fileInputLabel": "Seleccionar un PDF para numerar",
+        "heading": "Selecciona un PDF para añadir números de página",
+        "selectFile": "Seleccionar archivo"
+      },
+      "repairPdf": {
+        "fileInputLabel": "Seleccionar un PDF dañado para reparar",
+        "heading": "Selecciona un PDF dañado para reparar",
+        "selectFile": "Seleccionar archivo"
+      },
+      "linearizePdf": {
+        "fileInputLabel": "Seleccionar un PDF para linealizar",
+        "heading": "Selecciona un PDF para visualización progresiva en web",
+        "selectFile": "Seleccionar archivo"
+      },
+      "flattenPdf": {
+        "fileInputLabel": "Seleccionar un PDF para aplanar",
+        "heading": "Selecciona un PDF para aplanar formularios y anotaciones",
+        "selectFile": "Seleccionar archivo"
+      },
+      "verifyPdfSignature": {
+        "fileInputLabel": "Seleccionar un PDF firmado para verificar",
+        "heading": "Selecciona un PDF para verificar firmas digitales",
+        "selectFile": "Seleccionar archivo"
+      },
+      "cropPdf": {
+        "fileInputLabel": "Seleccionar un PDF para recortar",
+        "heading": "Selecciona un PDF para recortar páginas",
+        "selectFile": "Seleccionar archivo"
+      },
+      "nupPdf": {
+        "fileInputLabel": "Seleccionar un PDF para diseño N-up",
+        "heading": "Selecciona un PDF para colocar varias páginas por hoja",
+        "selectFile": "Seleccionar archivo"
       }
     },
     "dropzone": {
@@ -2114,7 +2156,12 @@
         "pdfa-1b": "PDF/A-1b",
         "pdfa-2b": "PDF/A-2b",
         "pdfa-3b": "PDF/A-3b"
-      }
+      },
+      "engine": "Motor de renderizado HTML",
+      "engineDefault": "Predeterminado (LibreOffice)",
+      "engineLibreoffice": "LibreOffice",
+      "engineChrome": "Chromium (sin conexión)",
+      "engineHelp": "LibreOffice se usa de forma predeterminada. Elige Chromium (sin conexión) para diseño CSS moderno sin acceso a la red."
     },
     "password": {
       "zipConstraint": "Las contraseñas ZIP admiten hasta 99 caracteres ASCII imprimibles.",
@@ -2321,7 +2368,14 @@
       "remove-exif": "Eliminar EXIF",
       "trim-video": "Recortar video",
       "trim-audio": "Recortar audio",
-      "extract-audio": "Extraer audio"
+      "extract-audio": "Extraer audio",
+      "page-numbers": "Añadir números",
+      "repair-pdf": "Reparar PDF",
+      "linearize-pdf": "Linealizar PDF",
+      "flatten-pdf": "Aplanar PDF",
+      "verify-pdf-signature": "Verificar firmas",
+      "crop-pdf": "Recortar PDF",
+      "nup-pdf": "Crear PDF N-up"
     },
     "running": "Procesando",
     "cancel": "Cancelar",
@@ -2346,7 +2400,9 @@
       "needTrim": "Introduce una hora de inicio o fin en Opciones",
       "empty": "Algunos archivos están vacíos",
       "tooMany": "Cada ejecución admite hasta {max} archivos",
-      "tooLarge": "Cada ejecución admite hasta {size} en total"
+      "tooLarge": "Cada ejecución admite hasta {size} en total",
+      "needCropArea": "Introduce márgenes o coordenadas de recorte en Opciones",
+      "needPageNumberFormat": "Introduce un formato de numeración en Opciones"
     },
     "row": {
       "moveUp": "Subir {name}",
@@ -2358,7 +2414,30 @@
       "downloadAll": "Descargar todo",
       "files": "{count, plural, one {# archivo} other {# archivos}}",
       "startOver": "Empezar de nuevo",
-      "downloadName": "Descargar {name}"
+      "downloadName": "Descargar {name}",
+      "signatureReport": {
+        "heading": "Informe de verificación de firmas",
+        "statusNone": "No se encontraron firmas digitales",
+        "statusValid": "Integridad criptográfica de la firma verificada",
+        "statusInvalid": "La verificación falló o el documento fue modificado",
+        "count": "{count, plural, =0 {No se encontraron firmas digitales en este PDF.} one {Se inspeccionó # firma digital.} other {Se inspeccionaron # firmas digitales.}}",
+        "integrityNote": "Comprueba solo el rango de bytes del PDF y la integridad criptográfica CMS. No evalúa la confianza de la autoridad certificadora.",
+        "entryTitle": "Firma #{index}",
+        "entryValid": "Resumen válido",
+        "entryInvalid": "Comprobación fallida",
+        "signer": "Firmante",
+        "issuer": "Emisor",
+        "validFrom": "Válido desde",
+        "validTo": "Válido hasta",
+        "byteRange": "Rango de bytes",
+        "integrity": "Integridad del resumen",
+        "wholeDocument": "Cubre todo el documento",
+        "subFilter": "SubFilter",
+        "reason": "Motivo",
+        "yes": "Sí",
+        "no": "No",
+        "unknown": "No disponible"
+      }
     },
     "options": {
       "label": "Opciones de {tool}",
@@ -2368,7 +2447,9 @@
         "7z": "7Z",
         "tar": "TAR",
         "tarGz": "TAR.GZ",
-        "tarBz2": "TAR.BZ2"
+        "tarBz2": "TAR.BZ2",
+        "tarZst": "TAR.ZST",
+        "tarXz": "TAR.XZ"
       },
       "split": {
         "label": "Cómo dividir",
@@ -2643,6 +2724,61 @@
         "passwordHint": "Introduce la contraseña si el PDF está protegido",
         "help": "Solo es necesario cuando el PDF de entrada está cifrado o restringe la edición.",
         "confirmRights": "Tengo permiso para editar este documento"
+      },
+      "pageNumbers": {
+        "position": "Posición",
+        "posBottomCenter": "Inferior centro",
+        "posBottomRight": "Inferior derecha",
+        "posBottomLeft": "Inferior izquierda",
+        "posTopCenter": "Superior centro",
+        "posTopRight": "Superior derecha",
+        "posTopLeft": "Superior izquierda",
+        "format": "Formato de número",
+        "formatHint": "'{n}'/'{total}'",
+        "formatHelp": "Usa '{n}' para la página actual y '{total}' para el total. Solo caracteres latinos y ASCII.",
+        "startNumber": "Número inicial",
+        "fontSize": "Tamaño de fuente (pt)",
+        "margin": "Margen (pt)",
+        "color": "Color del texto",
+        "colorPicker": "Elegir color del número de página",
+        "pages": "Páginas",
+        "pagesHint": "Todas las páginas (ej. 1-3,5)"
+      },
+      "cropPdf": {
+        "modeLabel": "Modo de recorte",
+        "modeMargins": "Recortar márgenes",
+        "modeBox": "Caja explícita (X / Y / Ancho / Alto)",
+        "top": "Margen superior (pt)",
+        "right": "Margen derecho (pt)",
+        "bottom": "Margen inferior (pt)",
+        "left": "Margen izquierdo (pt)",
+        "x": "Origen X (pt)",
+        "y": "Origen Y (pt)",
+        "width": "Ancho de caja (pt)",
+        "height": "Alto de caja (pt)",
+        "unitsHelp": "Los valores están en puntos PDF (72 pt equivalen a 1 pulgada).",
+        "pages": "Páginas",
+        "pagesHint": "Todas las páginas (ej. 1-3,5)"
+      },
+      "nup": {
+        "pagesPerSheet": "Páginas por hoja",
+        "pages2": "2 páginas por hoja",
+        "pages4": "4 páginas por hoja",
+        "pages6": "6 páginas por hoja",
+        "pages9": "9 páginas por hoja",
+        "pageSize": "Tamaño de hoja",
+        "size": {
+          "a4": "A4",
+          "letter": "Carta EE. UU."
+        },
+        "orientation": "Orientación de hoja",
+        "orient": {
+          "auto": "Automática",
+          "portrait": "Vertical",
+          "landscape": "Horizontal"
+        },
+        "margin": "Margen de hoja (pt)",
+        "border": "Dibujar borde alrededor de cada página"
       }
     }
   },
@@ -2719,7 +2855,14 @@
     "contact": "Contacto",
     "pricing": "Precios",
     "apiKeys": "Claves de API",
-    "status": "Estado"
+    "status": "Estado",
+    "pageNumbersPdf": "Añadir números de página PDF",
+    "repairPdf": "Reparar PDF",
+    "linearizePdf": "Linealizar PDF",
+    "flattenPdf": "Aplanar PDF",
+    "verifyPdfSignature": "Verificar firma PDF",
+    "cropPdf": "Recortar PDF",
+    "nupPdf": "PDF N-up"
   },
   "slugPages": {
     "info": {
@@ -2932,6 +3075,34 @@
       "ocr": "reconocimiento de texto",
       "password": "contraseña",
       "compression": "nivel de compresión"
+    },
+    "pageNumbersPdf": {
+      "title": "Añadir números de página PDF",
+      "description": "Estampa números de página personalizables en páginas seleccionadas o en todo un PDF en línea."
+    },
+    "repairPdf": {
+      "title": "Reparar PDF",
+      "description": "Recupera y reescribe la estructura de documentos PDF dañados en línea."
+    },
+    "linearizePdf": {
+      "title": "Linealizar PDF",
+      "description": "Reorganiza un PDF para visualización web progresiva y transmisión por rangos de bytes en línea."
+    },
+    "flattenPdf": {
+      "title": "Aplanar PDF",
+      "description": "Aplana campos de formulario y anotaciones interactivas de un PDF en contenido estático en línea."
+    },
+    "verifyPdfSignature": {
+      "title": "Verificar firma PDF",
+      "description": "Inspecciona firmas digitales incrustadas en un PDF y comprueba el rango de bytes y la integridad CMS en línea."
+    },
+    "cropPdf": {
+      "title": "Recortar PDF",
+      "description": "Recorta márgenes o define un área de página personalizada en páginas seleccionadas o en todo un PDF en línea."
+    },
+    "nupPdf": {
+      "title": "PDF N-up",
+      "description": "Organiza 2, 4, 6 o 9 páginas PDF por hoja de salida para impresión o folletos en línea."
     }
   },
   "theme": {

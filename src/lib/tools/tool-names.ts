@@ -35,11 +35,6 @@ export const WEB_TOOLS = [
   'trim-video',
   'trim-audio',
   'extract-audio',
-] as const;
-export type WebTool = (typeof WEB_TOOLS)[number];
-
-/** Backend PDF operations exposed at `/api/tools/<tool>` without dedicated storefront pages. */
-export const BACKEND_PDF_TOOLS = [
   'page-numbers',
   'repair-pdf',
   'linearize-pdf',
@@ -48,6 +43,10 @@ export const BACKEND_PDF_TOOLS = [
   'crop-pdf',
   'nup-pdf',
 ] as const;
+export type WebTool = (typeof WEB_TOOLS)[number];
+
+/** Retained empty compatibility tuple after promoting all backend PDF operations into `WEB_TOOLS`. */
+export const BACKEND_PDF_TOOLS = [] as const;
 export type BackendPdfTool = (typeof BACKEND_PDF_TOOLS)[number];
 
 export const ALL_API_TOOLS = [...WEB_TOOLS, ...BACKEND_PDF_TOOLS] as const;
@@ -191,6 +190,22 @@ export function defaultToolOptions(tool: WebTool): WebToolOptions {
   if (tool === 'crop-image') return { crop: { width: 512, height: 512 } };
   if (tool === 'trim-video' || tool === 'trim-audio') return { trim: { start: '00:00:00' } };
   if (tool === 'extract-audio') return { extractAudio: { format: 'mp3' } };
+  if (tool === 'page-numbers') {
+    return {
+      pageNumbers: {
+        position: 'bottom-center',
+        format: '{n} / {total}',
+        startNumber: 1,
+        fontSize: 11,
+        margin: 24,
+        color: PDF_TOOL_DEFAULT_COLORS.pageNumbersText,
+      },
+    };
+  }
+  if (tool === 'crop-pdf') return { cropPdf: { top: 36, right: 36, bottom: 36, left: 36 } };
+  if (tool === 'nup-pdf') {
+    return { nup: { pagesPerSheet: 2, orientation: 'auto', pageSize: 'a4', margin: 18, border: false } };
+  }
   return {};
 }
 
@@ -200,6 +215,7 @@ export const PDF_TOOL_DEFAULT_COLORS = {
   signStampBackground: '#f8fafc',
   redactFill: '#000000',
   watermarkText: '#808080',
+  pageNumbersText: '#333333',
 } as const;
 
 /** The tools that have options to choose. */
@@ -208,14 +224,20 @@ export const TOOLS_WITH_OPTIONS: ReadonlySet<WebTool> = new Set<WebTool>([
   'archive-extract',
   'create-thumbnail',
   'crop-image',
+  'crop-pdf',
   'delete-pages',
   'edit-metadata',
   'extract-audio',
   'extract-pages',
+  'flatten-pdf',
+  'linearize-pdf',
   'media-package',
+  'nup-pdf',
+  'page-numbers',
   'protect',
   'redact-pdf',
   'reorder-pages',
+  'repair-pdf',
   'resize-image',
   'rotate',
   'sign-pdf',

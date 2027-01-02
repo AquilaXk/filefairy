@@ -38,6 +38,7 @@ const TEXT_PDF_ORIENTATION_SOURCES: ReadonlySet<string> = new Set([
   'xhtml',
   'hwp',
 ]);
+const HTML_CHROME_PDF_SOURCES: ReadonlySet<string> = new Set(['html', 'htm', 'xhtml']);
 
 const SHEET_WORKBOOK_TARGETS: ReadonlySet<string> = new Set(['xlsx', 'ods', 'xls']);
 const XLSX_TABULAR_SOURCES: ReadonlySet<string> = new Set([
@@ -158,15 +159,18 @@ function computeDocumentCaps({
   sourceCategory,
   targetCategory,
   operation,
+  captureEnabled = true,
 }: {
   src: string;
   tgt: string;
   sourceCategory: FormatCategory | undefined;
   targetCategory: FormatCategory | undefined;
   operation?: string;
+  captureEnabled?: boolean;
 }) {
   const canSelectPages = canSelectSourcePages(src, tgt, targetCategory);
   const canConfigureLayout = canConfigurePdfOrientation(src, tgt, sourceCategory);
+  const canSelectHtmlPdfEngine = captureEnabled && tgt === 'pdf' && HTML_CHROME_PDF_SOURCES.has(src);
   const isPdfInput = src === 'pdf' || src === 'pdfa';
   const isPdfJson = isPdfInput && tgt === 'json';
   const canConfigureOcr = ((isPdfInput || sourceCategory === 'image') && OCR_TARGETS.has(tgt)) || isPdfJson;
@@ -177,12 +181,14 @@ function computeDocumentCaps({
   const showDocument =
     canSelectPages ||
     canConfigureLayout ||
+    canSelectHtmlPdfEngine ||
     canConfigureOcr ||
     canConfigurePdfOptimize ||
     canConfigurePdfa;
   return {
     canSelectPages,
     canConfigureLayout,
+    canSelectHtmlPdfEngine,
     canConfigureOcr,
     ocrAlwaysEnabled,
     canConfigureOcrPdfOptions,
@@ -215,14 +221,19 @@ function computeDataCaps(
   return { canConfigureDelimiter, canConfigureSheetIndex, showData };
 }
 
-export function computeVisibleSections(sourceFormat: string, targetFormat: string, operation?: string) {
+export function computeVisibleSections(
+  sourceFormat: string,
+  targetFormat: string,
+  operation?: string,
+  captureEnabled = true
+) {
   const src = sourceFormat.toLowerCase();
   const tgt = targetFormat.toLowerCase();
   const sourceCategory = CLIENT_FORMAT_REGISTRY[src]?.category;
   const targetCategory = tgt ? CLIENT_FORMAT_REGISTRY[tgt]?.category : undefined;
   const showVectorize = isVectorizePair(src, tgt);
   const media = computeMediaCaps(sourceCategory, targetCategory, tgt, showVectorize);
-  const doc = computeDocumentCaps({ src, tgt, sourceCategory, targetCategory, operation });
+  const doc = computeDocumentCaps({ src, tgt, sourceCategory, targetCategory, operation, captureEnabled });
   const data = computeDataCaps(src, tgt, targetCategory);
   const passwordMode = resolvePasswordMode(src, tgt);
   const showArchive = targetCategory === 'archive' && tgt !== 'tar';
@@ -318,6 +329,12 @@ function applySanitizedDocumentOptions(
     (options.orientation === 'portrait' || options.orientation === 'landscape')
   ) {
     next.orientation = options.orientation;
+  }
+  if (
+    visible.canSelectHtmlPdfEngine &&
+    (options.engine === 'libreoffice' || options.engine === 'chrome')
+  ) {
+    next.engine = options.engine;
   }
   applySanitizedOcrOptions(next, options, visible);
   applySanitizedPdfaOptions(next, options, visible);
@@ -500,10 +517,11 @@ export function startingOptionsFor(operation: string | undefined, sourceFormat: 
 export function sanitizeOptionsForPair(
   options: ConversionOptions,
   sourceFormat: string,
-  targetFormat: string
+  targetFormat: string,
+  captureEnabled = true
 ): ConversionOptions {
   if (!targetFormat.trim()) return {};
-  const visible = computeVisibleSections(sourceFormat, targetFormat);
+  const visible = computeVisibleSections(sourceFormat, targetFormat, undefined, captureEnabled);
   const next: ConversionOptions = {};
   applySanitizedVectorizeOptions(next, options, visible);
   applySanitizedImageOptions(next, options, visible);

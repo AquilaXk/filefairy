@@ -1211,7 +1211,14 @@
           "trimVideo": "Couper la vidéo",
           "trimAudio": "Couper l'audio",
           "extractAudio": "Extraire l'audio",
-          "captureWebsite": "Capture de site web"
+          "captureWebsite": "Capture de site web",
+          "pageNumbers": "Numéroter les pages PDF",
+          "repairPdf": "Réparer un PDF",
+          "linearizePdf": "Linéariser un PDF",
+          "flattenPdf": "Aplatir un PDF",
+          "verifyPdfSignature": "Vérifier la signature PDF",
+          "cropPdf": "Recadrer un PDF",
+          "nupPdf": "PDF N-up"
         },
         "pair": "{from} vers {to}",
         "fromPackage": "{count, number} depuis votre pack",
@@ -1727,6 +1734,41 @@
         "fileInputLabel": "Sélectionner une vidéo ou un audio",
         "heading": "Sélectionnez une vidéo ou un fichier audio dont extraire le son",
         "selectFile": "Sélectionner un fichier"
+      },
+      "pageNumbersPdf": {
+        "fileInputLabel": "Sélectionner un PDF à numéroter",
+        "heading": "Sélectionnez un PDF pour ajouter des numéros de page",
+        "selectFile": "Choisir un fichier"
+      },
+      "repairPdf": {
+        "fileInputLabel": "Sélectionner un PDF endommagé à réparer",
+        "heading": "Sélectionnez un PDF endommagé à réparer",
+        "selectFile": "Choisir un fichier"
+      },
+      "linearizePdf": {
+        "fileInputLabel": "Sélectionner un PDF à linéariser",
+        "heading": "Sélectionnez un PDF pour un affichage web progressif",
+        "selectFile": "Choisir un fichier"
+      },
+      "flattenPdf": {
+        "fileInputLabel": "Sélectionner un PDF à aplatir",
+        "heading": "Sélectionnez un PDF pour aplatir formulaires et annotations",
+        "selectFile": "Choisir un fichier"
+      },
+      "verifyPdfSignature": {
+        "fileInputLabel": "Sélectionner un PDF signé à vérifier",
+        "heading": "Sélectionnez un PDF pour vérifier les signatures numériques",
+        "selectFile": "Choisir un fichier"
+      },
+      "cropPdf": {
+        "fileInputLabel": "Sélectionner un PDF à recadrer",
+        "heading": "Sélectionnez un PDF pour recadrer les pages",
+        "selectFile": "Choisir un fichier"
+      },
+      "nupPdf": {
+        "fileInputLabel": "Sélectionner un PDF pour mise en page N-up",
+        "heading": "Sélectionnez un PDF pour regrouper plusieurs pages par feuille",
+        "selectFile": "Choisir un fichier"
       }
     },
     "dropzone": {
@@ -2114,7 +2156,12 @@
         "pdfa-1b": "PDF/A-1b",
         "pdfa-2b": "PDF/A-2b",
         "pdfa-3b": "PDF/A-3b"
-      }
+      },
+      "engine": "Moteur de rendu HTML",
+      "engineDefault": "Par défaut (LibreOffice)",
+      "engineLibreoffice": "LibreOffice",
+      "engineChrome": "Chromium (hors ligne)",
+      "engineHelp": "LibreOffice est utilisé par défaut. Choisissez Chromium (hors ligne) pour une mise en page CSS moderne sans accès réseau."
     },
     "password": {
       "zipConstraint": "Les mots de passe ZIP acceptent jusqu'à 99 caractères ASCII imprimables.",
@@ -2321,7 +2368,14 @@
       "remove-exif": "Supprimer EXIF",
       "trim-video": "Couper la vidéo",
       "trim-audio": "Couper l'audio",
-      "extract-audio": "Extraire l'audio"
+      "extract-audio": "Extraire l'audio",
+      "page-numbers": "Numéroter les pages",
+      "repair-pdf": "Réparer le PDF",
+      "linearize-pdf": "Linéariser le PDF",
+      "flatten-pdf": "Aplatir le PDF",
+      "verify-pdf-signature": "Vérifier les signatures",
+      "crop-pdf": "Recadrer le PDF",
+      "nup-pdf": "Créer un PDF N-up"
     },
     "running": "Traitement en cours",
     "cancel": "Annuler",
@@ -2346,7 +2400,9 @@
       "needTrim": "Saisissez une heure de début ou de fin dans Options",
       "empty": "Certains fichiers sont vides",
       "tooMany": "Une exécution accepte au plus {max} fichiers",
-      "tooLarge": "Une exécution accepte au plus {size} au total"
+      "tooLarge": "Une exécution accepte au plus {size} au total",
+      "needCropArea": "Indiquez des marges ou des coordonnées de recadrage dans Options",
+      "needPageNumberFormat": "Indiquez un format de numérotation dans Options"
     },
     "row": {
       "moveUp": "Monter {name}",
@@ -2358,7 +2414,30 @@
       "downloadAll": "Tout télécharger",
       "files": "{count, plural, one {# fichier} other {# fichiers}}",
       "startOver": "Recommencer",
-      "downloadName": "Télécharger {name}"
+      "downloadName": "Télécharger {name}",
+      "signatureReport": {
+        "heading": "Rapport de vérification des signatures",
+        "statusNone": "Aucune signature numérique trouvée",
+        "statusValid": "Intégrité cryptographique de la signature vérifiée",
+        "statusInvalid": "Échec de vérification ou document modifié",
+        "count": "{count, plural, =0 {Aucune signature numérique trouvée dans ce PDF.} one {# signature numérique inspectée.} other {# signatures numériques inspectées.}}",
+        "integrityNote": "Vérifie uniquement la plage d'octets PDF et l'empreinte cryptographique CMS. La confiance de l'autorité de certification n'est pas évaluée.",
+        "entryTitle": "Signature #{index}",
+        "entryValid": "Empreinte valide",
+        "entryInvalid": "Échec du contrôle",
+        "signer": "Signataire",
+        "issuer": "Émetteur",
+        "validFrom": "Valide à partir du",
+        "validTo": "Valide jusqu'au",
+        "byteRange": "Contrôle ByteRange",
+        "integrity": "Intégrité de l'empreinte",
+        "wholeDocument": "Couvre tout le document",
+        "subFilter": "SubFilter",
+        "reason": "Motif",
+        "yes": "Oui",
+        "no": "Non",
+        "unknown": "Non disponible"
+      }
     },
     "options": {
       "label": "Options de {tool}",
@@ -2368,7 +2447,9 @@
         "7z": "7Z",
         "tar": "TAR",
         "tarGz": "TAR.GZ",
-        "tarBz2": "TAR.BZ2"
+        "tarBz2": "TAR.BZ2",
+        "tarZst": "TAR.ZST",
+        "tarXz": "TAR.XZ"
       },
       "split": {
         "label": "Mode de division",
@@ -2643,6 +2724,61 @@
         "passwordHint": "Saisissez le mot de passe si le PDF est protégé",
         "help": "Nécessaire uniquement si le PDF source est chiffré ou protégé contre la modification.",
         "confirmRights": "Je dispose des droits pour modifier ce document"
+      },
+      "pageNumbers": {
+        "position": "Position",
+        "posBottomCenter": "Bas centre",
+        "posBottomRight": "Bas droite",
+        "posBottomLeft": "Bas gauche",
+        "posTopCenter": "Haut centre",
+        "posTopRight": "Haut droite",
+        "posTopLeft": "Haut gauche",
+        "format": "Format de numéro",
+        "formatHint": "'{n}'/'{total}'",
+        "formatHelp": "Utilisez '{n}' pour la page courante et '{total}' pour le total. Caractères latins et ASCII uniquement.",
+        "startNumber": "Numéro de départ",
+        "fontSize": "Taille de police (pt)",
+        "margin": "Marge (pt)",
+        "color": "Couleur du texte",
+        "colorPicker": "Choisir la couleur des numéros de page",
+        "pages": "Pages",
+        "pagesHint": "Toutes les pages (ex. 1-3,5)"
+      },
+      "cropPdf": {
+        "modeLabel": "Mode de recadrage",
+        "modeMargins": "Rogner les marges",
+        "modeBox": "Zone explicite (X / Y / L / H)",
+        "top": "Marge supérieure (pt)",
+        "right": "Marge droite (pt)",
+        "bottom": "Marge inférieure (pt)",
+        "left": "Marge gauche (pt)",
+        "x": "Origine X (pt)",
+        "y": "Origine Y (pt)",
+        "width": "Largeur de zone (pt)",
+        "height": "Hauteur de zone (pt)",
+        "unitsHelp": "Les valeurs sont en points PDF (72 pt correspondent à 1 pouce).",
+        "pages": "Pages",
+        "pagesHint": "Toutes les pages (ex. 1-3,5)"
+      },
+      "nup": {
+        "pagesPerSheet": "Pages par feuille",
+        "pages2": "2 pages par feuille",
+        "pages4": "4 pages par feuille",
+        "pages6": "6 pages par feuille",
+        "pages9": "9 pages par feuille",
+        "pageSize": "Format de feuille",
+        "size": {
+          "a4": "A4",
+          "letter": "US Letter"
+        },
+        "orientation": "Orientation de feuille",
+        "orient": {
+          "auto": "Automatique",
+          "portrait": "Portrait",
+          "landscape": "Paysage"
+        },
+        "margin": "Marge de feuille (pt)",
+        "border": "Tracer une bordure autour de chaque page"
       }
     }
   },
@@ -2719,7 +2855,14 @@
     "contact": "Contact",
     "pricing": "Tarifs",
     "apiKeys": "Clés API",
-    "status": "État"
+    "status": "État",
+    "pageNumbersPdf": "Numéroter un PDF",
+    "repairPdf": "Réparer un PDF",
+    "linearizePdf": "Linéariser un PDF",
+    "flattenPdf": "Aplatir un PDF",
+    "verifyPdfSignature": "Vérifier une signature PDF",
+    "cropPdf": "Recadrer un PDF",
+    "nupPdf": "PDF N-up"
   },
   "slugPages": {
     "info": {
@@ -2932,6 +3075,34 @@
       "ocr": "reconnaissance de texte",
       "password": "mot de passe",
       "compression": "niveau de compression"
+    },
+    "pageNumbersPdf": {
+      "title": "Ajouter des numéros de page PDF",
+      "description": "Ajoutez des numéros de page personnalisables sur tout ou partie des pages d'un document PDF en ligne."
+    },
+    "repairPdf": {
+      "title": "Réparer un PDF",
+      "description": "Récupérez et réécrivez la structure de documents PDF endommagés en ligne."
+    },
+    "linearizePdf": {
+      "title": "Linéariser un PDF",
+      "description": "Réorganisez un PDF pour un affichage web progressif et une diffusion par plage d'octets en ligne."
+    },
+    "flattenPdf": {
+      "title": "Aplatir un PDF",
+      "description": "Aplatissez les champs de formulaire et annotations interactives d'un PDF en contenu statique en ligne."
+    },
+    "verifyPdfSignature": {
+      "title": "Vérifier une signature PDF",
+      "description": "Inspectez les signatures numériques intégrées dans un PDF et vérifiez la plage d'octets ainsi que l'empreinte CMS en ligne."
+    },
+    "cropPdf": {
+      "title": "Recadrer un PDF",
+      "description": "Rognez les marges ou définissez une zone personnalisée sur tout ou partie des pages d'un PDF en ligne."
+    },
+    "nupPdf": {
+      "title": "PDF N-up",
+      "description": "Disposez 2, 4, 6 ou 9 pages PDF par feuille de sortie pour des documents imprimables en ligne."
     }
   },
   "theme": {

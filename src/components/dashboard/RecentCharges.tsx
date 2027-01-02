@@ -28,6 +28,13 @@ const TOOL_CHARGE_KEYS = {
   'trim-video': 'toolNames.trimVideo',
   'trim-audio': 'toolNames.trimAudio',
   'extract-audio': 'toolNames.extractAudio',
+  'page-numbers': 'toolNames.pageNumbers',
+  'repair-pdf': 'toolNames.repairPdf',
+  'linearize-pdf': 'toolNames.linearizePdf',
+  'flatten-pdf': 'toolNames.flattenPdf',
+  'verify-pdf-signature': 'toolNames.verifyPdfSignature',
+  'crop-pdf': 'toolNames.cropPdf',
+  'nup-pdf': 'toolNames.nupPdf',
   'capture.website': 'toolNames.captureWebsite',
 } as const;
 

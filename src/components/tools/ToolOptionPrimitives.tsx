@@ -26,6 +26,12 @@ export const PDF_ACCESS_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'sign-pdf',
   'redact-pdf',
   'edit-metadata',
+  'page-numbers',
+  'repair-pdf',
+  'linearize-pdf',
+  'flatten-pdf',
+  'crop-pdf',
+  'nup-pdf',
 ]);
 
 export function parseOptionalNumberInput(raw: string): number | undefined {
