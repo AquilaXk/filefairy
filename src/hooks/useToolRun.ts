@@ -50,6 +50,13 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'trim-video',
   'trim-audio',
   'extract-audio',
+  'page-numbers',
+  'repair-pdf',
+  'linearize-pdf',
+  'flatten-pdf',
+  'verify-pdf-signature',
+  'crop-pdf',
+  'nup-pdf',
 ]);
 
 /** Whether `tool` takes a file of this name: PDFs for PDF tools, archives for extract, containers for metadata, images/videos for watermark/package/thumbnails, or anything for archive-create. */

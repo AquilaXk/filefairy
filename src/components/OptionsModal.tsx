@@ -5,6 +5,7 @@ import { useTranslations } from '#intl';
 import { X } from 'lucide-react';
 import { ConversionOptions } from '@/lib/types';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { useWebsiteCaptureEnabled } from './CaptureAvailabilityProvider';
 import {
   computeVisibleSections,
   getPasswordValidationError,
@@ -51,6 +52,7 @@ function DocumentAndSecurityGroup({ visible, options, onChange }: Readonly<Modal
           onChange={onChange}
           canSelectPages={visible.canSelectPages}
           canConfigureLayout={visible.canConfigureLayout}
+          canSelectHtmlPdfEngine={visible.canSelectHtmlPdfEngine}
           canConfigureOcr={visible.canConfigureOcr}
           ocrAlwaysEnabled={visible.ocrAlwaysEnabled}
           canConfigureOcrPdfOptions={visible.canConfigureOcrPdfOptions}
@@ -114,21 +116,22 @@ export default function OptionsModal({
 }: Readonly<OptionsModalProps>) {
   const t = useTranslations('options.modal');
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const captureEnabled = useWebsiteCaptureEnabled();
   const effectiveOperation = resolveEffectiveOperation(operation, initialOptions);
   const [options, setOptions] = useState<ConversionOptions>(() =>
-    sanitizeOptionsForPair(initialOptions, sourceFormat, targetFormat)
+    sanitizeOptionsForPair(initialOptions, sourceFormat, targetFormat, captureEnabled)
   );
 
   useModalDialog(dialogRef, true, onClose);
 
-  const visible = computeVisibleSections(sourceFormat, targetFormat, effectiveOperation);
+  const visible = computeVisibleSections(sourceFormat, targetFormat, effectiveOperation, captureEnabled);
   const targetLabel = targetFormat ? targetFormat.toUpperCase() : t('targetFallback');
   const hasInvalidPassword =
     getPasswordValidationError(sourceFormat, targetFormat, options.password) !== null;
 
   const handleApply = () => {
     if (hasInvalidPassword) return;
-    onSave(sanitizeOptionsForPair(options, sourceFormat, targetFormat));
+    onSave(sanitizeOptionsForPair(options, sourceFormat, targetFormat, captureEnabled));
     onClose();
   };
 

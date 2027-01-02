@@ -26,60 +26,43 @@ function operationOf(kind: ParsedSlug['copy']['kind']): HeroOperation | undefine
   return kind === 'merge' || kind === 'compress' || kind === 'ocr' || kind === 'pdfa' || Object.hasOwn(PAGE_TOOL_SLUGS, kind) ? (kind as HeroOperation) : undefined;
 }
 
+const TOOL_BY_KIND: Readonly<Partial<Record<ParsedSlug['copy']['kind'], WebTool>>> = {
+  merge: 'merge',
+  archiveCreate: 'archive-create',
+  archiveExtract: 'archive-extract',
+  splitPdf: 'split',
+  rotatePdf: 'rotate',
+  protectPdf: 'protect',
+  unlockPdf: 'unlock',
+  watermarkPdf: 'watermark',
+  watermarkImage: 'watermark-image',
+  watermarkVideo: 'watermark-video',
+  extractPdfPages: 'extract-pages',
+  deletePdfPages: 'delete-pages',
+  reorderPdfPages: 'reorder-pages',
+  signPdf: 'sign-pdf',
+  redactPdf: 'redact-pdf',
+  editMetadata: 'edit-metadata',
+  createThumbnail: 'create-thumbnail',
+  mediaPackage: 'media-package',
+  resizeImage: 'resize-image',
+  cropImage: 'crop-image',
+  removeExif: 'remove-exif',
+  trimVideo: 'trim-video',
+  trimAudio: 'trim-audio',
+  extractAudio: 'extract-audio',
+  pageNumbersPdf: 'page-numbers',
+  repairPdf: 'repair-pdf',
+  linearizePdf: 'linearize-pdf',
+  flattenPdf: 'flatten-pdf',
+  verifyPdfSignature: 'verify-pdf-signature',
+  cropPdf: 'crop-pdf',
+  nupPdf: 'nup-pdf',
+};
+
 /** The tool a page runs on the server in one request, with the files it takes; a page that converts file by file has none. */
 function toolOf(kind: ParsedSlug['copy']['kind']): WebTool | undefined {
-  switch (kind) {
-    case 'merge':
-      return 'merge';
-    case 'archiveCreate':
-      return 'archive-create';
-    case 'archiveExtract':
-      return 'archive-extract';
-    case 'splitPdf':
-      return 'split';
-    case 'rotatePdf':
-      return 'rotate';
-    case 'protectPdf':
-      return 'protect';
-    case 'unlockPdf':
-      return 'unlock';
-    case 'watermarkPdf':
-      return 'watermark';
-    case 'watermarkImage':
-      return 'watermark-image';
-    case 'watermarkVideo':
-      return 'watermark-video';
-    case 'extractPdfPages':
-      return 'extract-pages';
-    case 'deletePdfPages':
-      return 'delete-pages';
-    case 'reorderPdfPages':
-      return 'reorder-pages';
-    case 'signPdf':
-      return 'sign-pdf';
-    case 'redactPdf':
-      return 'redact-pdf';
-    case 'editMetadata':
-      return 'edit-metadata';
-    case 'createThumbnail':
-      return 'create-thumbnail';
-    case 'mediaPackage':
-      return 'media-package';
-    case 'resizeImage':
-      return 'resize-image';
-    case 'cropImage':
-      return 'crop-image';
-    case 'removeExif':
-      return 'remove-exif';
-    case 'trimVideo':
-      return 'trim-video';
-    case 'trimAudio':
-      return 'trim-audio';
-    case 'extractAudio':
-      return 'extract-audio';
-    default:
-      return undefined;
-  }
+  return TOOL_BY_KIND[kind];
 }
 
 /** Server-computed converter page metadata passed from the page server component to avoid redundant client scans. */

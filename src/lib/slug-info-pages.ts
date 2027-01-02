@@ -50,6 +50,13 @@ export const PAGE_TOOL_SLUGS = {
   trimVideo: 'trim-video',
   trimAudio: 'trim-audio',
   extractAudio: 'extract-audio',
+  pageNumbersPdf: 'add-pdf-page-numbers',
+  repairPdf: 'repair-pdf',
+  linearizePdf: 'linearize-pdf',
+  flattenPdf: 'flatten-pdf',
+  verifyPdfSignature: 'verify-pdf-signature',
+  cropPdf: 'crop-pdf',
+  nupPdf: 'nup-pdf',
 } as const;
 export type PageToolKind = keyof typeof PAGE_TOOL_SLUGS;
 
@@ -78,6 +85,13 @@ const PAGE_TOOL_FORMATS: Readonly<Record<PageToolKind, string>> = {
   trimVideo: 'mp4',
   trimAudio: 'mp3',
   extractAudio: 'mp4',
+  pageNumbersPdf: 'pdf',
+  repairPdf: 'pdf',
+  linearizePdf: 'pdf',
+  flattenPdf: 'pdf',
+  verifyPdfSignature: 'pdf',
+  cropPdf: 'pdf',
+  nupPdf: 'pdf',
 };
 
 export type SlugInfoType =

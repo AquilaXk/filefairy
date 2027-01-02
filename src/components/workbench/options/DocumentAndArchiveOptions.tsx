@@ -112,6 +112,7 @@ const DELIMITER_CHOICES: ReadonlyArray<{ value: string; key: 'comma' | 'semicolo
 export interface DocumentOptionsSectionProps extends SectionProps {
   canSelectPages: boolean;
   canConfigureLayout: boolean;
+  canSelectHtmlPdfEngine?: boolean;
   canConfigureOcr: boolean;
   ocrAlwaysEnabled?: boolean;
   canConfigureOcrPdfOptions?: boolean;
@@ -301,6 +302,7 @@ export function DocumentOptionsSection({
   onChange,
   canSelectPages,
   canConfigureLayout,
+  canSelectHtmlPdfEngine = false,
   canConfigureOcr,
   ocrAlwaysEnabled = false,
   canConfigureOcrPdfOptions = false,
@@ -346,6 +348,28 @@ export function DocumentOptionsSection({
               </select>
             </div>
           )}
+        </div>
+      )}
+      {canSelectHtmlPdfEngine && (
+        <div>
+          <label htmlFor="opt-doc-engine" className={LABEL_CLASS}>{t('engine')}</label>
+          <select
+            id="opt-doc-engine"
+            aria-describedby="opt-doc-engine-help"
+            value={options.engine ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...options,
+                engine: e.target.value ? (e.target.value as 'libreoffice' | 'chrome') : undefined,
+              })
+            }
+            className={SELECT_CLASS}
+          >
+            <option value="">{t('engineDefault')}</option>
+            <option value="libreoffice">{t('engineLibreoffice')}</option>
+            <option value="chrome">{t('engineChrome')}</option>
+          </select>
+          <p id="opt-doc-engine-help" className={HELP_TEXT_CLASS}>{t('engineHelp')}</p>
         </div>
       )}
       {(canConfigurePdfOptimize || canConfigurePdfa) && (

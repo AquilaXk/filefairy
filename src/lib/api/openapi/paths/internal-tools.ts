@@ -313,7 +313,7 @@ const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; descrip
     answer: { description: 'The watermarked video.', mediaTypes: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska'] },
   },
   'page-numbers': {
-    summary: 'Stamp Page Numbers onto a PDF',
+    summary: 'Stamp Page Numbers onto a PDF (Web Application)',
     operationId: 'toolPageNumbersInternal',
     description: `Stamps formatted page numbers onto selected or all pages of one PDF via pdf-lib. ${TOOL_RUN_NOTE}`,
     files: 'The one PDF to stamp page numbers onto.',
@@ -321,7 +321,7 @@ const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; descrip
     answer: { description: 'The numbered PDF.', mediaTypes: ['application/pdf'] },
   },
   'repair-pdf': {
-    summary: 'Repair a Damaged PDF',
+    summary: 'Repair a Damaged PDF (Web Application)',
     operationId: 'toolRepairPdfInternal',
     description: `Salvages and structurally rewrites a damaged PDF via sandboxed qpdf recovery, failing closed on non-PDF or unrecoverable corruption. ${TOOL_RUN_NOTE}`,
     files: 'The one damaged PDF to repair.',
@@ -329,7 +329,7 @@ const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; descrip
     answer: { description: 'The structurally repaired PDF.', mediaTypes: ['application/pdf'] },
   },
   'linearize-pdf': {
-    summary: 'Linearize a PDF for Fast Web View',
+    summary: 'Linearize a PDF for Web Streaming (Web Application)',
     operationId: 'toolLinearizePdfInternal',
     description: `Rewrites one PDF for Fast Web View byte-range streaming via sandboxed qpdf \`--linearize\`. ${TOOL_RUN_NOTE}`,
     files: 'The one PDF to linearize.',
@@ -337,7 +337,7 @@ const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; descrip
     answer: { description: 'The linearized PDF.', mediaTypes: ['application/pdf'] },
   },
   'flatten-pdf': {
-    summary: 'Flatten PDF Forms and Annotations',
+    summary: 'Flatten PDF Forms and Annotations (Web Application)',
     operationId: 'toolFlattenPdfInternal',
     description: `Flattens interactive AcroForm fields and non-link annotations into static page content while keeping hyperlinks intact. ${TOOL_RUN_NOTE}`,
     files: 'The one PDF to flatten.',
@@ -345,7 +345,7 @@ const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; descrip
     answer: { description: 'The flattened PDF.', mediaTypes: ['application/pdf'] },
   },
   'verify-pdf-signature': {
-    summary: 'Verify PDF Digital Signatures',
+    summary: 'Verify PDF Digital Signatures (Web Application)',
     operationId: 'toolVerifyPdfSignatureInternal',
     description: `Verifies detached PKCS#7 / CMS digital signatures in one PDF using ByteRange validation and sandboxed OpenSSL CMS verification, returning a structured JSON report. ${TOOL_RUN_NOTE}`,
     files: 'The one PDF whose digital signatures to verify.',
@@ -353,7 +353,7 @@ const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; descrip
     answer: { description: 'The signature verification report.', jsonSchema: VERIFY_SIGNATURE_REPORT_SCHEMA },
   },
   'crop-pdf': {
-    summary: 'Crop PDF Page Boxes',
+    summary: 'Crop PDF Page Boxes (Web Application)',
     operationId: 'toolCropPdfInternal',
     description: `Crops PDF CropBox and MediaBox dimensions using margins or an explicit coordinate box, failing closed when cropped dimensions collapse to <= 0. ${TOOL_RUN_NOTE}`,
     files: 'The one PDF to crop.',
@@ -361,7 +361,7 @@ const TOOL_DOCS: Record<ApiTool, { summary: string; operationId: string; descrip
     answer: { description: 'The cropped PDF.', mediaTypes: ['application/pdf'] },
   },
   'nup-pdf': {
-    summary: 'Impose N-Up PDF Sheets',
+    summary: 'Impose N-Up PDF Sheets (Web Application)',
     operationId: 'toolNupPdfInternal',
     description: `Imposes 2, 4, 6, or 9 source PDF pages onto each output sheet (A4 or Letter) with configurable orientation, margin, and optional cell border. ${TOOL_RUN_NOTE}`,
     files: 'The one PDF to impose.',

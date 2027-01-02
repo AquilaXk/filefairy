@@ -26,9 +26,22 @@ import {
   SignPdfSection,
   TrimMediaSection,
 } from './ToolExtraOptionSections';
+import {
+  CropPdfSection,
+  NupPdfSection,
+  PageNumbersSection,
+} from './ToolPdfExtraOptionSections';
 
 /** Each archive format and the key of its label: a key cannot hold a dot. */
-const ARCHIVE_FORMATS = [['zip', 'zip'], ['7z', '7z'], ['tar', 'tar'], ['tar.gz', 'tarGz'], ['tar.bz2', 'tarBz2']] as const;
+const ARCHIVE_FORMATS = [
+  ['zip', 'zip'],
+  ['7z', '7z'],
+  ['tar', 'tar'],
+  ['tar.gz', 'tarGz'],
+  ['tar.bz2', 'tarBz2'],
+  ['tar.zst', 'tarZst'],
+  ['tar.xz', 'tarXz'],
+] as const;
 const ROTATIONS = [90, 180, 270] as const;
 const PROTECT_PRINT_MODES = ['full', 'low', 'none'] as const;
 const PROTECT_MODIFY_MODES = ['none', 'assembly', 'form', 'annotate', 'all'] as const;
@@ -585,6 +598,9 @@ const SECTIONS: Partial<Record<WebTool, (props: Readonly<SectionProps>) => React
   'trim-video': TrimMediaSection,
   'trim-audio': TrimMediaSection,
   'extract-audio': ExtractAudioSection,
+  'page-numbers': PageNumbersSection,
+  'crop-pdf': CropPdfSection,
+  'nup-pdf': NupPdfSection,
 };
 
 interface ToolOptionsModalProps {

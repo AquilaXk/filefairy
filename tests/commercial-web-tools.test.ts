@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { assertToolInput, parseToolOptions, runWebTool, WebToolRefusal } from '../src/lib/tools/web-tools';
 import { WEB_TOOLS } from '../src/lib/tools/tool-names';
 
-describe('Commercial Web Tools (24 tools)', () => {
-  it('includes the 24 tools in WEB_TOOLS', () => {
+describe('Commercial Web Tools (31 tools)', () => {
+  it('includes the 31 tools in WEB_TOOLS', () => {
     expect(WEB_TOOLS).toEqual([
       'merge',
       'archive-create',
@@ -29,6 +29,13 @@ describe('Commercial Web Tools (24 tools)', () => {
       'trim-video',
       'trim-audio',
       'extract-audio',
+      'page-numbers',
+      'repair-pdf',
+      'linearize-pdf',
+      'flatten-pdf',
+      'verify-pdf-signature',
+      'crop-pdf',
+      'nup-pdf',
     ]);
   });
 

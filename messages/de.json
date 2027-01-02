@@ -1211,7 +1211,14 @@
           "trimVideo": "Video kürzen",
           "trimAudio": "Audio kürzen",
           "extractAudio": "Audio extrahieren",
-          "captureWebsite": "Website-Erfassung"
+          "captureWebsite": "Website-Erfassung",
+          "pageNumbers": "PDF-Seitenzahlen hinzufügen",
+          "repairPdf": "PDF reparieren",
+          "linearizePdf": "PDF linearisieren",
+          "flattenPdf": "PDF abflachen",
+          "verifyPdfSignature": "PDF-Signatur prüfen",
+          "cropPdf": "PDF zuschneiden",
+          "nupPdf": "PDF N-up"
         },
         "pair": "{from} zu {to}",
         "fromPackage": "{count, number} aus deinem Paket",
@@ -1727,6 +1734,41 @@
         "fileInputLabel": "Video- oder Audiodatei auswählen",
         "heading": "Wähle ein Video oder eine Audiodatei für die Tonextraktion",
         "selectFile": "Datei wählen"
+      },
+      "pageNumbersPdf": {
+        "fileInputLabel": "PDF für Seitenzahlen auswählen",
+        "heading": "Wähle ein PDF zum Hinzufügen von Seitenzahlen",
+        "selectFile": "Datei auswählen"
+      },
+      "repairPdf": {
+        "fileInputLabel": "Beschädigtes PDF zum Reparieren auswählen",
+        "heading": "Wähle ein beschädigtes PDF zur Reparatur",
+        "selectFile": "Datei auswählen"
+      },
+      "linearizePdf": {
+        "fileInputLabel": "PDF zum Linearisieren auswählen",
+        "heading": "Wähle ein PDF für progressive Webansicht",
+        "selectFile": "Datei auswählen"
+      },
+      "flattenPdf": {
+        "fileInputLabel": "PDF zum Abflachen auswählen",
+        "heading": "Wähle ein PDF zum Abflachen von Formularen und Anmerkungen",
+        "selectFile": "Datei auswählen"
+      },
+      "verifyPdfSignature": {
+        "fileInputLabel": "Signiertes PDF zum Prüfen auswählen",
+        "heading": "Wähle ein PDF zum Prüfen digitaler Signaturen",
+        "selectFile": "Datei auswählen"
+      },
+      "cropPdf": {
+        "fileInputLabel": "PDF zum Zuschneiden auswählen",
+        "heading": "Wähle ein PDF zum Zuschneiden von Seiten",
+        "selectFile": "Datei auswählen"
+      },
+      "nupPdf": {
+        "fileInputLabel": "PDF für N-up-Layout auswählen",
+        "heading": "Wähle ein PDF für mehrere Seiten pro Blatt",
+        "selectFile": "Datei auswählen"
       }
     },
     "dropzone": {
@@ -2114,7 +2156,12 @@
         "pdfa-1b": "PDF/A-1b",
         "pdfa-2b": "PDF/A-2b",
         "pdfa-3b": "PDF/A-3b"
-      }
+      },
+      "engine": "HTML-Rendering-Engine",
+      "engineDefault": "Standard (LibreOffice)",
+      "engineLibreoffice": "LibreOffice",
+      "engineChrome": "Chromium (offline)",
+      "engineHelp": "LibreOffice ist die Standard-Engine. Wähle Chromium (offline) für modernes CSS-Layout ohne Netzwerkzugriff."
     },
     "password": {
       "zipConstraint": "ZIP-Passwörter unterstützen bis zu 99 druckbare ASCII-Zeichen.",
@@ -2321,7 +2368,14 @@
       "remove-exif": "EXIF entfernen",
       "trim-video": "Video kürzen",
       "trim-audio": "Audio kürzen",
-      "extract-audio": "Audio extrahieren"
+      "extract-audio": "Audio extrahieren",
+      "page-numbers": "Seitenzahlen hinzufügen",
+      "repair-pdf": "PDF reparieren",
+      "linearize-pdf": "PDF linearisieren",
+      "flatten-pdf": "PDF abflachen",
+      "verify-pdf-signature": "Signaturen prüfen",
+      "crop-pdf": "PDF zuschneiden",
+      "nup-pdf": "N-up-PDF erstellen"
     },
     "running": "Wird verarbeitet",
     "cancel": "Abbrechen",
@@ -2346,7 +2400,9 @@
       "needTrim": "Gib unter Optionen eine Start- oder Endzeit ein",
       "empty": "Einige Dateien sind leer",
       "tooMany": "Ein Durchlauf nimmt bis zu {max} Dateien auf",
-      "tooLarge": "Ein Durchlauf nimmt insgesamt bis zu {size} auf"
+      "tooLarge": "Ein Durchlauf nimmt insgesamt bis zu {size} auf",
+      "needCropArea": "Gib Ränder oder Rahmenkoordinaten in den Optionen ein",
+      "needPageNumberFormat": "Gib ein Seitenzahlformat in den Optionen ein"
     },
     "row": {
       "moveUp": "{name} nach oben",
@@ -2358,7 +2414,30 @@
       "downloadAll": "Alle herunterladen",
       "files": "{count, plural, one {# Datei} other {# Dateien}}",
       "startOver": "Neu starten",
-      "downloadName": "{name} herunterladen"
+      "downloadName": "{name} herunterladen",
+      "signatureReport": {
+        "heading": "Signaturprüfbericht",
+        "statusNone": "Keine digitalen Signaturen gefunden",
+        "statusValid": "Kryptografische Signaturintegrität bestätigt",
+        "statusInvalid": "Signaturprüfung fehlgeschlagen oder Dokument verändert",
+        "count": "{count, plural, =0 {Keine digitalen Signaturen in diesem PDF gefunden.} one {# digitale Signatur geprüft.} other {# digitale Signaturen geprüft.}}",
+        "integrityNote": "Prüft nur PDF-ByteRange und kryptografische CMS-Prüfsumme. Die Vertrauenswürdigkeit der Zertifizierungsstelle wird nicht bewertet.",
+        "entryTitle": "Signatur #{index}",
+        "entryValid": "Prüfsumme gültig",
+        "entryInvalid": "Prüfung fehlgeschlagen",
+        "signer": "Unterzeichner",
+        "issuer": "Aussteller",
+        "validFrom": "Gültig ab",
+        "validTo": "Gültig bis",
+        "byteRange": "ByteRange-Prüfung",
+        "integrity": "Prüfsummen-Integrität",
+        "wholeDocument": "Deckt das gesamte Dokument ab",
+        "subFilter": "SubFilter",
+        "reason": "Grund",
+        "yes": "Ja",
+        "no": "Nein",
+        "unknown": "Nicht verfügbar"
+      }
     },
     "options": {
       "label": "Optionen für {tool}",
@@ -2368,7 +2447,9 @@
         "7z": "7Z",
         "tar": "TAR",
         "tarGz": "TAR.GZ",
-        "tarBz2": "TAR.BZ2"
+        "tarBz2": "TAR.BZ2",
+        "tarZst": "TAR.ZST",
+        "tarXz": "TAR.XZ"
       },
       "split": {
         "label": "Aufteilung",
@@ -2643,6 +2724,61 @@
         "passwordHint": "Passwort eingeben, falls das PDF gesperrt ist",
         "help": "Nur erforderlich, wenn die Eingabe-PDF verschlüsselt oder bearbeitungsgeschützt ist.",
         "confirmRights": "Ich bin berechtigt, dieses Dokument zu bearbeiten"
+      },
+      "pageNumbers": {
+        "position": "Position",
+        "posBottomCenter": "Unten mittig",
+        "posBottomRight": "Unten rechts",
+        "posBottomLeft": "Unten links",
+        "posTopCenter": "Oben mittig",
+        "posTopRight": "Oben rechts",
+        "posTopLeft": "Oben links",
+        "format": "Zahlenformat",
+        "formatHint": "'{n}'/'{total}'",
+        "formatHelp": "Nutze '{n}' für die aktuelle Seite und '{total}' für die Seitenzahl. Nur lateinische und ASCII-Zeichen.",
+        "startNumber": "Startnummer",
+        "fontSize": "Schriftgröße (pt)",
+        "margin": "Rand (pt)",
+        "color": "Textfarbe",
+        "colorPicker": "Textfarbe der Seitenzahlen wählen",
+        "pages": "Seiten",
+        "pagesHint": "Alle Seiten (z. B. 1-3,5)"
+      },
+      "cropPdf": {
+        "modeLabel": "Zuschnittmodus",
+        "modeMargins": "Ränder beschneiden",
+        "modeBox": "Expliziter Rahmen (X / Y / B / H)",
+        "top": "Oberer Rand (pt)",
+        "right": "Rechter Rand (pt)",
+        "bottom": "Unterer Rand (pt)",
+        "left": "Linker Rand (pt)",
+        "x": "Ursprung X (pt)",
+        "y": "Ursprung Y (pt)",
+        "width": "Rahmenbreite (pt)",
+        "height": "Rahmenhöhe (pt)",
+        "unitsHelp": "Werte in PDF-Punkten (72 pt entsprechen 1 Zoll).",
+        "pages": "Seiten",
+        "pagesHint": "Alle Seiten (z. B. 1-3,5)"
+      },
+      "nup": {
+        "pagesPerSheet": "Seiten pro Blatt",
+        "pages2": "2 Seiten pro Blatt",
+        "pages4": "4 Seiten pro Blatt",
+        "pages6": "6 Seiten pro Blatt",
+        "pages9": "9 Seiten pro Blatt",
+        "pageSize": "Blattgröße",
+        "size": {
+          "a4": "A4",
+          "letter": "US Letter"
+        },
+        "orientation": "Blattausrichtung",
+        "orient": {
+          "auto": "Automatisch",
+          "portrait": "Hochformat",
+          "landscape": "Querformat"
+        },
+        "margin": "Blattrand (pt)",
+        "border": "Rahmen um jede Seite zeichnen"
       }
     }
   },
@@ -2719,7 +2855,14 @@
     "contact": "Kontakt",
     "pricing": "Preise",
     "apiKeys": "API-Schlüssel",
-    "status": "Status"
+    "status": "Status",
+    "pageNumbersPdf": "PDF-Seitenzahlen",
+    "repairPdf": "PDF reparieren",
+    "linearizePdf": "PDF linearisieren",
+    "flattenPdf": "PDF abflachen",
+    "verifyPdfSignature": "PDF-Signatur prüfen",
+    "cropPdf": "PDF zuschneiden",
+    "nupPdf": "PDF N-up"
   },
   "slugPages": {
     "info": {
@@ -2932,6 +3075,34 @@
       "ocr": "Texterkennung",
       "password": "Passwort",
       "compression": "Kompressionsstufe"
+    },
+    "pageNumbersPdf": {
+      "title": "PDF-Seitenzahlen hinzufügen",
+      "description": "Stemple anpassbare Seitenzahlen online auf ausgewählte oder alle Seiten eines PDF-Dokuments."
+    },
+    "repairPdf": {
+      "title": "PDF reparieren",
+      "description": "Stelle beschädigte PDF-Dokumente online wieder her und schreibe ihre Struktur neu."
+    },
+    "linearizePdf": {
+      "title": "PDF linearisieren",
+      "description": "Ordne ein PDF online für progressive Webansicht und Byte-Range-Streaming neu an."
+    },
+    "flattenPdf": {
+      "title": "PDF abflachen",
+      "description": "Flache interaktive PDF-Formularfelder und Anmerkungen online in statischen Seiteninhalt ab."
+    },
+    "verifyPdfSignature": {
+      "title": "PDF-Signatur prüfen",
+      "description": "Untersuche eingebettete digitale PDF-Signaturen online auf ByteRange- und CMS-Prüfsummenintegrität."
+    },
+    "cropPdf": {
+      "title": "PDF zuschneiden",
+      "description": "Schneide Ränder ab oder lege einen eigenen Seitenrahmen für ausgewählte oder alle PDF-Seiten online fest."
+    },
+    "nupPdf": {
+      "title": "PDF N-up",
+      "description": "Ordne 2, 4, 6 oder 9 PDF-Seiten pro Ausgabeblatt für Handouts oder den Druck online an."
     }
   },
   "theme": {

@@ -58,18 +58,19 @@ describe('the web tool routes in the OpenAPI document', () => {
     ]);
   });
 
-  it.each(BACKEND_PDF_TOOLS)('documents backend PDF route /api/tools/%s with internal contract and headers', async (tool) => {
-    const spec = (await (await getOpenApiSpec()).json()) as { paths: Record<string, { post?: Operation }> };
-    const operation = spec.paths[`/api/tools/${tool}`]?.post;
-    expect(operation, tool).toBeDefined();
-    expect(operation?.['x-internal']).toBe(true);
-    expect(operation?.security).toContainEqual({});
-    expect(Object.keys(operation?.responses ?? {}).sort()).toEqual([
-      '200', '400', '401', '411', '413', '415', '422', '429', '499', '500', '503', '504',
+  it('documents verify-pdf-signature as returning the structured JSON verification report and keeps BACKEND_PDF_TOOLS aligned', async () => {
+    expect(BACKEND_PDF_TOOLS).toEqual([]);
+    const op = (await operations())['verify-pdf-signature'];
+    const content = op.responses['200'].content ?? {};
+    expect(Object.keys(content)).toEqual(['application/json']);
+    expect(Object.keys(content['application/json'].schema.properties ?? {}).sort()).toEqual([
+      'signatureCount',
+      'signatures',
+      'valid',
     ]);
-    const headers = operation?.responses['200']?.headers;
-    expect(headers?.['X-Processing-Time-Ms']?.schema, tool).toEqual({ type: 'integer', minimum: 0 });
-    expect(headers?.['Idempotent-Replayed']?.schema, tool).toEqual({ type: 'string', enum: ['true'] });
+    const headers = op.responses['200'].headers;
+    expect(headers?.['X-Processing-Time-Ms']?.schema).toEqual({ type: 'integer', minimum: 0 });
+    expect(headers?.['Idempotent-Replayed']?.schema).toEqual({ type: 'string', enum: ['true'] });
   });
 
   it('names the offline quota store among the answers, as /api/convert does', async () => {
@@ -79,7 +80,7 @@ describe('the web tool routes in the OpenAPI document', () => {
 
   it('names the files, the options and the answer of each tool', async () => {
     const json = JSON.stringify(await operations());
-    for (const word of ['too_few_files', 'application/zip', 'application/pdf', 'application/json', 'everyNPages', 'rotation', 'tar.gz', '1 credit', '8192 characters', 'concurrency slot']) {
+    for (const word of ['too_few_files', 'application/zip', 'application/pdf', 'application/json', 'everyNPages', 'rotation', 'tar.gz', 'unlimited', '8192 characters', 'concurrency slot']) {
       expect(json, word).toContain(word);
     }
   });

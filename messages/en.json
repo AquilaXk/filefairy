@@ -1211,7 +1211,14 @@
           "trimVideo": "Trim video",
           "trimAudio": "Trim audio",
           "extractAudio": "Extract audio",
-          "captureWebsite": "Website capture"
+          "captureWebsite": "Website capture",
+          "pageNumbers": "Add PDF page numbers",
+          "repairPdf": "Repair PDF",
+          "linearizePdf": "Linearize PDF",
+          "flattenPdf": "Flatten PDF",
+          "verifyPdfSignature": "Verify PDF signature",
+          "cropPdf": "Crop PDF",
+          "nupPdf": "N-up PDF"
         },
         "pair": "{from} to {to}",
         "fromPackage": "{count, number} from your package",
@@ -1727,6 +1734,41 @@
         "fileInputLabel": "Select a video or audio file",
         "heading": "Select a video or audio file to extract audio from",
         "selectFile": "Select File"
+      },
+      "pageNumbersPdf": {
+        "fileInputLabel": "Select a PDF to number",
+        "heading": "Select a PDF to add page numbers",
+        "selectFile": "Select File"
+      },
+      "repairPdf": {
+        "fileInputLabel": "Select a damaged PDF to repair",
+        "heading": "Select a damaged PDF to repair",
+        "selectFile": "Select File"
+      },
+      "linearizePdf": {
+        "fileInputLabel": "Select a PDF to linearize",
+        "heading": "Select a PDF to optimize for progressive web viewing",
+        "selectFile": "Select File"
+      },
+      "flattenPdf": {
+        "fileInputLabel": "Select a PDF to flatten",
+        "heading": "Select a PDF to flatten forms and annotations",
+        "selectFile": "Select File"
+      },
+      "verifyPdfSignature": {
+        "fileInputLabel": "Select a signed PDF to verify",
+        "heading": "Select a PDF to verify digital signatures",
+        "selectFile": "Select File"
+      },
+      "cropPdf": {
+        "fileInputLabel": "Select a PDF to crop",
+        "heading": "Select a PDF to crop pages",
+        "selectFile": "Select File"
+      },
+      "nupPdf": {
+        "fileInputLabel": "Select a PDF for N-up layout",
+        "heading": "Select a PDF to place multiple pages per sheet",
+        "selectFile": "Select File"
       }
     },
     "dropzone": {
@@ -2114,7 +2156,12 @@
         "pdfa-1b": "PDF/A-1b",
         "pdfa-2b": "PDF/A-2b",
         "pdfa-3b": "PDF/A-3b"
-      }
+      },
+      "engine": "HTML Rendering Engine",
+      "engineDefault": "Default (LibreOffice)",
+      "engineLibreoffice": "LibreOffice",
+      "engineChrome": "Chromium (offline)",
+      "engineHelp": "LibreOffice is used by default. Choose Chromium (offline) for modern CSS layout without network access."
     },
     "password": {
       "zipConstraint": "ZIP passwords support up to 99 printable ASCII characters.",
@@ -2321,7 +2368,14 @@
       "remove-exif": "Remove EXIF",
       "trim-video": "Trim video",
       "trim-audio": "Trim audio",
-      "extract-audio": "Extract audio"
+      "extract-audio": "Extract audio",
+      "page-numbers": "Add page numbers",
+      "repair-pdf": "Repair PDF",
+      "linearize-pdf": "Linearize PDF",
+      "flatten-pdf": "Flatten PDF",
+      "verify-pdf-signature": "Verify signatures",
+      "crop-pdf": "Crop PDF",
+      "nup-pdf": "Create N-up PDF"
     },
     "running": "Working on it",
     "cancel": "Cancel",
@@ -2346,7 +2400,9 @@
       "needTrim": "Enter a start or end time in Options",
       "empty": "Some files are empty",
       "tooMany": "A run takes up to {max} files",
-      "tooLarge": "A run takes up to {size} in total"
+      "tooLarge": "A run takes up to {size} in total",
+      "needCropArea": "Enter crop margins or box coordinates in Options",
+      "needPageNumberFormat": "Enter a page number format in Options"
     },
     "row": {
       "moveUp": "Move {name} up",
@@ -2358,7 +2414,30 @@
       "downloadAll": "Download all",
       "files": "{count, plural, one {# file} other {# files}}",
       "startOver": "Start over",
-      "downloadName": "Download {name}"
+      "downloadName": "Download {name}",
+      "signatureReport": {
+        "heading": "Signature verification report",
+        "statusNone": "No digital signatures found",
+        "statusValid": "Signature cryptographic integrity verified",
+        "statusInvalid": "Signature verification failed or document altered",
+        "count": "{count, plural, =0 {No digital signatures found in this PDF.} one {# digital signature inspected.} other {# digital signatures inspected.}}",
+        "integrityNote": "Checks PDF byte-range and CMS cryptographic digest integrity only. Certificate authority trust is not evaluated.",
+        "entryTitle": "Signature #{index}",
+        "entryValid": "Digest valid",
+        "entryInvalid": "Check failed",
+        "signer": "Signer",
+        "issuer": "Issuer",
+        "validFrom": "Valid from",
+        "validTo": "Valid to",
+        "byteRange": "Byte-range check",
+        "integrity": "Digest integrity",
+        "wholeDocument": "Covers whole document",
+        "subFilter": "SubFilter",
+        "reason": "Reason",
+        "yes": "Yes",
+        "no": "No",
+        "unknown": "Not available"
+      }
     },
     "options": {
       "label": "{tool} options",
@@ -2368,7 +2447,9 @@
         "7z": "7Z",
         "tar": "TAR",
         "tarGz": "TAR.GZ",
-        "tarBz2": "TAR.BZ2"
+        "tarBz2": "TAR.BZ2",
+        "tarZst": "TAR.ZST",
+        "tarXz": "TAR.XZ"
       },
       "split": {
         "label": "How to split",
@@ -2643,6 +2724,61 @@
         "passwordHint": "Enter password if the PDF is locked",
         "help": "Only needed when the input PDF is encrypted or restricts editing.",
         "confirmRights": "I have permission to edit this document"
+      },
+      "pageNumbers": {
+        "position": "Position",
+        "posBottomCenter": "Bottom center",
+        "posBottomRight": "Bottom right",
+        "posBottomLeft": "Bottom left",
+        "posTopCenter": "Top center",
+        "posTopRight": "Top right",
+        "posTopLeft": "Top left",
+        "format": "Number format",
+        "formatHint": "'{n}'/'{total}'",
+        "formatHelp": "Use '{n}' for the current page and '{total}' for the page count. Latin and ASCII characters only.",
+        "startNumber": "Start number",
+        "fontSize": "Font size (pt)",
+        "margin": "Margin (pt)",
+        "color": "Text color",
+        "colorPicker": "Choose page number text color",
+        "pages": "Pages",
+        "pagesHint": "All pages (e.g. 1-3,5)"
+      },
+      "cropPdf": {
+        "modeLabel": "Crop mode",
+        "modeMargins": "Trim margins",
+        "modeBox": "Explicit box (X / Y / W / H)",
+        "top": "Top margin (pt)",
+        "right": "Right margin (pt)",
+        "bottom": "Bottom margin (pt)",
+        "left": "Left margin (pt)",
+        "x": "Origin X (pt)",
+        "y": "Origin Y (pt)",
+        "width": "Box width (pt)",
+        "height": "Box height (pt)",
+        "unitsHelp": "Values are in PDF points (72 pt equals 1 inch).",
+        "pages": "Pages",
+        "pagesHint": "All pages (e.g. 1-3,5)"
+      },
+      "nup": {
+        "pagesPerSheet": "Pages per sheet",
+        "pages2": "2 pages per sheet",
+        "pages4": "4 pages per sheet",
+        "pages6": "6 pages per sheet",
+        "pages9": "9 pages per sheet",
+        "pageSize": "Output sheet size",
+        "size": {
+          "a4": "A4",
+          "letter": "US Letter"
+        },
+        "orientation": "Sheet orientation",
+        "orient": {
+          "auto": "Automatic",
+          "portrait": "Portrait",
+          "landscape": "Landscape"
+        },
+        "margin": "Sheet margin (pt)",
+        "border": "Draw border around each page"
       }
     }
   },
@@ -2719,7 +2855,14 @@
     "contact": "Contact",
     "pricing": "Pricing",
     "apiKeys": "API keys",
-    "status": "Status"
+    "status": "Status",
+    "pageNumbersPdf": "Add PDF Page Numbers",
+    "repairPdf": "Repair PDF",
+    "linearizePdf": "Linearize PDF",
+    "flattenPdf": "Flatten PDF",
+    "verifyPdfSignature": "Verify PDF Signature",
+    "cropPdf": "Crop PDF",
+    "nupPdf": "N-Up PDF"
   },
   "slugPages": {
     "info": {
@@ -2932,6 +3075,34 @@
       "ocr": "text recognition",
       "password": "password",
       "compression": "compression level"
+    },
+    "pageNumbersPdf": {
+      "title": "Add PDF Page Numbers",
+      "description": "Stamp customizable page numbers onto selected or all pages of a PDF document online."
+    },
+    "repairPdf": {
+      "title": "Repair PDF",
+      "description": "Recover and structurally rewrite damaged PDF documents online."
+    },
+    "linearizePdf": {
+      "title": "Linearize PDF",
+      "description": "Reorganize a PDF for progressive web viewing and byte-range streaming online."
+    },
+    "flattenPdf": {
+      "title": "Flatten PDF",
+      "description": "Flatten interactive PDF form fields and annotations into static page content online."
+    },
+    "verifyPdfSignature": {
+      "title": "Verify PDF Signature",
+      "description": "Inspect embedded PDF digital signatures and verify byte-range and CMS digest integrity online."
+    },
+    "cropPdf": {
+      "title": "Crop PDF",
+      "description": "Trim margins or set a custom page box on selected or all pages of a PDF online."
+    },
+    "nupPdf": {
+      "title": "N-Up PDF",
+      "description": "Arrange 2, 4, 6, or 9 PDF pages onto each output sheet for handouts or printing online."
     }
   },
   "theme": {

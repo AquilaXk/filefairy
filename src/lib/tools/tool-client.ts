@@ -15,10 +15,11 @@ export interface ToolResultFile {
   key?: string;
 }
 
-/** What a run answered: one file (a merge, an archive, the parts of a split, a rotated PDF) or the files of an unpacked archive. */
+/** What a run answered: one file, the files of an unpacked archive, or a structured JSON report. */
 export type ToolResult =
   | { kind: 'file'; file: ToolResultFile }
-  | { kind: 'entries'; entries: ToolResultFile[] };
+  | { kind: 'entries'; entries: ToolResultFile[] }
+  | { kind: 'json'; payload: Record<string, unknown> };
 
 interface ListedEntry {
   name: string;
@@ -45,9 +46,29 @@ export function toolInputProblem(files: readonly { size: number }[]): ToolInputP
   return null;
 }
 
+const PDF_RESULT_SUFFIX: Readonly<Partial<Record<WebTool, string>>> = {
+  rotate: 'rotated',
+  protect: 'protected',
+  unlock: 'unlocked',
+  watermark: 'watermarked',
+  'extract-pages': 'extracted',
+  'delete-pages': 'deleted',
+  'reorder-pages': 'reordered',
+  'sign-pdf': 'signed',
+  'redact-pdf': 'redacted',
+  'page-numbers': 'numbered',
+  'repair-pdf': 'repaired',
+  'linearize-pdf': 'linearized',
+  'flatten-pdf': 'flattened',
+  'crop-pdf': 'cropped',
+  'nup-pdf': 'nup',
+};
+
 /** The name the downloaded file of a run carries, as the server names it. */
 export function resultNameOf(tool: WebTool, firstFileName: string, options: WebToolOptions): string {
   const base = firstFileName.replace(/\.[^/.]+$/, '') || firstFileName;
+  const pdfSuffix = PDF_RESULT_SUFFIX[tool];
+  if (pdfSuffix) return `${base}-${pdfSuffix}.pdf`;
   switch (tool) {
     case 'merge':
       return 'merged.pdf';
@@ -55,37 +76,21 @@ export function resultNameOf(tool: WebTool, firstFileName: string, options: WebT
       return `archive.${options.format ?? DEFAULT_ARCHIVE_FORMAT}`;
     case 'split':
       return `${base}-split.zip`;
-    case 'rotate':
-      return `${base}-rotated.pdf`;
     case 'archive-extract':
       return base;
-    case 'protect':
-      return `${base}-protected.pdf`;
-    case 'unlock':
-      return `${base}-unlocked.pdf`;
-    case 'watermark':
-      return `${base}-watermarked.pdf`;
     case 'watermark-image':
     case 'watermark-video': {
       const ext = firstFileName.split('.').pop()?.toLowerCase() || (tool === 'watermark-image' ? 'png' : 'mp4');
       return `${base}-watermarked.${ext}`;
     }
-    case 'extract-pages':
-      return `${base}-extracted.pdf`;
-    case 'delete-pages':
-      return `${base}-deleted.pdf`;
-    case 'reorder-pages':
-      return `${base}-reordered.pdf`;
-    case 'sign-pdf':
-      return `${base}-signed.pdf`;
-    case 'redact-pdf':
-      return `${base}-redacted.pdf`;
     case 'edit-metadata':
       return firstFileName;
     case 'create-thumbnail':
       return `${base}-thumbnail.${options.thumbnail?.format ?? 'png'}`;
     case 'media-package':
       return `${base}-${options.packaging?.format ?? 'hls'}.zip`;
+    case 'verify-pdf-signature':
+      return `${base}-signature-report.json`;
     default:
       return utilityToolResultName(tool, base, firstFileName, options);
   }
@@ -129,7 +134,7 @@ function toClientToolResult(stored: StoredToolJobResult): ToolResult {
     return { kind: 'file', file: stored.file };
   }
   if (stored.kind === 'json') {
-    return { kind: 'entries', entries: [] };
+    return { kind: 'json', payload: stored.payload };
   }
   return {
     kind: 'entries',
@@ -405,12 +410,17 @@ export async function runToolRequest(
       })),
     };
   }
+  if (tool === 'verify-pdf-signature') {
+    const payload = (await res.json()) as Record<string, unknown>;
+    return { kind: 'json', payload };
+  }
   const blob = await res.blob();
   return { kind: 'file', file: { name: resultNameOf(tool, files[0].name, options), size: blob.size, url: urlOf(blob) } };
 }
 
 /** Frees the download URLs of a result. */
 export function releaseToolResult(result: ToolResult): void {
+  if (result.kind === 'json') return;
   const revokeIfBlob = (url: string) => {
     if (url.startsWith('blob:')) URL.revokeObjectURL(url);
   };

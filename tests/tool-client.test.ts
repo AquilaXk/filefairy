@@ -51,6 +51,13 @@ describe('toolInputProblem and resultNameOf', () => {
     expect(resultNameOf('extract-pages', 'book.pdf', {})).toBe('book-extracted.pdf');
     expect(resultNameOf('delete-pages', 'book.pdf', {})).toBe('book-deleted.pdf');
     expect(resultNameOf('rotate', 'noext', {})).toBe('noext-rotated.pdf');
+    expect(resultNameOf('page-numbers', 'book.pdf', {})).toBe('book-numbered.pdf');
+    expect(resultNameOf('repair-pdf', 'broken.pdf', {})).toBe('broken-repaired.pdf');
+    expect(resultNameOf('linearize-pdf', 'web.pdf', {})).toBe('web-linearized.pdf');
+    expect(resultNameOf('flatten-pdf', 'form.pdf', {})).toBe('form-flattened.pdf');
+    expect(resultNameOf('crop-pdf', 'scan.pdf', {})).toBe('scan-cropped.pdf');
+    expect(resultNameOf('nup-pdf', 'slides.pdf', {})).toBe('slides-nup.pdf');
+    expect(resultNameOf('verify-pdf-signature', 'signed.pdf', {})).toBe('signed-signature-report.json');
   });
 });
 
@@ -144,6 +151,18 @@ describe('runToolRequest direct single-request path and releaseToolResult', () =
     const wmPart = capturedForm!.get('watermarkImage');
     expect(wmPart).toBeInstanceOf(Blob);
     expect((wmPart as Blob).size).toBe(largeImageBytes.length);
+  });
+
+  it('returns kind=json for sync verify-pdf-signature responses and treats releaseToolResult as a no-op', async () => {
+    const revokeObjectURL = vi.fn();
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
+    const report = { valid: false, signatureCount: 0, signatures: [] };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(report)));
+
+    const res = await runToolRequest('verify-pdf-signature', [new File(['%PDF'], 'unsigned.pdf')], {});
+    expect(res).toEqual({ kind: 'json', payload: report });
+    releaseToolResult(res);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
   });
 });
 
@@ -563,5 +582,31 @@ describe('runToolRequest multipart direct upload, fallback, cleanup, and polling
       await vi.runAllTimersAsync();
       await check;
     }
+  });
+
+  it('preserves toolResult.kind=json when verify-pdf-signature runs through async multipart tool jobs', async () => {
+    const report = {
+      valid: true,
+      signatureCount: 1,
+      signatures: [{ byteRangeValid: true, integrityValid: true, signer: 'CN=Test', issuer: null, validFrom: null, validTo: null, subFilter: 'adbe.pkcs7.detached', coversWholeDocument: true, reason: null }],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/storage/multipart?action=initiate') {
+          return jsonResponse({ uploadId: 'up-sig-1', partSize: LARGE_SIZE });
+        }
+        if (url.includes('action=chunk')) return jsonResponse({ etag: '"e1"' });
+        if (url === '/api/storage/multipart?action=complete') return jsonResponse({ key: 'uploads/sig.pdf' });
+        if (url === '/api/tools/jobs') {
+          return jsonResponse({ toolResult: { kind: 'json', payload: report } });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      })
+    );
+
+    const res = await runToolRequest('verify-pdf-signature', [makeLargeFile('signed.pdf', LARGE_SIZE)], {});
+    expect(res).toEqual({ kind: 'json', payload: report });
   });
 });
