@@ -4,6 +4,7 @@ from enum import StrEnum
 
 class EngineId(StrEnum):
     CALIBRE = "calibre"
+    CHROME = "chrome"
     DJVULIBRE = "djvulibre"
     EASYCONVERT = "easyconvert"
     FFMPEG = "ffmpeg"

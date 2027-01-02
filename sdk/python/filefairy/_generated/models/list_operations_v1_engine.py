@@ -4,6 +4,7 @@ from enum import StrEnum
 
 class ListOperationsV1Engine(StrEnum):
     CALIBRE = "calibre"
+    CHROME = "chrome"
     DJVULIBRE = "djvulibre"
     EASYCONVERT = "easyconvert"
     FFMPEG = "ffmpeg"

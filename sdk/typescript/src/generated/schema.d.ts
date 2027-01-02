@@ -1472,7 +1472,7 @@ export interface components {
             videoBitrate?: number;
             /** @description Longest output in seconds, applied as an output-side limit (-t). Must be more than 0 and not longer than the input; a longer value answers 400. */
             duration?: number;
-            /** @description The engine that converts, one of the engines `GET /api/formats?source=..&target=..` lists for the pair (`libreoffice`, `poppler`, `ffmpeg`, `7zip`, `librsvg`, `easyconvert` for the in-process converter, and the others the pair names). Left out, the pair's default engine runs and may fall back to the in-process converter; a named engine never falls back. An engine the pair does not list answers 422 with the code `engine_not_offered` and the list in `engines`. In a graph, the check runs when the node starts. */
+            /** @description The engine that converts, one of the engines `GET /api/formats?source=..&target=..` lists for the pair (`libreoffice`, `chrome`, `poppler`, `ffmpeg`, `7zip`, `librsvg`, `easyconvert` for the in-process converter, and the others the pair names). Left out, the pair's default engine runs and may fall back to the in-process converter; a named engine never falls back. An engine the pair does not list answers 422 with the code `engine_not_offered` and the list in `engines`. In a graph, the check runs when the node starts. */
             engine?: string;
             /** @description The version of `engine` the request expects, as the formats API shows it. One version of each engine is installed; any other answers 422 with the code `engine_version_unavailable` and the installed one in `installedVersion`. Needs `engine`. */
             engineVersion?: string;
@@ -2680,7 +2680,7 @@ export interface components {
              * @description The id a request names in `options.engine`. Stable across releases.
              * @enum {string}
              */
-            id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
+            id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw" | "chrome";
             /** @description Display name of the engine. */
             name: string;
             /** @description Whether the program of the engine is installed on this deployment (the in-process converter always is). */
@@ -2705,7 +2705,7 @@ export interface components {
         };
         PairEngine: {
             /** @enum {string} */
-            id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
+            id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw" | "chrome";
             name: string;
             /** @description The default installed version of the engine. */
             version?: string;
@@ -2762,7 +2762,7 @@ export interface components {
         };
         OperationEngine: {
             /** @enum {string} */
-            id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
+            id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw" | "chrome";
             name: string;
             available: boolean;
             version?: string;
@@ -4716,7 +4716,7 @@ export interface operations {
                 /** @description Filter operations that produce this output format extension. */
                 output_format?: string;
                 /** @description Filter operations and conversion pairs that use this engine. */
-                engine?: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
+                engine?: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw" | "chrome";
                 /** @description Comma-separated optional expansions: `options_schema`, `engine_versions`. */
                 include?: string;
             };
@@ -4772,7 +4772,7 @@ export interface operations {
                 /** @description Target format extension: with `source`, one pair; alone, every source that converts to it. */
                 target?: string;
                 /** @description Keeps the pairs that list this engine. */
-                engine?: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
+                engine?: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw" | "chrome";
             };
             header?: never;
             path?: never;

@@ -235,9 +235,9 @@ class ConversionOptions:
         duration (float | Unset): Longest output in seconds, applied as an output-side limit (-t). Must be more than 0
             and not longer than the input; a longer value answers 400.
         engine (str | Unset): The engine that converts, one of the engines `GET /api/formats?source=..&target=..` lists
-            for the pair (`libreoffice`, `poppler`, `ffmpeg`, `7zip`, `librsvg`, `easyconvert` for the in-process converter,
-            and the others the pair names). Left out, the pair's default engine runs and may fall back to the in-process
-            converter; a named engine never falls back. An engine the pair does not list answers 422 with the code
+            for the pair (`libreoffice`, `chrome`, `poppler`, `ffmpeg`, `7zip`, `librsvg`, `easyconvert` for the in-process
+            converter, and the others the pair names). Left out, the pair's default engine runs and may fall back to the in-
+            process converter; a named engine never falls back. An engine the pair does not list answers 422 with the code
             `engine_not_offered` and the list in `engines`. In a graph, the check runs when the node starts.
         engine_version (str | Unset): The version of `engine` the request expects, as the formats API shows it. One
             version of each engine is installed; any other answers 422 with the code `engine_version_unavailable` and the
