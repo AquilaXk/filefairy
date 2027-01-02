@@ -78,6 +78,13 @@ export const KIND_INIT_FAILED = 6;
 
 const FLAG_HOCR = 1;
 const FLAG_ALTO = 2;
+const FLAG_METRICS = 4;
+const METRICS_MAGIC = Buffer.from('LM01', 'ascii');
+const METRICS_HEADER_BYTES = 8;
+const METRICS_RECORD_BYTES = 48;
+const METRICS_REC_HAS_BASELINE = 1;
+const METRICS_REC_HAS_ROW_ATTRS = 2;
+const MAX_METRICS_LINES = 65_536;
 const MAX_DPI = 10_000;
 const MAX_PSM = 13;
 const MAX_OEM = 3;
@@ -310,6 +317,8 @@ export interface EncodedRecognizeInput {
   oem: number;
   dpi: number;
   engineMarkup?: OcrEngineMarkupFormat;
+  /** Request compact binary line metrics (`FLAG_METRICS`) instead of full hOCR/ALTO markup. */
+  lineMetrics?: boolean;
   tessdataDir: string;
   lang: string;
   image: DecodedRawPixels;
@@ -336,6 +345,7 @@ export function encodeRecognizeFrame(id: number, req: EncodedRecognizeInput): Bu
   let flags = 0;
   if (req.engineMarkup === 'hocr') flags = FLAG_HOCR;
   else if (req.engineMarkup === 'alto') flags = FLAG_ALTO;
+  else if (req.lineMetrics) flags = FLAG_METRICS;
 
   const meta = Buffer.allocUnsafe(20);
   meta.writeUInt32BE(req.timeoutMs, 0);
@@ -468,6 +478,7 @@ interface DecodedResult {
   utf8: string;
   tsv: string;
   markup: string;
+  markupBytes: Buffer;
   err: string;
 }
 
@@ -487,10 +498,14 @@ function decodeResult(body: Buffer): DecodedResult {
   at += utf8Len;
   const tsv = body.toString('utf8', at, at + tsvLen);
   at += tsvLen;
-  const markup = body.toString('utf8', at, at + markupLen);
+  const markupBytes = body.subarray(at, at + markupLen);
+  const isBinaryMetrics =
+    markupBytes.length >= METRICS_HEADER_BYTES &&
+    markupBytes.subarray(0, 4).equals(METRICS_MAGIC);
+  const markup = isBinaryMetrics ? '' : body.toString('utf8', at, at + markupLen);
   at += markupLen;
   const err = body.toString('utf8', at, at + errLen);
-  return { kind, meanConf, utf8, tsv, markup, err };
+  return { kind, meanConf, utf8, tsv, markup, markupBytes, err };
 }
 
 interface DecodedOsdResult {
@@ -1161,10 +1176,56 @@ function parseHocrLineMetrics(hocr: string): HocrLineMetrics[] {
   return out;
 }
 
-function attachHocrLineMetrics(lineBlocks: OcrResult['lineBlocks'], hocr: string): void {
-  if (!lineBlocks || lineBlocks.length === 0 || !hocr) return;
-  const metrics = parseHocrLineMetrics(hocr);
-  if (metrics.length === 0) return;
+function hasBinaryLineMetricsMagic(buf: Buffer): boolean {
+  return buf.length >= METRICS_HEADER_BYTES && buf.subarray(0, 4).equals(METRICS_MAGIC);
+}
+
+/**
+ * Decodes the binary `LM01` line metrics payload produced by `tesseract-runner` (`FLAG_METRICS`).
+ * Mirrors `TessBaseAPI::GetHOCRText` (`hocrrenderer.cpp`) sign conventions: `RowAttributes`
+ * returns `descenders` negative (below baseline), so `descenders` is negated to match hOCR `x_descenders`.
+ */
+export function parseBinaryLineMetrics(buf: Buffer): HocrLineMetrics[] {
+  if (!hasBinaryLineMetricsMagic(buf)) return [];
+  const count = buf.readUInt32BE(4);
+  if (count > MAX_METRICS_LINES || buf.length !== METRICS_HEADER_BYTES + count * METRICS_RECORD_BYTES) {
+    return [];
+  }
+  const out: HocrLineMetrics[] = [];
+  for (let i = 0; i < count; i++) {
+    const off = METRICS_HEADER_BYTES + i * METRICS_RECORD_BYTES;
+    const left = buf.readInt32BE(off);
+    const top = buf.readInt32BE(off + 4);
+    const right = buf.readInt32BE(off + 8);
+    const bottom = buf.readInt32BE(off + 12);
+    const recFlags = buf.readUInt32BE(off + 16);
+    const entry: HocrLineMetrics = {
+      bboxKey: `${left},${top},${Math.max(1, right - left)},${Math.max(1, bottom - top)}`,
+    };
+    if ((recFlags & METRICS_REC_HAS_BASELINE) !== 0) {
+      const x0 = buf.readInt32BE(off + 20);
+      const y0 = buf.readInt32BE(off + 24);
+      const x1 = buf.readInt32BE(off + 28);
+      const y1 = buf.readInt32BE(off + 32);
+      if (x1 > x0) {
+        entry.baseline = { x0, y0, x1, y1 };
+      }
+    }
+    if ((recFlags & METRICS_REC_HAS_ROW_ATTRS) !== 0) {
+      const rowHeight = buf.readFloatBE(off + 36);
+      const rawDesc = buf.readFloatBE(off + 40);
+      const ascenders = buf.readFloatBE(off + 44);
+      if (Number.isFinite(rowHeight)) entry.rowHeight = rowHeight;
+      if (Number.isFinite(rawDesc)) entry.descenders = rawDesc < 0 ? -rawDesc : rawDesc;
+      if (Number.isFinite(ascenders)) entry.ascenders = ascenders;
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+function attachLineMetricsList(lineBlocks: OcrResult['lineBlocks'], metrics: HocrLineMetrics[]): void {
+  if (!lineBlocks || lineBlocks.length === 0 || metrics.length === 0) return;
   const byBox = new Map<string, HocrLineMetrics[]>();
   for (const m of metrics) {
     let list = byBox.get(m.bboxKey);
@@ -1192,6 +1253,11 @@ function attachHocrLineMetrics(lineBlocks: OcrResult['lineBlocks'], hocr: string
   }
 }
 
+function attachHocrLineMetrics(lineBlocks: OcrResult['lineBlocks'], hocr: string): void {
+  if (!lineBlocks || lineBlocks.length === 0 || !hocr) return;
+  attachLineMetricsList(lineBlocks, parseHocrLineMetrics(hocr));
+}
+
 async function runSingleRecognition(
   request: TesseractRunnerRecognizeRequest,
   rawPixels: DecodedRawPixels,
@@ -1205,7 +1271,7 @@ async function runSingleRecognition(
   }
   const realDir = safeRealpath(request.tessdataDir);
   const affinityKey = `${realDir}\u0000${request.tesseractLang}\u0000${engineMode}`;
-  const requestedMarkup: OcrEngineMarkupFormat = request.engineMarkup ?? 'hocr';
+  const explicitMarkup = request.engineMarkup;
 
   const frame = await getPool().runJob(
     realDir,
@@ -1218,7 +1284,8 @@ async function runSingleRecognition(
             psm,
             oem: engineMode,
             dpi: request.dpi ?? 0,
-            engineMarkup: requestedMarkup,
+            engineMarkup: explicitMarkup,
+            lineMetrics: explicitMarkup === undefined,
             tessdataDir: realDir,
             lang: request.tesseractLang,
             image: rawPixels,
@@ -1240,11 +1307,13 @@ async function runSingleRecognition(
     request.tesseractLang,
     decoded.utf8
   );
-  if (requestedMarkup === 'hocr' && decoded.markup) {
+  if (hasBinaryLineMetricsMagic(decoded.markupBytes)) {
+    attachLineMetricsList(parsed.lineBlocks, parseBinaryLineMetrics(decoded.markupBytes));
+  } else if ((explicitMarkup === 'hocr' || explicitMarkup === undefined) && decoded.markup) {
     attachHocrLineMetrics(parsed.lineBlocks, decoded.markup);
   }
-  if (request.engineMarkup) {
-    return { ...parsed, engineMarkup: { format: request.engineMarkup, content: decoded.markup } };
+  if (explicitMarkup) {
+    return { ...parsed, engineMarkup: { format: explicitMarkup, content: decoded.markup } };
   }
   return parsed;
 }

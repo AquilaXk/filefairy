@@ -55,20 +55,21 @@ export function cropLine(
   imageWidth: number,
   imageHeight: number,
   box: Omit<RotatedBox, 'score'>,
-  allowVertical: boolean = true
+  allowVertical: boolean = true,
+  channels: 1 | 3 = 3
 ): { data: Float32Array; width: number } {
   const warpBounds = { recHeight: RECOGNIZER_HEIGHT, minWidth: RECOGNIZER_MIN_WIDTH, maxWidth: RECOGNIZER_MAX_WIDTH };
   if (box.arc) {
-    const unrolled = cropLineArc(rgb, imageWidth, imageHeight, box.arc, warpBounds);
+    const unrolled = cropLineArc(rgb, imageWidth, imageHeight, box.arc, warpBounds, channels);
     if (unrolled) return unrolled;
   }
   const isVertical = allowVertical && box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO;
   if (!isVertical) {
     if (box.curve) {
-      const unbent = cropLineCurve(rgb, imageWidth, imageHeight, box.curve, warpBounds);
+      const unbent = cropLineCurve(rgb, imageWidth, imageHeight, box.curve, warpBounds, channels);
       if (unbent) return unbent;
     } else if (box.quad) {
-      const warped = cropLineQuad(rgb, imageWidth, imageHeight, box.quad, warpBounds);
+      const warped = cropLineQuad(rgb, imageWidth, imageHeight, box.quad, warpBounds, channels);
       if (warped) return warped;
     }
   }
@@ -78,7 +79,7 @@ export function cropLine(
   const data = new Float32Array(3 * plane);
   const cos = Math.cos(oriented.angle);
   const sin = Math.sin(oriented.angle);
-  const src = { rgb, imageWidth, maxX: imageWidth - 1, maxY: imageHeight - 1 };
+  const src = { rgb, imageWidth, maxX: imageWidth - 1, maxY: imageHeight - 1, channels };
   const target = { data, plane };
   const stepX = oriented.width / width;
   const stepUx = stepX * cos;

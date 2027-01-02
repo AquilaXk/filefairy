@@ -5,6 +5,7 @@ import { availableCpus } from '../workers/available-cpus';
 import { OcrEngineUnavailableError } from '../types';
 import { OCR_SMALL_CROP_MAX_HEIGHT_PX } from './ocr-config';
 import type { OcrGeometry } from './ocr-geometry';
+import { grayExceedsSpread } from './ocr-preprocess';
 import {
   classifyAndReorientSuspectLines,
   ONNX_OCR_CLS_FILE,
@@ -294,10 +295,19 @@ const DETECTOR_LUT_R = buildNormLut(DETECTOR_MEAN[0], DETECTOR_STD[0]);
 const DETECTOR_LUT_G = buildNormLut(DETECTOR_MEAN[1], DETECTOR_STD[1]);
 const DETECTOR_LUT_B = buildNormLut(DETECTOR_MEAN[2], DETECTOR_STD[2]);
 
-function normalizedPlanes(rgb: Uint8Array, count: number): Float32Array {
+function normalizedPlanes(rgb: Uint8Array, count: number, channels: 1 | 3 = 3): Float32Array {
   const out = new Float32Array(3 * count);
   const baseG = count;
   const baseB = count * 2;
+  if (channels === 1) {
+    for (let i = 0; i < count; i++) {
+      const v = rgb[i];
+      out[i] = DETECTOR_LUT_R[v];
+      out[baseG + i] = DETECTOR_LUT_G[v];
+      out[baseB + i] = DETECTOR_LUT_B[v];
+    }
+    return out;
+  }
   for (let i = 0, p = 0; i < count; i++, p += 3) {
     out[i] = DETECTOR_LUT_R[rgb[p]];
     out[baseG + i] = DETECTOR_LUT_G[rgb[p + 1]];
@@ -529,7 +539,9 @@ export async function onnxOcrAvailable(modelDir?: string): Promise<boolean> {
 export interface OnnxPageInput {
   width: number;
   height: number;
-  /** Packed RGB, `width * height * 3` bytes. */
+  /** Pixel channel count (`1` for grayscale, `3` for RGB); defaults to `3` when omitted. */
+  channels?: 1 | 3;
+  /** Packed pixels, `width * height * channels` bytes. */
   rgb: Uint8Array;
   detector: { width: number; height: number; rgb: Uint8Array };
   /** Relationship between these pixels and the upright source image (for mapping boxes back after quarterTurn or >16 MP downscale). */
@@ -624,12 +636,13 @@ async function tryWholeStripSingleLineRescue(params: {
   rgb: Uint8Array;
   width: number;
   height: number;
+  channels: 1 | 3;
   boxes: RotatedBox[];
   lines: Map<number, DecodedLine>;
   recoverLineSpaces: boolean;
   signal?: AbortSignal;
 }): Promise<{ box: RotatedBox; crop: OnnxCropStrip; line: DecodedLine } | null> {
-  const { ort, recognizer, rgb, width, height, boxes, lines, recoverLineSpaces, signal } = params;
+  const { ort, recognizer, rgb, width, height, channels, boxes, lines, recoverLineSpaces, signal } = params;
   if (height > ONNX_WHOLE_STRIP_RESCUE_MAX_HEIGHT_PX || width < height * ONNX_WHOLE_STRIP_RESCUE_MIN_ASPECT) {
     return null;
   }
@@ -651,7 +664,7 @@ async function tryWholeStripSingleLineRescue(params: {
     return null;
   }
   const wholeBox: RotatedBox = { cx: width / 2, cy: height / 2, width, height, angle: 0, score: 1 };
-  const rawCrop = cropLine(rgb, width, height, wholeBox, false);
+  const rawCrop = cropLine(rgb, width, height, wholeBox, false, channels);
   const columnInk = blankBeyondRulesAndMeasure(rawCrop.data, rawCrop.width);
   const wholeCrop: OnnxCropStrip = { data: rawCrop.data, width: rawCrop.width, columnInk };
   const wholeLines = await recognizeCropIndices({
@@ -688,6 +701,7 @@ async function runPostPassLineRescues(params: {
   rgb: Uint8Array;
   width: number;
   height: number;
+  channels: 1 | 3;
   language: string;
   reads: readonly RotatedBox[];
   allowVerticals: readonly boolean[];
@@ -695,7 +709,7 @@ async function runPostPassLineRescues(params: {
   lines: Map<number, DecodedLine>;
   signal?: AbortSignal;
 }): Promise<void> {
-  const { models, recognizerKind, wholeStripRescued, rgb, width, height, language, reads, allowVerticals, crops, lines, signal } = params;
+  const { models, recognizerKind, wholeStripRescued, rgb, width, height, channels, language, reads, allowVerticals, crops, lines, signal } = params;
   // Item #5B: clean-room Arabic embedded Western digit rescue via `rec-eng.onnx` (only runs when unconsumed ink islands exist).
   if (recognizerKind === 'arabic') {
     await rescueArabicEmbeddedDigits({
@@ -710,15 +724,17 @@ async function runPostPassLineRescues(params: {
     });
     return;
   }
-  // Policy 651: lazy-loaded Kraken PP-OCRv6 small HTR rescue for low-confidence (< 0.80) English cursive lines on neutral paper.
-  if (recognizerKind === 'eng' && !wholeStripRescued) {
+  // Policy 651 & 654: lazy-loaded Kraken PP-OCRv6 small HTR rescue for low-confidence (< 0.80) English and European Latin cursive lines on neutral paper.
+  if ((recognizerKind === 'eng' || recognizerKind === 'latin') && !wholeStripRescued) {
     await rescueCursiveLinesWithHtr({
       ort: models.ort,
       loadHtrRecognizer: () => htrRecognizerOf(models),
       rgb,
       width,
       height,
+      channels,
       language,
+      recognizerKind,
       boxes: reads,
       allowVerticals,
       lines,
@@ -733,6 +749,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   if (!modelDir) throw new OcrEngineUnavailableError('The ONNX OCR engine needs a model directory.');
   const { signal } = options;
   const { rgb, width, height } = input;
+  const channels: 1 | 3 = input.channels ?? 3;
   const recognizerKind: OnnxRecognizer = options.recognizer ?? 'kor';
   // Fail closed upfront when the requested recognizer's files are missing, before running detection.
   const recFiles = ONNX_RECOGNIZER_FILES[recognizerKind];
@@ -744,7 +761,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
 
   // Detector: the page scaled to the detector's size, then one probability map of the same size.
   const plan = input.detector;
-  const tensor = new ort.Tensor('float32', normalizedPlanes(input.detector.rgb, plan.width * plan.height), [1, 3, plan.height, plan.width]);
+  const tensor = new ort.Tensor('float32', normalizedPlanes(input.detector.rgb, plan.width * plan.height, channels), [1, 3, plan.height, plan.width]);
   signal?.throwIfAborted();
   const detection = await models.detector.run({ [models.detector.inputNames[0]]: tensor });
   const map = Object.values(detection)[0].data;
@@ -759,7 +776,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   }
   // When a full-size marked page yields zero boxes at 0.6 (e.g., faint cursive or low-contrast strokes), retry in-memory
   // on the already-computed probability map at 0.45 with zero extra ONNX inference (policy decision 649).
-  if (boxes.length === 0 && rgbExceedsSpread(input.detector.rgb, ONNX_BLANK_SPREAD_THRESHOLD)) {
+  if (boxes.length === 0 && rgbExceedsSpread(input.detector.rgb, ONNX_BLANK_SPREAD_THRESHOLD, channels)) {
     boxes = extractTextBoxes(map, plan.width, plan.height, { scoreThreshold: DB_BOX_RETRY_SCORE_THRESHOLD }).map((box) =>
       scaleBox(box, scaleX, scaleY)
     );
@@ -783,14 +800,14 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   const recoverLineSpaces = options.recoverSpaces !== false;
 
   // Clean-room pre-crop horizontal fragment merge + script-aware vertical rotation guard.
-  boxes = mergeHorizontalRowFragments(boxes, recognizerKind, width, { rgb, width, height });
+  boxes = mergeHorizontalRowFragments(boxes, recognizerKind, width, { rgb, width, height, channels });
   const medianHorizH = medianHorizontalBoxHeight(boxes);
   let allowVerticals = boxes.map((box) => shouldRotateVerticalBox(box, recognizerKind, medianHorizH));
 
   // Recognizer Pass 1: lines grouped by width with bounded padding waste.
   let reads = boxes.map((box, index) => widenLineEnds(box, allowVerticals[index]));
   let crops: OnnxCropStrip[] = reads.map((box, index) => {
-    const crop = cropLine(rgb, width, height, box, allowVerticals[index]);
+    const crop = cropLine(rgb, width, height, box, allowVerticals[index], channels);
     const columnInk = blankBeyondRulesAndMeasure(crop.data, crop.width);
     return { data: crop.data, width: crop.width, columnInk };
   });
@@ -804,6 +821,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
     rgb,
     width,
     height,
+    channels,
     boxes,
     lines,
     recoverLineSpaces,
@@ -835,6 +853,7 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
     rgb,
     width,
     height,
+    channels,
     language: options.language ?? 'eng',
     reads,
     allowVerticals,
@@ -890,7 +909,8 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   };
 }
 
-function rgbExceedsSpread(rgb: Uint8Array, threshold: number): boolean {
+function rgbExceedsSpread(rgb: Uint8Array, threshold: number, channels: 1 | 3 = 3): boolean {
+  if (channels === 1) return grayExceedsSpread(rgb, threshold);
   if (rgb.length < 3) return false;
   let minR = rgb[0];
   let maxR = rgb[0];

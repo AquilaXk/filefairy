@@ -1,5 +1,5 @@
 import zlib from 'node:zlib';
-import { PDFArray, PDFDict, PDFName, PDFPage, PDFRawStream, PDFRef } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFName, PDFNull, PDFPage, PDFRawStream, PDFRef } from 'pdf-lib';
 import { DecompressionLimitError } from '../types';
 
 /**
@@ -16,6 +16,7 @@ import { DecompressionLimitError } from '../types';
 export const MAX_PAGE_CONTENT_DECOMPRESSED_BYTES = 32 * 1024 * 1024;
 const MAX_FORM_XOBJECT_DEPTH = 8;
 const MAX_FORM_XOBJECTS_PER_PAGE = 64;
+const MAX_FILTER_CHAIN_DEPTH = 4;
 const INVISIBLE_RENDER_MODE = 3;
 const TEXT_SHOW_OPS = new Set(['Tj', 'TJ', "'", '"']);
 
@@ -215,17 +216,150 @@ export function stripInvisibleTextBlocks(bytes: Uint8Array, gs: GraphicsState = 
   return { bytes: Buffer.concat(chunks), strippedInvisibleBlocks, visibleTextBlocks };
 }
 
-function readSingleFilterName(filterObj: unknown): string | null {
-  if (filterObj instanceof PDFName) return filterObj.decodeText();
-  if (filterObj instanceof PDFArray && filterObj.size() === 1) {
-    const first = filterObj.get(0);
-    if (first instanceof PDFName) return first.decodeText();
+function hasNonEmptyDecodeParms(ctx: PDFPage['doc']['context'], stream: PDFRawStream): boolean {
+  const raw = stream.dict.get(PDFName.of('DecodeParms'));
+  if (raw === undefined) return false;
+  const resolved = raw instanceof PDFRef ? ctx.lookup(raw) : raw;
+  if (resolved === PDFNull) return false;
+  if (resolved instanceof PDFDict) return resolved.entries().length > 0;
+  if (resolved instanceof PDFArray) {
+    for (let i = 0; i < resolved.size(); i++) {
+      const entry = resolved.get(i);
+      const item = entry instanceof PDFRef ? ctx.lookup(entry) : entry;
+      if (item === PDFNull) continue;
+      if (item instanceof PDFDict && item.entries().length === 0) continue;
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+function readFilterChain(ctx: PDFPage['doc']['context'], filterObj: unknown): string[] | null {
+  const resolved = filterObj instanceof PDFRef ? ctx.lookup(filterObj) : filterObj;
+  if (resolved instanceof PDFName) return [resolved.decodeText()];
+  if (resolved instanceof PDFArray) {
+    if (resolved.size() === 0 || resolved.size() > MAX_FILTER_CHAIN_DEPTH) return null;
+    const names: string[] = [];
+    for (let i = 0; i < resolved.size(); i++) {
+      const item = resolved.get(i);
+      const entry = item instanceof PDFRef ? ctx.lookup(item) : item;
+      if (!(entry instanceof PDFName)) return null;
+      names.push(entry.decodeText());
+    }
+    return names;
   }
   return null;
 }
 
-function decodeContentStream(stream: PDFRawStream, budgetRemaining: number): Uint8Array | null {
-  if (stream.dict.get(PDFName.of('DecodeParms')) !== undefined) return null;
+function hexNibble(byte: number): number {
+  if (byte >= 0x30 && byte <= 0x39) return byte - 0x30;
+  if (byte >= 0x41 && byte <= 0x46) return byte - 0x37;
+  if (byte >= 0x61 && byte <= 0x66) return byte - 0x57;
+  return -1;
+}
+
+/** Clean-room ISO 32000-1 §7.4.2 ASCIIHexDecode with Fail-Closed output ceiling. */
+export function decodeAsciiHexStream(input: Uint8Array, maxOutputBytes: number): Uint8Array | null {
+  const out: number[] = [];
+  let hi = -1;
+  for (let i = 0; i < input.length; i++) {
+    const b = input[i];
+    if (isWhitespace(b)) continue;
+    if (b === 0x3e) break; // '>' EOD
+    const nib = hexNibble(b);
+    if (nib < 0) return null;
+    if (hi < 0) {
+      hi = nib;
+    } else {
+      if (out.length >= maxOutputBytes) {
+        throw new DecompressionLimitError('PDF ASCIIHexDecode content stream exceeds the 32 MiB decompression budget.');
+      }
+      out.push((hi << 4) | nib);
+      hi = -1;
+    }
+  }
+  if (hi >= 0) {
+    if (out.length >= maxOutputBytes) {
+      throw new DecompressionLimitError('PDF ASCIIHexDecode content stream exceeds the 32 MiB decompression budget.');
+    }
+    out.push(hi << 4);
+  }
+  return Uint8Array.from(out);
+}
+
+/** Clean-room ISO 32000-1 §7.4.3 ASCII85Decode with Fail-Closed output ceiling. */
+export function decodeAscii85Stream(input: Uint8Array, maxOutputBytes: number): Uint8Array | null {
+  const out: number[] = [];
+  let tuple = 0;
+  let count = 0;
+  for (let i = 0; i < input.length; i++) {
+    const b = input[i];
+    if (isWhitespace(b)) continue;
+    if (b === 0x7e) {
+      // '~>' EOD marker (ignore whitespace only? ISO 32000-1 requires immediate '>').
+      if (i + 1 < input.length && input[i + 1] === 0x3e) break;
+      return null;
+    }
+    if (b === 0x7a) {
+      if (count !== 0) return null;
+      if (out.length + 4 > maxOutputBytes) {
+        throw new DecompressionLimitError('PDF ASCII85Decode content stream exceeds the 32 MiB decompression budget.');
+      }
+      out.push(0, 0, 0, 0);
+      continue;
+    }
+    if (b < 0x21 || b > 0x75) return null;
+    tuple = tuple * 85 + (b - 0x21);
+    count++;
+    if (count === 5) {
+      if (tuple > 0xffff_ffff) return null;
+      if (out.length + 4 > maxOutputBytes) {
+        throw new DecompressionLimitError('PDF ASCII85Decode content stream exceeds the 32 MiB decompression budget.');
+      }
+      out.push((tuple >>> 24) & 0xff, (tuple >>> 16) & 0xff, (tuple >>> 8) & 0xff, tuple & 0xff);
+      tuple = 0;
+      count = 0;
+    }
+  }
+  if (count === 1) return null;
+  if (count > 1) {
+    for (let pad = count; pad < 5; pad++) tuple = tuple * 85 + 84;
+    if (tuple > 0xffff_ffff) return null;
+    const emit = count - 1;
+    if (out.length + emit > maxOutputBytes) {
+      throw new DecompressionLimitError('PDF ASCII85Decode content stream exceeds the 32 MiB decompression budget.');
+    }
+    for (let shift = 24, n = 0; n < emit; shift -= 8, n++) {
+      out.push((tuple >>> shift) & 0xff);
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+function applyStreamFilter(filterName: string, input: Uint8Array, maxOutputBytes: number): Uint8Array | null {
+  if (filterName === 'FlateDecode' || filterName === 'Fl') {
+    try {
+      return zlib.inflateSync(input, { maxOutputLength: maxOutputBytes });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ERR_BUFFER_TOO_LARGE') {
+        throw new DecompressionLimitError('PDF FlateDecode content stream exceeds the 32 MiB decompression budget.');
+      }
+      return null;
+    }
+  }
+  if (filterName === 'ASCII85Decode' || filterName === 'A85') {
+    return decodeAscii85Stream(input, maxOutputBytes);
+  }
+  if (filterName === 'ASCIIHexDecode' || filterName === 'AHx') {
+    return decodeAsciiHexStream(input, maxOutputBytes);
+  }
+  return null;
+}
+
+function decodeContentStream(ctx: PDFPage['doc']['context'], stream: PDFRawStream, budgetRemaining: number): Uint8Array | null {
+  if (hasNonEmptyDecodeParms(ctx, stream)) return null;
   const filterObj = stream.dict.get(PDFName.of('Filter'));
   const raw = stream.getContents();
   if (filterObj === undefined) {
@@ -234,16 +368,15 @@ function decodeContentStream(stream: PDFRawStream, budgetRemaining: number): Uin
     }
     return raw;
   }
-  if (readSingleFilterName(filterObj) !== 'FlateDecode') return null;
-  try {
-    return zlib.inflateSync(raw, { maxOutputLength: budgetRemaining });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === 'ERR_BUFFER_TOO_LARGE') {
-      throw new DecompressionLimitError('PDF FlateDecode content stream exceeds the 32 MiB decompression budget.');
-    }
-    return null;
+  const chain = readFilterChain(ctx, filterObj);
+  if (!chain) return null;
+  let current: Uint8Array = raw;
+  for (const filterName of chain) {
+    const next = applyStreamFilter(filterName, current, budgetRemaining);
+    if (next === null) return null;
+    current = next;
   }
+  return current;
 }
 
 interface BudgetState {
@@ -277,7 +410,7 @@ function collectPageStreamSlots(page: PDFPage, budget: BudgetState): StreamSlot[
   const slots: StreamSlot[] = [];
   for (const { ref, obj } of refsAndObjs) {
     if (!(obj instanceof PDFRawStream) || !(obj.dict instanceof PDFDict)) return null;
-    const decoded = decodeContentStream(obj, budget.remaining);
+    const decoded = decodeContentStream(ctx, obj, budget.remaining);
     if (decoded === null) return null;
     budget.remaining -= decoded.byteLength;
     slots.push({ ref, stream: obj, decoded });
@@ -336,7 +469,7 @@ function processFormXObjects(
     if (ref) state.visited.add(ref);
     state.count++;
 
-    const decoded = decodeContentStream(obj, state.budget.remaining);
+    const decoded = decodeContentStream(ctx, obj, state.budget.remaining);
     if (decoded !== null) {
       state.budget.remaining -= decoded.byteLength;
       // ISO 32000-1 §8.10.1: Form XObjects execute inside an isolated graphics state.
@@ -359,24 +492,43 @@ export interface PageInvisibleTextSummary {
   visibleTextBlocks: number;
 }
 
+function joinPageContentSlots(slots: readonly StreamSlot[]): Uint8Array {
+  if (slots.length === 1) return slots[0].decoded;
+  const separator = Buffer.from('\n', 'latin1');
+  const parts: Uint8Array[] = [];
+  let totalBytes = 0;
+  for (let i = 0; i < slots.length; i++) {
+    if (i > 0) {
+      parts.push(separator);
+      totalBytes += 1;
+    }
+    parts.push(slots[i].decoded);
+    totalBytes += slots[i].decoded.byteLength;
+  }
+  if (totalBytes > MAX_PAGE_CONTENT_DECOMPRESSED_BYTES) {
+    throw new DecompressionLimitError('Joined PDF content streams exceed the 32 MiB decompression budget.');
+  }
+  return Buffer.concat(parts, totalBytes);
+}
+
 function processPageInvisibleText(page: PDFPage, mutate: boolean): PageInvisibleTextSummary {
   const budget: BudgetState = { remaining: MAX_PAGE_CONTENT_DECOMPRESSED_BYTES };
   const slots = collectPageStreamSlots(page, budget);
   let totalStripped = 0;
   let totalVisible = 0;
   if (slots && slots.length > 0) {
-    const gs: GraphicsState = { tr: 0, stack: [] };
-    for (const slot of slots) {
-      const res = stripInvisibleTextBlocks(slot.decoded, gs);
-      totalStripped += res.strippedInvisibleBlocks;
-      totalVisible += res.visibleTextBlocks;
-      if (mutate && res.strippedInvisibleBlocks > 0) {
-        const updated = page.doc.context.flateStream(res.bytes);
-        if (slot.ref) {
-          page.doc.context.assign(slot.ref, updated);
-        } else {
-          page.node.set(PDFName.of('Contents'), page.doc.context.register(updated));
-        }
+    // ISO 32000-1 §7.7.3.3: a page's /Contents array is a single logical stream with implicit whitespace
+    // between entries; joining before scanning ensures BT..ET blocks spanning two streams are never missed.
+    const combined = joinPageContentSlots(slots);
+    const res = stripInvisibleTextBlocks(combined, { tr: 0, stack: [] });
+    totalStripped += res.strippedInvisibleBlocks;
+    totalVisible += res.visibleTextBlocks;
+    if (mutate && res.strippedInvisibleBlocks > 0) {
+      const updated = page.doc.context.flateStream(res.bytes);
+      if (slots.length === 1 && slots[0].ref) {
+        page.doc.context.assign(slots[0].ref, updated);
+      } else {
+        page.node.set(PDFName.of('Contents'), page.doc.context.register(updated));
       }
     }
   }

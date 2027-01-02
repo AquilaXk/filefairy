@@ -16,6 +16,7 @@ import { availableCpus, availableMemoryBytes } from '../workers/available-cpus';
 import { olderThanSource } from '../workers/compiled-worker';
 import { Semaphore } from '../workers/semaphore';
 import { prepareOnnxInput, type OnnxPrepareOptions } from './ocr-onnx-input';
+import type { OcrImageInput } from './ocr-preprocess';
 import { mapOcrResultToSource } from './ocr-geometry';
 import {
   ONNX_OCR_DETECTOR_FILE,
@@ -594,7 +595,8 @@ class OnnxHelper {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
     const id = this.nextId++;
-    const request: OnnxRunRequest = { type: 'run', id, width: input.width, height: input.height, detector: { width: input.detector.width, height: input.detector.height }, language, recognizer, recoverSpaces };
+    const channels = input.channels ?? 3;
+    const request: OnnxRunRequest = { type: 'run', id, width: input.width, height: input.height, channels, detector: { width: input.detector.width, height: input.detector.height }, language, recognizer, recoverSpaces };
     let onAbort: (() => void) | undefined;
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -892,7 +894,7 @@ export interface OnnxPageOptions extends OnnxPrepareOptions {
  * with the raw recognizer scores as confidences (calibration is the caller's). Throws OnnxOcrUnavailableError when the engine cannot be
  * used here, OnnxOcrFailedError when the helper failed on this page, and the errors of decoding an image as the other engines do.
  */
-export async function recognizePageWithOnnxHelper(imageBuffer: Buffer, options: OnnxPageOptions, pool: OnnxOcrPool = getSharedOnnxOcrPool()): Promise<OcrResult> {
+export async function recognizePageWithOnnxHelper(imageBuffer: OcrImageInput, options: OnnxPageOptions, pool: OnnxOcrPool = getSharedOnnxOcrPool()): Promise<OcrResult> {
   const unavailable = onnxOcrUnavailableReason(undefined, options.recognizer);
   if (unavailable) throw new OnnxOcrUnavailableError(unavailable.reason, unavailable.message);
   const input = await prepareOnnxInput(imageBuffer, options);

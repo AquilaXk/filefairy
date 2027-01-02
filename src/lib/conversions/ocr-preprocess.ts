@@ -35,6 +35,26 @@ export interface OcrPreprocessSteps {
   readonly grayscaleOnly?: boolean;
 }
 
+/**
+ * Already-decoded 8-bit grayscale page (for example P5 PGM pixels directly from Poppler `pdftoppm -gray`),
+ * bypassing an intermediate PNG encode and decode round-trip (policy decision 654).
+ */
+export interface RawGrayPage {
+  readonly kind: 'raw-gray';
+  readonly pixels: Buffer;
+  readonly width: number;
+  readonly height: number;
+  /** Known render resolution in DPI, when provided by the rasterizer. */
+  readonly dpi?: number;
+}
+
+/** Image accepted by the OCR preparation, OSD, and ONNX input pipelines. */
+export type OcrImageInput = Buffer | RawGrayPage;
+
+export function isRawGrayPage(input: OcrImageInput): input is RawGrayPage {
+  return !Buffer.isBuffer(input) && input.kind === 'raw-gray';
+}
+
 export const OCR_PREPROCESS_STEPS: OcrPreprocessSteps = {
   rescale: true,
   deskew: true,
@@ -148,7 +168,7 @@ export interface OcrPreprocessResult {
 }
 
 /** True when any pixel pair in an 8-bit grayscale buffer spans more than `threshold` levels; exits early on the first mark. */
-function grayExceedsSpread(data: Uint8Array, threshold: number): boolean {
+export function grayExceedsSpread(data: Uint8Array, threshold: number): boolean {
   if (data.length === 0) return false;
   let min = data[0];
   let max = min;
@@ -263,7 +283,28 @@ function fromGray(page: GrayPage): Sharp {
  * dark-background polarity normalization so light-on-dark and light-on-transparent pages reach
  * downstream binarization, skew estimation, and OSD as crisp dark ink on light paper.
  */
-export async function decodeGrayWithPolarity(source: Buffer, meta?: Metadata, maxPixels?: number): Promise<GrayPage> {
+export async function decodeGrayWithPolarity(source: OcrImageInput, meta?: Metadata, maxPixels?: number): Promise<GrayPage> {
+  if (isRawGrayPage(source)) {
+    let gray: GrayPage;
+    if (maxPixels !== undefined && source.width * source.height > maxPixels) {
+      const shrink = Math.sqrt(maxPixels / (source.width * source.height));
+      gray = await toGrayPage(
+        sharp(source.pixels, { raw: { width: source.width, height: source.height, channels: GRAY_CHANNELS } }).resize({
+          width: Math.max(1, Math.floor(source.width * shrink)),
+          height: Math.max(1, Math.floor(source.height * shrink)),
+          fit: 'fill',
+        })
+      );
+    } else {
+      gray = { data: source.pixels, width: source.width, height: source.height };
+    }
+    if (isDarkBackgroundGray(gray.data, gray.width, gray.height)) {
+      const copy = gray.data === source.pixels ? Buffer.from(gray.data) : gray.data;
+      invertGrayInPlace(copy);
+      return { data: copy, width: gray.width, height: gray.height, inverted: true };
+    }
+    return gray;
+  }
   const info = meta ?? (await sharp(source).metadata());
   const swapped = info.orientation !== undefined && info.orientation >= 5;
   const width = (swapped ? info.height : info.width) ?? 0;
@@ -292,7 +333,7 @@ export async function decodeGrayWithPolarity(source: Buffer, meta?: Metadata, ma
   return gray;
 }
 
-function decodeGray(source: Buffer, meta?: Metadata): Promise<GrayPage> {
+function decodeGray(source: OcrImageInput, meta?: Metadata): Promise<GrayPage> {
   return decodeGrayWithPolarity(source, meta);
 }
 
@@ -654,7 +695,10 @@ interface DecodedPage {
 }
 
 /** Decodes the page upright (EXIF orientation applied) and flat on white, as 8-bit gray or RGB samples. */
-async function decodeUprightPage(source: Buffer, precheckedMeta?: Metadata): Promise<DecodedPage> {
+async function decodeUprightPage(source: OcrImageInput, precheckedMeta?: Metadata): Promise<DecodedPage> {
+  if (isRawGrayPage(source)) {
+    return { data: source.pixels, width: source.width, height: source.height, channels: GRAY_CHANNELS };
+  }
   const meta = precheckedMeta ?? (await sharp(source).metadata());
   const gray = meta.space === 'b-w' || meta.space === 'grey16';
   let pipeline = sharp(source);
@@ -754,7 +798,7 @@ export interface OcrPreprocessCache {
  * thread: the enlargement and the turn of a 840 x 260 scan made the preparation 30 ms on one thread and 22 ms on two.
  */
 export function preprocessOcrImage(
-  source: Buffer,
+  source: OcrImageInput,
   steps: OcrPreprocessSteps = OCR_PREPROCESS_STEPS,
   quarterTurn: OcrQuarterTurn = 0,
   precheckedMeta?: Metadata,
@@ -937,7 +981,7 @@ interface CachedDecodedGray {
 }
 
 async function decodeGrayCached(
-  source: Buffer,
+  source: OcrImageInput,
   meta: Metadata,
   quarterTurn: OcrQuarterTurn,
   sourceIsGray: boolean,
@@ -1013,14 +1057,26 @@ async function analyzeAndTransformCached(
   return { analysis, transformed };
 }
 
+function rawGrayMetadata(source: RawGrayPage): Metadata {
+  return {
+    width: source.width,
+    height: source.height,
+    channels: GRAY_CHANNELS,
+    space: 'b-w',
+    hasAlpha: false,
+    orientation: 1,
+    ...(source.dpi !== undefined ? { density: source.dpi } : {}),
+  } as Metadata;
+}
+
 async function prepare(
-  source: Buffer,
+  source: OcrImageInput,
   steps: OcrPreprocessSteps,
   quarterTurn: OcrQuarterTurn,
   precheckedMeta?: Metadata,
   cache?: OcrPreprocessCache
 ): Promise<OcrPreprocessResult> {
-  const meta = precheckedMeta ?? (await sharp(source).metadata());
+  const meta = isRawGrayPage(source) ? rawGrayMetadata(source) : (precheckedMeta ?? (await sharp(source).metadata()));
   const sourceIsGray = meta.space === 'b-w' || meta.space === 'grey16';
   const swapped = meta.orientation !== undefined && meta.orientation >= 5;
   const width = (swapped ? meta.height : meta.width) ?? 0;
@@ -1096,7 +1152,11 @@ async function prepare(
     sourceBitonal !== true &&
     binarizableWindow === null &&
     unevenBackground >= OCR_UNEVEN_BACKGROUND_RATIO;
-  if (willFlatten && cache !== undefined && (page.data === cache.decodedGray?.data || page.data === cache.transformed?.page.data)) {
+  const sharedRawBuffer = isRawGrayPage(source) && page.data === source.pixels;
+  if (
+    willFlatten &&
+    (sharedRawBuffer || (cache !== undefined && (page.data === cache.decodedGray?.data || page.data === cache.transformed?.page.data)))
+  ) {
     page = { ...page, data: Buffer.from(page.data) };
   }
   const illuminationFlattened = willFlatten && flattenUnevenIlluminationGray(page.data, page.width, page.height);

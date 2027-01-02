@@ -510,7 +510,8 @@ export function cropLineArc(
   imageWidth: number,
   imageHeight: number,
   arc: PolarArc,
-  bounds: WarpCropBounds
+  bounds: WarpCropBounds,
+  channels: 1 | 3 = 3
 ): { data: Float32Array; width: number } | null {
   const rMidX = 0.5 * (arc.rInnerX + arc.rOuterX);
   const rMidY = 0.5 * (arc.rInnerY + arc.rOuterY);
@@ -519,7 +520,7 @@ export function cropLineArc(
   const arcLen = span * 0.5 * (rMidX + rMidY);
   if (!(arcLen > 0) || !(bandH > 0)) return null;
 
-  const { width, data, src, target } = allocateWarpStrip(rgb, imageWidth, imageHeight, arcLen / bandH, bounds);
+  const { width, data, src, target } = allocateWarpStrip(rgb, imageWidth, imageHeight, arcLen / bandH, bounds, channels);
   const thetaDelta = arc.thetaEnd - arc.thetaStart;
   const radialSpanX = arc.rOuterX - arc.rInnerX;
   const radialSpanY = arc.rOuterY - arc.rInnerY;
@@ -673,6 +674,7 @@ export interface BilinearSource {
   imageWidth: number;
   maxX: number;
   maxY: number;
+  channels?: 1 | 3;
 }
 
 export interface BilinearTarget {
@@ -710,6 +712,13 @@ export function writeBilinearPixel(
   const w11 = fx * fy * CROP_NORM_SCALE;
   const row0 = y0 * imageWidth;
   const row1 = y1 * imageWidth;
+  if (src.channels === 1) {
+    const val = rgb[row0 + x0] * w00 + rgb[row0 + x1] * w10 + rgb[row1 + x0] * w01 + rgb[row1 + x1] * w11 - 1;
+    data[dst] = val;
+    data[plane + dst] = val;
+    data[plane * 2 + dst] = val;
+    return;
+  }
   const p00 = (row0 + x0) * 3;
   const p10 = (row0 + x1) * 3;
   const p01 = (row1 + x0) * 3;
@@ -730,7 +739,8 @@ function allocateWarpStrip(
   imageWidth: number,
   imageHeight: number,
   aspectRatio: number,
-  bounds: WarpCropBounds
+  bounds: WarpCropBounds,
+  channels: 1 | 3 = 3
 ): { width: number; data: Float32Array; src: BilinearSource; target: BilinearTarget } {
   const width = Math.min(bounds.maxWidth, Math.max(bounds.minWidth, Math.ceil(bounds.recHeight * aspectRatio)));
   const plane = bounds.recHeight * width;
@@ -738,7 +748,7 @@ function allocateWarpStrip(
   return {
     width,
     data,
-    src: { rgb, imageWidth, maxX: imageWidth - 1, maxY: imageHeight - 1 },
+    src: { rgb, imageWidth, maxX: imageWidth - 1, maxY: imageHeight - 1, channels },
     target: { data, plane },
   };
 }
@@ -749,7 +759,8 @@ export function cropLineQuad(
   imageWidth: number,
   imageHeight: number,
   quad: QuadPoints,
-  bounds: WarpCropBounds
+  bounds: WarpCropBounds,
+  channels: 1 | 3 = 3
 ): { data: Float32Array; width: number } | null {
   const h = solveProjectiveHomography(quad);
   if (!h) return null;
@@ -758,7 +769,7 @@ export function cropLineQuad(
   const estH = Math.max(Math.hypot(bl[0] - tl[0], bl[1] - tl[1]), Math.hypot(br[0] - tr[0], br[1] - tr[1]));
   if (!(estW > 0) || !(estH > 0)) return null;
 
-  const { width, data, src, target } = allocateWarpStrip(rgb, imageWidth, imageHeight, estW / estH, bounds);
+  const { width, data, src, target } = allocateWarpStrip(rgb, imageWidth, imageHeight, estW / estH, bounds, channels);
   const [h0, h1, h2, h3, h4, h5, h6, h7] = h;
 
   for (let v = 0; v < bounds.recHeight; v++) {
@@ -785,7 +796,8 @@ export function cropLineCurve(
   imageWidth: number,
   imageHeight: number,
   curve: readonly CurveSlice[],
-  bounds: WarpCropBounds
+  bounds: WarpCropBounds,
+  channels: 1 | 3 = 3
 ): { data: Float32Array; width: number } | null {
   if (curve.length < 2) return null;
   let arcLen = 0;
@@ -803,7 +815,7 @@ export function cropLineCurve(
   const meanH = sumH / curve.length;
   if (!(arcLen > 0) || !(meanH > 0)) return null;
 
-  const { width, data, src, target } = allocateWarpStrip(rgb, imageWidth, imageHeight, arcLen / meanH, bounds);
+  const { width, data, src, target } = allocateWarpStrip(rgb, imageWidth, imageHeight, arcLen / meanH, bounds, channels);
   const segments = curve.length - 1;
 
   for (let u = 0; u < width; u++) {

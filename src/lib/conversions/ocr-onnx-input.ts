@@ -1,10 +1,16 @@
 import type { Metadata } from 'sharp';
 import { readConfigVar } from '../config';
 import { ConversionFailedError, OcrEngineUnavailableError } from '../types';
-import { assertEncodedImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit } from './image-input-limits';
-import { isDarkBackgroundRgb } from './ocr-config';
+import { assertEncodedImageWithinLimit, assertInputPixels, openLimitedSharp, rethrowInputPixelLimit } from './image-input-limits';
+import { isDarkBackgroundGray, isDarkBackgroundRgb } from './ocr-config';
 import { mapOcrResultToSource, type OcrGeometry } from './ocr-geometry';
-import { flattenUnevenIlluminationRgb } from './ocr-preprocess';
+import {
+  flattenUnevenIlluminationGray,
+  flattenUnevenIlluminationRgb,
+  invertGrayInPlace,
+  isRawGrayPage,
+  type OcrImageInput,
+} from './ocr-preprocess';
 import {
   ONNX_DETECTOR_MAX_SIDE,
   ONNX_DETECTOR_MIN_SIDE,
@@ -91,16 +97,154 @@ function invertRgbInPlace(rgb: Uint8Array): void {
   for (let i = 0; i < rgb.length; i++) rgb[i] = 255 - rgb[i];
 }
 
+async function buildDetectorAndFinalizeInput(params: {
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+  channels: 1 | 3;
+  sourceWidth: number;
+  sourceHeight: number;
+  quarterTurnDegrees: 0 | 90 | 180 | 270;
+  options: OnnxPrepareOptions;
+}): Promise<OnnxPageInput> {
+  const { pixels, width, height, channels, sourceWidth, sourceHeight, quarterTurnDegrees, options } = params;
+  const geometry: OcrGeometry = {
+    sourceWidth,
+    sourceHeight,
+    ...(quarterTurnDegrees !== 0 ? { quarterTurnDegrees } : {}),
+    scaledWidth: width,
+    scaledHeight: height,
+    outputWidth: width,
+    outputHeight: height,
+    rotationDegrees: 0,
+  };
+  const plan = planDetectorSize(
+    width,
+    height,
+    options.detectorMinSide ?? ONNX_DETECTOR_MIN_SIDE,
+    options.detectorMaxSide ?? ONNX_DETECTOR_MAX_SIDE
+  );
+  let pipe = openLimitedSharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.length), {
+    raw: { width, height, channels },
+  }).resize(plan.width, plan.height, { fit: 'fill' });
+  if (channels === 1) pipe = pipe.toColourspace('b-w');
+  const resized = await pipe.raw().toBuffer();
+  return {
+    width,
+    height,
+    channels,
+    rgb: pixels,
+    detector: { width: plan.width, height: plan.height, rgb: new Uint8Array(resized.buffer, resized.byteOffset, resized.length) },
+    geometry,
+  };
+}
+
+async function prepareGrayscaleOnnxInput(
+  initialGray: Uint8Array,
+  orientedWidth: number,
+  orientedHeight: number,
+  sharedSourceBuffer: boolean,
+  options: OnnxPrepareOptions
+): Promise<OnnxPageInput> {
+  const quarterTurnDegrees = options.quarterTurn ?? 0;
+  const sideways = quarterTurnDegrees === 90 || quarterTurnDegrees === 270;
+  const sourceWidth = sideways ? orientedHeight : orientedWidth;
+  const sourceHeight = sideways ? orientedWidth : orientedHeight;
+  let gray = initialGray;
+  let width = orientedWidth;
+  let height = orientedHeight;
+  let ownsBuffer = !sharedSourceBuffer;
+
+  if (isDarkBackgroundGray(gray, width, height)) {
+    if (!ownsBuffer) {
+      gray = new Uint8Array(gray);
+      ownsBuffer = true;
+    }
+    invertGrayInPlace(gray);
+  }
+  const maxPixels = options.maxPixels ?? ONNX_MAX_PAGE_PIXELS;
+  if (width * height > maxPixels) {
+    const scale = Math.sqrt(maxPixels / (width * height));
+    const reduced = await openLimitedSharp(Buffer.from(gray.buffer, gray.byteOffset, gray.length), {
+      raw: { width, height, channels: 1 },
+    })
+      .resize(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)), { fit: 'fill' })
+      .toColourspace('b-w')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    gray = new Uint8Array(reduced.data.buffer, reduced.data.byteOffset, reduced.data.length);
+    width = reduced.info.width;
+    height = reduced.info.height;
+    ownsBuffer = true;
+  }
+  if (!ownsBuffer) {
+    gray = new Uint8Array(gray);
+    ownsBuffer = true;
+  }
+  flattenUnevenIlluminationGray(gray, width, height);
+  return buildDetectorAndFinalizeInput({
+    pixels: gray,
+    width,
+    height,
+    channels: 1,
+    sourceWidth,
+    sourceHeight,
+    quarterTurnDegrees,
+    options,
+  });
+}
+
 /**
  * Decodes a page for the recognizer: EXIF turn applied, flattened with contrast-aware background, reduced when it holds
- * more than `maxPixels`, and a copy scaled into the detector's range. This is the part that reads the untrusted file,
- * so the process that runs the models never sees an encoded image.
+ * more than `maxPixels`, and a copy scaled into the detector's range. Keeps 1-channel grayscale inputs at `channels: 1`
+ * across the IPC pipe (cutting payload 3x) while preserving 3-channel RGB for colour/alpha images.
  */
-export async function prepareOnnxInput(imageBuffer: Buffer, options: OnnxPrepareOptions = {}): Promise<OnnxPageInput> {
+export async function prepareOnnxInput(imageBuffer: OcrImageInput, options: OnnxPrepareOptions = {}): Promise<OnnxPageInput> {
   try {
-    if (options.precheckedHeader === undefined) {
-      await assertEncodedImageWithinLimit(imageBuffer);
+    if (isRawGrayPage(imageBuffer)) {
+      assertInputPixels(imageBuffer.width, imageBuffer.height);
+      if (options.quarterTurn) {
+        const turned = await openLimitedSharp(imageBuffer.pixels, {
+          raw: { width: imageBuffer.width, height: imageBuffer.height, channels: 1 },
+        })
+          .rotate(options.quarterTurn)
+          .toColourspace('b-w')
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        return await prepareGrayscaleOnnxInput(
+          new Uint8Array(turned.data.buffer, turned.data.byteOffset, turned.data.length),
+          turned.info.width,
+          turned.info.height,
+          false,
+          options
+        );
+      }
+      return await prepareGrayscaleOnnxInput(
+        new Uint8Array(imageBuffer.pixels.buffer, imageBuffer.pixels.byteOffset, imageBuffer.pixels.byteLength),
+        imageBuffer.width,
+        imageBuffer.height,
+        true,
+        options
+      );
     }
+
+    const header = options.precheckedHeader ?? (await assertEncodedImageWithinLimit(imageBuffer));
+    const isOpaqueGrayscale = (header.space === 'b-w' || header.space === 'grey16') && !header.hasAlpha;
+    if (isOpaqueGrayscale) {
+      let pipeline = openLimitedSharp(imageBuffer).autoOrient();
+      if (options.quarterTurn) pipeline = pipeline.rotate(options.quarterTurn);
+      const { data, info } = await pipeline.toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
+      if (info.channels === 1) {
+        return await prepareGrayscaleOnnxInput(
+          new Uint8Array(data.buffer, data.byteOffset, data.length),
+          info.width,
+          info.height,
+          false,
+          options
+        );
+      }
+    }
+
     let pipeline = openLimitedSharp(imageBuffer).autoOrient();
     if (options.quarterTurn) pipeline = pipeline.rotate(options.quarterTurn);
     const { data, info } = await pipeline.toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
@@ -133,28 +277,16 @@ export async function prepareOnnxInput(imageBuffer: Buffer, options: OnnxPrepare
     if (!flattened.flattenedLightOnTransparent) {
       flattenUnevenIlluminationRgb(rgb, width, height);
     }
-    const geometry: OcrGeometry = {
-      sourceWidth,
-      sourceHeight,
-      ...(quarterTurnDegrees !== 0 ? { quarterTurnDegrees } : {}),
-      scaledWidth: width,
-      scaledHeight: height,
-      outputWidth: width,
-      outputHeight: height,
-      rotationDegrees: 0,
-    };
-    const plan = planDetectorSize(width, height, options.detectorMinSide ?? ONNX_DETECTOR_MIN_SIDE, options.detectorMaxSide ?? ONNX_DETECTOR_MAX_SIDE);
-    const resized = await openLimitedSharp(Buffer.from(rgb.buffer, rgb.byteOffset, rgb.length), { raw: { width, height, channels: 3 } })
-      .resize(plan.width, plan.height, { fit: 'fill' })
-      .raw()
-      .toBuffer();
-    return {
+    return await buildDetectorAndFinalizeInput({
+      pixels: rgb,
       width,
       height,
-      rgb,
-      detector: { width: plan.width, height: plan.height, rgb: new Uint8Array(resized.buffer, resized.byteOffset, resized.length) },
-      geometry,
-    };
+      channels: 3,
+      sourceWidth,
+      sourceHeight,
+      quarterTurnDegrees,
+      options,
+    });
   } catch (err) {
     rethrowInputPixelLimit(err);
     if (err instanceof OcrEngineUnavailableError || err instanceof ConversionFailedError) throw err;
@@ -166,7 +298,7 @@ export async function prepareOnnxInput(imageBuffer: Buffer, options: OnnxPrepare
  * Recognizes one page with the ONNX detector and recognizer. Boxes are mapped back to the pixels of the page as
  * displayed (EXIF turn applied), undoing any `quarterTurn` or >16 MP downscale.
  */
-export async function recognizePageOnnx(imageBuffer: Buffer, options: OnnxOcrOptions & OnnxPrepareOptions = {}): Promise<OcrResult> {
+export async function recognizePageOnnx(imageBuffer: OcrImageInput, options: OnnxOcrOptions & OnnxPrepareOptions = {}): Promise<OcrResult> {
   const modelDir = options.modelDir ?? readConfigVar(ONNX_OCR_MODEL_DIR_ENV);
   if (!modelDir) throw new OcrEngineUnavailableError('The ONNX OCR engine needs a model directory.');
   const input = await prepareOnnxInput(imageBuffer, options);

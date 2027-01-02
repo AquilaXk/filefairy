@@ -186,11 +186,12 @@ export function shouldRotateVerticalBox(
   return true;
 }
 
-/** Raw RGB image slice passed to `mergeHorizontalRowFragments` for Arabic ink-verified inter-box gap bridging. */
+/** Raw RGB or grayscale image slice passed to `mergeHorizontalRowFragments` for Arabic ink-verified inter-box gap bridging. */
 export interface FragmentMergeImage {
   rgb: Uint8Array;
   width: number;
   height: number;
+  channels?: 1 | 3;
 }
 
 const ARABIC_GAP_BRIDGE_MIN_CONTRAST = 30;
@@ -204,6 +205,7 @@ function sampleGapLuminance(
   bounds: { x0: number; y0: number; x1: number; y1: number }
 ): { low: number; high: number; paperMedian: number } {
   const { rgb, width } = image;
+  const channels = image.channels ?? 3;
   const { x0, y0, x1, y1 } = bounds;
   const total = (x1 - x0) * (y1 - y0);
   const stride = Math.max(1, Math.floor(total / 256));
@@ -214,8 +216,13 @@ function sampleGapLuminance(
   for (let y = y0; y < y1; y++) {
     const rowBase = y * width;
     for (let x = x0; x < x1; x++) {
-      const p = (rowBase + x) * 3;
-      const lum = (rgb[p] + (rgb[p + 1] << 1) + rgb[p + 2]) >>> 2;
+      let lum: number;
+      if (channels === 1) {
+        lum = rgb[rowBase + x];
+      } else {
+        const p = (rowBase + x) * 3;
+        lum = (rgb[p] + (rgb[p + 1] << 1) + rgb[p + 2]) >>> 2;
+      }
       if (lum < low) low = lum;
       if (lum > high) high = lum;
       if (idx % stride === 0) sample.push(lum);
@@ -227,7 +234,7 @@ function sampleGapLuminance(
 }
 
 /**
- * True when the raw RGB gap between two same-row Arabic boxes contains dense dark (or light-on-dark) ink
+ * True when the raw RGB or grayscale gap between two same-row Arabic boxes contains dense dark (or light-on-dark) ink
  * consistent with unboxed embedded numerals (such as `2026-12-27`), and false on empty whitespace gutters or thin rules.
  */
 function gapContainsDenseInk(
@@ -247,13 +254,19 @@ function gapContainsDenseInk(
   const isDarkBg = paperMedian < (low + high) * 0.5;
   const threshold = isDarkBg ? low + GAP_INK_LEVEL * spread : high - GAP_INK_LEVEL * spread;
   const { rgb, width } = image;
+  const channels = image.channels ?? 3;
   let inkCols = 0;
   let maxColInk = 0;
   for (let x = x0; x < x1; x++) {
     let colInk = 0;
     for (let y = y0; y < y1; y++) {
-      const p = (y * width + x) * 3;
-      const lum = (rgb[p] + (rgb[p + 1] << 1) + rgb[p + 2]) >>> 2;
+      let lum: number;
+      if (channels === 1) {
+        lum = rgb[y * width + x];
+      } else {
+        const p = (y * width + x) * 3;
+        lum = (rgb[p] + (rgb[p + 1] << 1) + rgb[p + 2]) >>> 2;
+      }
       if (isDarkBg ? lum > threshold : lum < threshold) colInk++;
     }
     if (colInk >= GAP_INK_COLUMN_PIXELS) inkCols++;

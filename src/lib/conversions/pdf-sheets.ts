@@ -7,6 +7,8 @@
  */
 import { ConversionFailedError, type ConversionOptions } from '../types';
 import { reportConversionWarning } from './conversion-warnings';
+import type { OcrResult } from './ocr-pdf-combiner';
+import { extractOcrTablesFromResult, ocrTableSheetRows } from './ocr-ruled-table';
 import type { DetectedTable, TableCell } from './pdf-layout/types';
 import type { PageSelectionOptions } from './page-range';
 import { readPdfContentForOffice, type PdfOfficeContent } from './pdf-office';
@@ -49,10 +51,11 @@ function textSheet(pageNumber: number, lines: readonly string[]): WorkbookSheet[
   return rows.length === 0 ? [] : [{ name: `Page ${pageNumber}`, rows }];
 }
 
-/** What the sheets are made of: the layout of the pages that have a text layer, and the text OCR read from the other pages by page number. */
+/** What the sheets are made of: the layout of the pages that have a text layer, and the text (plus optional full OCR results) of OCR pages by page number. */
 export interface PdfSheetInput {
   layout: Pick<ExtractedPdfDocument, 'tables' | 'pageText'> | null;
   recognized: ReadonlyMap<number, string>;
+  ocrResults?: ReadonlyMap<number, OcrResult>;
 }
 
 /** The sheets of a PDF, in page order, the pages whose text beside the tables they leave out, and the text sheets that lost a bare page number. */
@@ -64,10 +67,11 @@ export interface PdfSheets {
 }
 
 /**
- * The sheets a PDF gives: the tables of the pages with a text layer, and the text of the pages OCR read. A document with no table has a
- * text sheet for every page that has text; with a table, the text outside the tables is left out and `leftOut` says which pages lost it.
+ * The sheets a PDF gives: the tables of the pages with a text layer, and multi-column tables (falling back to a 1-column
+ * text sheet when no table is detected) of the pages OCR read. A document with no table has a text sheet for every page
+ * that has text; with a table, the text outside the tables is left out and `leftOut` says which pages lost it.
  */
-export function sheetsOfPdf({ layout, recognized }: PdfSheetInput): PdfSheets {
+export function sheetsOfPdf({ layout, recognized, ocrResults }: PdfSheetInput): PdfSheets {
   const tablesOfPage = new Map<number, DetectedTable[]>();
   for (const table of layout?.tables ?? []) {
     if (recognized.has(table.pageNumber)) continue;
@@ -80,7 +84,20 @@ export function sheetsOfPdf({ layout, recognized }: PdfSheetInput): PdfSheets {
   const withTables = tablesOfPage.size > 0;
   const sheets = pageNumbers.flatMap((pageNumber): WorkbookSheet[] => {
     const recognizedText = recognized.get(pageNumber);
-    if (recognizedText !== undefined) return textSheet(pageNumber, recognizedText.split(/\r?\n/));
+    if (recognizedText !== undefined) {
+      const ocr = ocrResults?.get(pageNumber);
+      if (ocr) {
+        const ocrTables = extractOcrTablesFromResult(ocr);
+        if (ocrTables.length > 0) {
+          return ocrTables.map((table, index): WorkbookSheet => ({
+            name: `Page ${pageNumber} Table ${index + 1}`,
+            rows: ocrTableSheetRows(table),
+            ...(table.merges.length > 0 ? { merges: table.merges } : {}),
+          }));
+        }
+      }
+      return textSheet(pageNumber, recognizedText.split(/\r?\n/));
+    }
     if (withTables) return (tablesOfPage.get(pageNumber) ?? []).map((table, index) => tableSheet(table, `Page ${pageNumber} Table ${index + 1}`));
     return textSheet(pageNumber, linesOfPage.get(pageNumber) ?? []);
   });
@@ -97,7 +114,7 @@ export function sheetsOfPdf({ layout, recognized }: PdfSheetInput): PdfSheets {
 function sheetInputOf(content: PdfOfficeContent): PdfSheetInput {
   if (content.kind === 'layout') return { layout: content.extracted, recognized: new Map() };
   const recognized = new Map(content.pages.filter((page) => content.recognizedPages.has(page.pageNumber)).map((page): [number, string] => [page.pageNumber, page.text]));
-  return { layout: content.extracted, recognized };
+  return { layout: content.extracted, recognized, ocrResults: content.ocrResults };
 }
 
 /**

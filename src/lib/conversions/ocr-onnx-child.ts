@@ -39,12 +39,14 @@ async function run(request: OnnxRunRequest, payload: Buffer): Promise<void> {
     send({ type: 'error', id: Number.isInteger(request?.id) ? request.id : 0, kind: 'failed', message: invalid });
     return;
   }
-  const pagePixels = 3 * request.width * request.height;
+  const channels = request.channels ?? 3;
+  const pagePixels = channels * request.width * request.height;
   try {
     const result = await recognizeOnnxInput(
       {
         width: request.width,
         height: request.height,
+        channels,
         rgb: payload.subarray(0, pagePixels),
         detector: { width: request.detector.width, height: request.detector.height, rgb: payload.subarray(pagePixels) },
       },

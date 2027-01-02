@@ -6,7 +6,7 @@ import type { OcrQuarterTurn } from './ocr-geometry';
 import { encodePbm, encodePgm } from './pnm';
 import { getSharedOcrWorkerPool } from './ocr-worker-pool';
 import { runOsdWithCli } from './ocr-cli';
-import { decodeGrayWithPolarity } from './ocr-preprocess';
+import { decodeGrayWithPolarity, type OcrImageInput } from './ocr-preprocess';
 import { sauvolaBinarize } from './ocr-sauvola';
 import {
   isTesseractRunnerAvailable,
@@ -184,7 +184,7 @@ interface GrayPixels {
  * scaled down once when it is very large. Handles dark-mode and light-on-transparent pages so
  * rotated dark-mode pages do not return `too-little-text`.
  */
-async function decodeForDetection(source: Buffer): Promise<GrayPixels> {
+async function decodeForDetection(source: OcrImageInput): Promise<GrayPixels> {
   const decoded = await decodeGrayWithPolarity(source, undefined, OSD_MAX_DECODE_PIXELS);
   return { data: decoded.data, width: decoded.width, height: decoded.height };
 }
@@ -203,7 +203,7 @@ interface ExtractedOsdWindow {
   inkRatio: number;
 }
 
-async function extractDensestTextWindow(source: Buffer): Promise<ExtractedOsdWindow | null> {
+async function extractDensestTextWindow(source: OcrImageInput): Promise<ExtractedOsdWindow | null> {
   const page = await decodeForDetection(source);
   const cell = OSD_GRID_CELL_PX;
   const gridWidth = Math.ceil(page.width / cell);
@@ -280,7 +280,7 @@ async function extractDensestTextWindow(source: Buffer): Promise<ExtractedOsdWin
  * the densest window is nearly blank. Ink is the darkness below the paper level, summed over cells
  * of OSD_GRID_CELL_PX; the window is OSD_WINDOW_PX square (smaller at the page edge) at full resolution.
  */
-export async function densestTextWindow(source: Buffer): Promise<{ pgm: Buffer; inkRatio: number } | null> {
+export async function densestTextWindow(source: OcrImageInput): Promise<{ pgm: Buffer; inkRatio: number } | null> {
   const extracted = await extractDensestTextWindow(source);
   if (extracted === null) return null;
   return { pgm: encodePgm(extracted.data, extracted.width, extracted.height), inkRatio: extracted.inkRatio };
@@ -342,7 +342,7 @@ async function readWithWasm(pgm: Buffer, engines: OsdEngines, signal?: AbortSign
  * when that fails (the same order recognition uses). Returns null when the page holds too little
  * text, and throws OcrEngineUnavailableError (503) when neither engine could read it.
  */
-export async function readOrientation(source: Buffer, engines: OsdEngines, signal?: AbortSignal): Promise<OsdReading | null> {
+export async function readOrientation(source: OcrImageInput, engines: OsdEngines, signal?: AbortSignal): Promise<OsdReading | null> {
   signal?.throwIfAborted();
   const window = await extractDensestTextWindow(source);
   signal?.throwIfAborted();

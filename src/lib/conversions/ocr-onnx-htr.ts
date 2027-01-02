@@ -79,7 +79,19 @@ const ENGLISH_EXTRA_TYPOGRAPHIC_CHARS = new Set([
   '\u20ac', // €
 ]);
 
-const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
+/** Common European Latin typographic punctuation & currency symbols permitted alongside ASCII + Latin Extended. */
+const EUROPEAN_EXTRA_PUNCTUATION_CHARS = new Set([
+  ...ENGLISH_EXTRA_TYPOGRAPHIC_CHARS,
+  '\u00a1', // ¡
+  '\u00a7', // §
+  '\u00ab', // «
+  '\u00bb', // »
+  '\u00bf', // ¿
+  '\u201e', // „
+  '\u2116', // №
+]);
+
+const ALNUM_CHAR_RE = /[\p{L}\p{N}]/u;
 const ENGLISH_LANGUAGE_RE = /(?:^|\+)(?:eng|en)(?:\+|$)/i;
 
 export interface HtrCodec {
@@ -91,6 +103,10 @@ export interface HtrCodec {
   latinMask: Uint8Array;
   /** Compact precomputed list of class IDs where `latinMask[c] === 1` for fast CTC decoding. */
   latinAllowedClasses: Int32Array;
+  /** Length `classes`; `1` for blank + ASCII + Latin-1 Supplement / Latin Extended-A/B (`U+00C0..U+024F`) + European punctuation. */
+  latinExtendedMask: Uint8Array;
+  /** Compact precomputed list of class IDs where `latinExtendedMask[c] === 1` for European Latin HTR decoding. */
+  latinExtendedAllowedClasses: Int32Array;
 }
 
 export interface LoadedHtrRecognizer {
@@ -110,17 +126,44 @@ export function isAllowedEnglishHtrChar(ch: string): boolean {
 }
 
 /**
+ * Returns true when `ch` is an allowed European Latin printable character (`U+0020..U+007E`, `U+00C0..U+024F`,
+ * or common European typographic punctuation) for Kraken HTR European Latin (`fra`, `deu`, `spa`, `ita`, `por`, etc.)
+ * CTC class masking. Excludes Hebrew, Arabic, Cyrillic, Greek, and CJK classes.
+ */
+export function isAllowedLatinExtendedHtrChar(ch: string): boolean {
+  if (ch.length !== 1) return false;
+  const code = ch.charCodeAt(0);
+  if ((code >= 0x20 && code <= 0x7e) || (code >= 0x00c0 && code <= 0x024f)) return true;
+  return EUROPEAN_EXTRA_PUNCTUATION_CHARS.has(ch);
+}
+
+function buildHtrClassMask(
+  idToChar: readonly string[],
+  blankIndex: number,
+  allowChar: (ch: string) => boolean
+): Uint8Array {
+  const mask = new Uint8Array(idToChar.length);
+  if (blankIndex >= 0 && blankIndex < mask.length) mask[blankIndex] = 1;
+  for (let i = 0; i < idToChar.length; i++) {
+    if (i !== blankIndex && allowChar(idToChar[i])) mask[i] = 1;
+  }
+  return mask;
+}
+
+/**
  * Builds a `Uint8Array` allowed-class mask of length `classes` keeping ONLY the CTC blank token and printable
  * ASCII / common English punctuation classes from `idToChar`.
  */
 export function buildLatinHtrClassMask(idToChar: readonly string[], blankIndex: number): Uint8Array {
-  const mask = new Uint8Array(idToChar.length);
-  if (blankIndex >= 0 && blankIndex < mask.length) mask[blankIndex] = 1;
-  for (let i = 0; i < idToChar.length; i++) {
-    if (i === blankIndex) continue;
-    if (isAllowedEnglishHtrChar(idToChar[i])) mask[i] = 1;
-  }
-  return mask;
+  return buildHtrClassMask(idToChar, blankIndex, isAllowedEnglishHtrChar);
+}
+
+/**
+ * Builds a `Uint8Array` allowed-class mask of length `classes` keeping the CTC blank token, printable ASCII,
+ * Latin Extended (`U+00C0..U+024F`), and common European punctuation classes from `idToChar`.
+ */
+export function buildLatinExtendedHtrClassMask(idToChar: readonly string[], blankIndex: number): Uint8Array {
+  return buildHtrClassMask(idToChar, blankIndex, isAllowedLatinExtendedHtrChar);
 }
 
 function collectAllowedClasses(mask: Uint8Array): Int32Array {
@@ -172,7 +215,9 @@ export function parseHtrCodecJson(raw: string): HtrCodec | null {
   }
   const latinMask = buildLatinHtrClassMask(idToChar, blankIndex);
   const latinAllowedClasses = collectAllowedClasses(latinMask);
-  return { blankIndex, classes, idToChar, latinMask, latinAllowedClasses };
+  const latinExtendedMask = buildLatinExtendedHtrClassMask(idToChar, blankIndex);
+  const latinExtendedAllowedClasses = collectAllowedClasses(latinExtendedMask);
+  return { blankIndex, classes, idToChar, latinMask, latinAllowedClasses, latinExtendedMask, latinExtendedAllowedClasses };
 }
 
 /** Loads `dict-htr.json` from disk with strict byte cap; returns `null` if unreadable or malformed. */
@@ -190,27 +235,36 @@ export function loadHtrCodecFile(filePath: string): HtrCodec | null {
  * Neutral light-paper page guard: returns true only for bright, low-chroma document/letter/notebook paper pages,
  * rejecting dark-mode screens and colorful outdoor scene signs (`curved_en_img623.jpg`, `perspective_en_img10.jpg`).
  */
-export function isNeutralLightPaperPage(rgb: Uint8Array, width: number, height: number): boolean {
+export function isNeutralLightPaperPage(rgb: Uint8Array, width: number, height: number, channels: 1 | 3 = 3): boolean {
   const pixelCount = width * height;
-  if (pixelCount <= 0 || rgb.length < pixelCount * 3) return false;
+  if (pixelCount <= 0 || rgb.length < pixelCount * channels) return false;
   const stride = Math.max(1, Math.floor(pixelCount / PAPER_SAMPLE_BUDGET));
   const lums: number[] = [];
   let sampled = 0;
   let brightNeutral = 0;
   let vivid = 0;
-  for (let i = 0; i < pixelCount; i += stride) {
-    const p = i * 3;
-    const r = rgb[p];
-    const g = rgb[p + 1];
-    const b = rgb[p + 2];
-    const lum = (r + (g << 1) + b) >>> 2;
-    const maxC = Math.max(r, g, b);
-    const minC = Math.min(r, g, b);
-    const chroma = maxC - minC;
-    lums.push(lum);
-    if (lum >= PAPER_BRIGHT_LUMINANCE && chroma <= PAPER_NEUTRAL_MAX_CHROMA) brightNeutral++;
-    if (chroma > PAPER_VIVID_CHROMA) vivid++;
-    sampled++;
+  if (channels === 1) {
+    for (let i = 0; i < pixelCount; i += stride) {
+      const lum = rgb[i];
+      lums.push(lum);
+      if (lum >= PAPER_BRIGHT_LUMINANCE) brightNeutral++;
+      sampled++;
+    }
+  } else {
+    for (let i = 0; i < pixelCount; i += stride) {
+      const p = i * 3;
+      const r = rgb[p];
+      const g = rgb[p + 1];
+      const b = rgb[p + 2];
+      const lum = (r + (g << 1) + b) >>> 2;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const chroma = maxC - minC;
+      lums.push(lum);
+      if (lum >= PAPER_BRIGHT_LUMINANCE && chroma <= PAPER_NEUTRAL_MAX_CHROMA) brightNeutral++;
+      if (chroma > PAPER_VIVID_CHROMA) vivid++;
+      sampled++;
+    }
   }
   if (sampled === 0) return false;
   lums.sort((a, b) => a - b);
@@ -271,7 +325,8 @@ export function cropLineForHtr(
   rgb: Uint8Array,
   imageWidth: number,
   imageHeight: number,
-  box: Omit<RotatedBox, 'score'>
+  box: Omit<RotatedBox, 'score'>,
+  channels: 1 | 3 = 3
 ): HtrCropInput {
   const contentWidth = Math.min(
     HTR_MAX_CONTENT_WIDTH,
@@ -320,22 +375,32 @@ export function cropLineForHtr(
       const w01 = (1 - fx) * fy;
       const w11 = fx * fy;
 
-      const i00 = (y0 * imageWidth + x0) * 3;
-      const i10 = (y0 * imageWidth + x1) * 3;
-      const i01 = (y1 * imageWidth + x0) * 3;
-      const i11 = (y1 * imageWidth + x1) * 3;
-
-      const r = (rgb[i00] * w00 + rgb[i10] * w10 + rgb[i01] * w01 + rgb[i11] * w11) * inv255;
-      const g = (rgb[i00 + 1] * w00 + rgb[i10 + 1] * w10 + rgb[i01 + 1] * w01 + rgb[i11 + 1] * w11) * inv255;
-      const b = (rgb[i00 + 2] * w00 + rgb[i10 + 2] * w10 + rgb[i01 + 2] * w01 + rgb[i11 + 2] * w11) * inv255;
-
       const dst = rowDst + u;
-      data[dst] = r;
-      data[plane + dst] = g;
-      data[2 * plane + dst] = b;
-      if (r > maxVal) maxVal = r;
-      if (g > maxVal) maxVal = g;
-      if (b > maxVal) maxVal = b;
+      if (channels === 1) {
+        const row0 = y0 * imageWidth;
+        const row1 = y1 * imageWidth;
+        const gray = (rgb[row0 + x0] * w00 + rgb[row0 + x1] * w10 + rgb[row1 + x0] * w01 + rgb[row1 + x1] * w11) * inv255;
+        data[dst] = gray;
+        data[plane + dst] = gray;
+        data[2 * plane + dst] = gray;
+        if (gray > maxVal) maxVal = gray;
+      } else {
+        const i00 = (y0 * imageWidth + x0) * 3;
+        const i10 = (y0 * imageWidth + x1) * 3;
+        const i01 = (y1 * imageWidth + x0) * 3;
+        const i11 = (y1 * imageWidth + x1) * 3;
+
+        const r = (rgb[i00] * w00 + rgb[i10] * w10 + rgb[i01] * w01 + rgb[i11] * w11) * inv255;
+        const g = (rgb[i00 + 1] * w00 + rgb[i10 + 1] * w10 + rgb[i01 + 1] * w01 + rgb[i11 + 1] * w11) * inv255;
+        const b = (rgb[i00 + 2] * w00 + rgb[i10 + 2] * w10 + rgb[i01 + 2] * w01 + rgb[i11 + 2] * w11) * inv255;
+
+        data[dst] = r;
+        data[plane + dst] = g;
+        data[2 * plane + dst] = b;
+        if (r > maxVal) maxVal = r;
+        if (g > maxVal) maxVal = g;
+        if (b > maxVal) maxVal = b;
+      }
       rawSx += stepUx;
       rawSy += stepUy;
     }
@@ -436,7 +501,7 @@ function lineQualityStats(line: DecodedLine): { alnum: number; words: number; al
   let alnum = 0;
   let alnumEvidence = 0;
   for (const ch of line.chars) {
-    if (ASCII_ALNUM_RE.test(ch.char)) {
+    if (ALNUM_CHAR_RE.test(ch.char)) {
       alnum++;
       alnumEvidence += ch.probability;
     }
@@ -477,7 +542,9 @@ export interface HtrRescueParams {
   rgb: Uint8Array;
   width: number;
   height: number;
+  channels?: 1 | 3;
   language: string;
+  recognizerKind?: 'eng' | 'latin';
   boxes: readonly RotatedBox[];
   allowVerticals: readonly boolean[];
   lines: Map<number, DecodedLine>;
@@ -485,24 +552,26 @@ export interface HtrRescueParams {
 }
 
 /**
- * Selectively rescues low-confidence (< 0.80) horizontal English cursive lines on neutral light-paper pages using
- * lazy-loaded Kraken PP-OCRv6 small HTR with Latin-only CTC class masking.
+ * Selectively rescues low-confidence (< 0.80) horizontal English or European Latin cursive lines on neutral
+ * light-paper pages using lazy-loaded Kraken PP-OCRv6 small HTR with script-appropriate Latin CTC class masking.
  *
  * Returns the number of lines replaced. Returns `0` immediately without loading `rec-htr.onnx` on non-paper pages,
  * printed pages where all lines pass `>= 0.80`, or environments where `rec-htr.onnx` / `dict-htr.json` is absent.
  */
 export async function rescueCursiveLinesWithHtr(params: HtrRescueParams): Promise<number> {
-  const { ort, loadHtrRecognizer, rgb, width, height, language, boxes, allowVerticals, lines, signal } = params;
+  const { ort, loadHtrRecognizer, rgb, width, height, language, recognizerKind, boxes, allowVerticals, lines, signal } = params;
+  const channels = params.channels ?? 3;
   const candidates = collectHtrCandidateIndices(boxes, allowVerticals, lines, HTR_MAX_LINES_PER_PAGE);
   if (candidates.length === 0) return 0;
-  if (!isNeutralLightPaperPage(rgb, width, height)) return 0;
+  if (!isNeutralLightPaperPage(rgb, width, height, channels)) return 0;
 
   const htr = await loadHtrRecognizer();
   if (!htr) return 0;
 
-  const useLatinMask = ENGLISH_LANGUAGE_RE.test(language) || language.trim() === '';
-  const fullMask = useLatinMask ? htr.codec.latinMask : undefined;
-  const fullAllowed = useLatinMask ? htr.codec.latinAllowedClasses : undefined;
+  const useExtendedLatin =
+    recognizerKind === 'latin' || (recognizerKind !== 'eng' && !(ENGLISH_LANGUAGE_RE.test(language) || language.trim() === ''));
+  const fullMask = useExtendedLatin ? htr.codec.latinExtendedMask : htr.codec.latinMask;
+  const fullAllowed = useExtendedLatin ? htr.codec.latinExtendedAllowedClasses : htr.codec.latinAllowedClasses;
   const inputName = htr.session.inputNames[0];
   let replaced = 0;
 
@@ -517,7 +586,7 @@ export async function rescueCursiveLinesWithHtr(params: HtrRescueParams): Promis
     signal?.throwIfAborted();
     const original = lines.get(idx);
     if (!original) continue;
-    const crop = cropLineForHtr(rgb, width, height, boxes[idx]);
+    const crop = cropLineForHtr(rgb, width, height, boxes[idx], channels);
     const output = await htr.session.run({
       [inputName]: new ort.Tensor('float32', crop.data, [1, 3, HTR_INPUT_HEIGHT, crop.totalWidth]),
     });

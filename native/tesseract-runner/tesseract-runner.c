@@ -26,7 +26,7 @@
 //
 //   Host -> Runner:
 //     FRAME_RECOGNIZE (1):
-//       u32 timeout_ms | u32 psm | u32 oem | u32 dpi | u32 flags (bit0=hocr, bit1=alto)
+//       u32 timeout_ms | u32 psm | u32 oem | u32 dpi | u32 flags (bit0=hocr, bit1=alto, bit2=binary_metrics)
 //       | str tessdata_dir | str lang | u32 width | u32 height | u8 pixel_format (0=pbm1, 1=gray8, 3=rgb24)
 //       | u32 stride | u32 pixel_bytes | u8 pixels[pixel_bytes]
 //     FRAME_OSD (2):
@@ -93,6 +93,7 @@
 #define MAX_CACHED_SESSIONS 2
 #define MAX_TESSDATA_DIRS 4
 #define MAX_DPI 10000u
+#define MAX_METRICS_LINES 65536u
 #define SKIP_CHUNK_BYTES (64u * 1024u)
 #define MAX_RLIMIT_AS_MB (1024ULL * 1024ULL)
 
@@ -117,7 +118,17 @@ enum {
 enum {
   FLAG_HOCR = 1u << 0,
   FLAG_ALTO = 1u << 1,
-  FLAGS_VALID_MASK = FLAG_HOCR | FLAG_ALTO,
+  FLAG_METRICS = 1u << 2,
+  FLAGS_VALID_MASK = FLAG_HOCR | FLAG_ALTO | FLAG_METRICS,
+};
+
+enum {
+  METRICS_REC_HAS_BASELINE = 1u << 0,
+  METRICS_REC_HAS_ROW_ATTRS = 1u << 1,
+};
+
+enum {
+  TESS_RIL_TEXTLINE = 2,
 };
 
 enum {
@@ -143,6 +154,8 @@ enum {
 
 typedef struct TessBaseAPI TessBaseAPI;
 typedef struct ETEXT_DESC ETEXT_DESC;
+typedef struct TessResultIterator TessResultIterator;
+typedef struct TessPageIterator TessPageIterator;
 
 typedef const char *(*tess_version_fn)(void);
 typedef TessBaseAPI *(*tess_create_fn)(void);
@@ -168,6 +181,13 @@ typedef int (*tess_monitor_get_progress_fn)(ETEXT_DESC *);
 typedef char *(*tess_get_hocr_fn)(TessBaseAPI *, int);
 typedef char *(*tess_get_alto_fn)(TessBaseAPI *, int);
 typedef int (*tess_detect_osd_fn)(TessBaseAPI *, int *, float *, const char **, float *);
+typedef TessResultIterator *(*tess_get_iterator_fn)(TessBaseAPI *);
+typedef void (*tess_ri_delete_fn)(TessResultIterator *);
+typedef TessPageIterator *(*tess_ri_get_pi_fn)(TessResultIterator *);
+typedef int (*tess_pi_next_fn)(TessPageIterator *, int);
+typedef int (*tess_pi_bbox_fn)(const TessPageIterator *, int, int *, int *, int *, int *);
+typedef int (*tess_pi_baseline_fn)(const TessPageIterator *, int, int *, int *, int *, int *);
+typedef void (*tess_pi_row_attrs_fn)(const TessPageIterator *, float *, float *, float *);
 
 typedef struct {
   void *dl_handle;
@@ -194,6 +214,13 @@ typedef struct {
   tess_get_hocr_fn get_hocr;
   tess_get_alto_fn get_alto;
   tess_detect_osd_fn detect_osd;
+  tess_get_iterator_fn get_iterator;
+  tess_ri_delete_fn ri_delete;
+  tess_ri_get_pi_fn ri_get_pi;
+  tess_pi_next_fn pi_next;
+  tess_pi_bbox_fn pi_bbox;
+  tess_pi_baseline_fn pi_baseline;
+  tess_pi_row_attrs_fn pi_row_attrs;
 } TessApi;
 
 static TessApi tess;
@@ -657,6 +684,65 @@ static void set_api_image(TessBaseAPI *api, const ImageSpec *img, PrivateBuf *pb
   }
 }
 
+static bool has_binary_metrics_api(void) {
+  return tess.get_iterator != NULL &&
+         tess.ri_delete != NULL &&
+         tess.ri_get_pi != NULL &&
+         tess.pi_next != NULL &&
+         tess.pi_bbox != NULL &&
+         tess.pi_baseline != NULL &&
+         tess.pi_row_attrs != NULL;
+}
+
+/*
+ * Serializes per-line bounding box, baseline endpoints, and row attributes (x_size, descenders,
+ * ascenders) directly from Tesseract's ResultIterator/PageIterator without invoking GetHOCRText
+ * or allocating XHTML markup. Record format (big-endian):
+ *   Header (8 B): "LM01" | u32 count
+ *   Record (48 B each): i32 left, top, right, bottom | u32 rec_flags
+ *                       | i32 bl_x1, bl_y1, bl_x2, bl_y2 | f32 row_height, descenders, ascenders
+ */
+static void collect_line_metrics(TessBaseAPI *api, PrivateBuf *out) {
+  static const uint8_t magic[4] = {'L', 'M', '0', '1'};
+  buf_reserve(out, 8u + 48u * 16u);
+  buf_append(out, magic, sizeof magic);
+  put_u32(out, 0u);
+  uint32_t count = 0;
+
+  TessResultIterator *ri = tess.get_iterator(api);
+  if (ri != NULL) {
+    TessPageIterator *pi = tess.ri_get_pi(ri);
+    if (pi != NULL) {
+      do {
+        int left = 0, top = 0, right = 0, bottom = 0;
+        if (!tess.pi_bbox(pi, TESS_RIL_TEXTLINE, &left, &top, &right, &bottom)) continue;
+        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        uint32_t rec_flags = METRICS_REC_HAS_ROW_ATTRS;
+        if (tess.pi_baseline(pi, TESS_RIL_TEXTLINE, &x1, &y1, &x2, &y2)) {
+          rec_flags |= METRICS_REC_HAS_BASELINE;
+        }
+        float row_h = 0.0f, desc = 0.0f, asc = 0.0f;
+        tess.pi_row_attrs(pi, &row_h, &desc, &asc);
+        put_i32(out, (int32_t)left);
+        put_i32(out, (int32_t)top);
+        put_i32(out, (int32_t)right);
+        put_i32(out, (int32_t)bottom);
+        put_u32(out, rec_flags);
+        put_i32(out, (int32_t)x1);
+        put_i32(out, (int32_t)y1);
+        put_i32(out, (int32_t)x2);
+        put_i32(out, (int32_t)y2);
+        put_f32(out, row_h);
+        put_f32(out, desc);
+        put_f32(out, asc);
+        count++;
+      } while (count < MAX_METRICS_LINES && tess.pi_next(pi, TESS_RIL_TEXTLINE));
+    }
+    tess.ri_delete(ri);
+  }
+  write_be32(out->data + 4, count);
+}
+
 static bool handle_recognize(uint32_t id, const uint8_t *body, size_t len, bool *counted_job) {
   Cursor c = {body, len, false};
   uint32_t timeout_ms = cursor_u32(&c);
@@ -699,7 +785,7 @@ static bool handle_recognize(uint32_t id, const uint8_t *body, size_t len, bool 
     const char *msg = "dpi exceeds MAX_DPI";
     return send_result(id, KIND_REJECTED, -1, NULL, 0, NULL, 0, NULL, 0, msg, strlen(msg));
   }
-  if ((flags & ~FLAGS_VALID_MASK) != 0 || flags == FLAGS_VALID_MASK) {
+  if ((flags & ~FLAGS_VALID_MASK) != 0 || (flags & (flags - 1u)) != 0) {
     const char *msg = "invalid markup flags";
     return send_result(id, KIND_REJECTED, -1, NULL, 0, NULL, 0, NULL, 0, msg, strlen(msg));
   }
@@ -715,7 +801,9 @@ static bool handle_recognize(uint32_t id, const uint8_t *body, size_t len, bool 
   if (!validate_image_spec(&img, &img_reason)) {
     return send_result(id, KIND_REJECTED, -1, NULL, 0, NULL, 0, NULL, 0, img_reason, strlen(img_reason));
   }
-  if ((flags & FLAG_HOCR) && tess.get_hocr == NULL) {
+  bool use_binary_metrics = (flags & FLAG_METRICS) != 0 && has_binary_metrics_api();
+  bool need_hocr = (flags & FLAG_HOCR) != 0 || ((flags & FLAG_METRICS) != 0 && !use_binary_metrics);
+  if (need_hocr && tess.get_hocr == NULL) {
     const char *msg = "libtesseract does not export TessBaseAPIGetHOCRText";
     return send_result(id, KIND_ENGINE_ERROR, -1, NULL, 0, NULL, 0, NULL, 0, msg, strlen(msg));
   }
@@ -775,13 +863,26 @@ static bool handle_recognize(uint32_t id, const uint8_t *body, size_t len, bool 
   char *utf8 = tess.get_utf8(api);
   char *tsv = tess.get_tsv(api, 0);
   char *markup = NULL;
-  if (flags & FLAG_HOCR) markup = tess.get_hocr(api, 0);
-  else if (flags & FLAG_ALTO) markup = tess.get_alto(api, 0);
+  PrivateBuf metrics_buf = {0};
+  const char *markup_ptr = NULL;
+  size_t markup_len = 0;
+  if (use_binary_metrics) {
+    collect_line_metrics(api, &metrics_buf);
+    markup_ptr = (const char *)metrics_buf.data;
+    markup_len = metrics_buf.len;
+  } else if (need_hocr) {
+    markup = tess.get_hocr(api, 0);
+    markup_ptr = markup;
+    markup_len = markup ? strlen(markup) : 0;
+  } else if (flags & FLAG_ALTO) {
+    markup = tess.get_alto(api, 0);
+    markup_ptr = markup;
+    markup_len = markup ? strlen(markup) : 0;
+  }
   int mean_conf = tess.mean_conf(api);
 
   size_t utf8_len = utf8 ? strlen(utf8) : 0;
   size_t tsv_len = tsv ? strlen(tsv) : 0;
-  size_t markup_len = markup ? strlen(markup) : 0;
 
   bool over_limit = utf8_len > MAX_OUTPUT_BYTES || tsv_len > MAX_OUTPUT_BYTES - utf8_len ||
                     markup_len > MAX_OUTPUT_BYTES - utf8_len - tsv_len;
@@ -790,13 +891,14 @@ static bool handle_recognize(uint32_t id, const uint8_t *body, size_t len, bool 
   if (over_limit) {
     const char *msg = "output exceeds MAX_OUTPUT_BYTES";
     ok = send_result(id, KIND_OUTPUT_LIMIT, -1, NULL, 0, NULL, 0, NULL, 0, msg, strlen(msg));
-  } else if (utf8 == NULL || tsv == NULL || ((flags & FLAGS_VALID_MASK) != 0 && markup == NULL)) {
+  } else if (utf8 == NULL || tsv == NULL || ((need_hocr || (flags & FLAG_ALTO)) && markup == NULL)) {
     const char *msg = "libtesseract returned null text output";
     ok = send_result(id, KIND_ENGINE_ERROR, -1, NULL, 0, NULL, 0, NULL, 0, msg, strlen(msg));
   } else {
-    ok = send_result(id, KIND_OK, (int32_t)mean_conf, utf8, utf8_len, tsv, tsv_len, markup, markup_len, NULL, 0);
+    ok = send_result(id, KIND_OK, (int32_t)mean_conf, utf8, utf8_len, tsv, tsv_len, markup_ptr, markup_len, NULL, 0);
   }
 
+  buf_release(&metrics_buf);
   if (utf8) tess.delete_text(utf8);
   if (tsv) tess.delete_text(tsv);
   if (markup) tess.delete_text(markup);
@@ -945,6 +1047,13 @@ static bool load_tesseract(const char *requested) {
   *(void **)(&tess.get_hocr) = dlsym(h, "TessBaseAPIGetHOCRText");
   *(void **)(&tess.get_alto) = dlsym(h, "TessBaseAPIGetAltoText");
   *(void **)(&tess.detect_osd) = dlsym(h, "TessBaseAPIDetectOrientationScript");
+  *(void **)(&tess.get_iterator) = dlsym(h, "TessBaseAPIGetIterator");
+  *(void **)(&tess.ri_delete) = dlsym(h, "TessResultIteratorDelete");
+  *(void **)(&tess.ri_get_pi) = dlsym(h, "TessResultIteratorGetPageIterator");
+  *(void **)(&tess.pi_next) = dlsym(h, "TessPageIteratorNext");
+  *(void **)(&tess.pi_bbox) = dlsym(h, "TessPageIteratorBoundingBox");
+  *(void **)(&tess.pi_baseline) = dlsym(h, "TessPageIteratorBaseline");
+  *(void **)(&tess.pi_row_attrs) = dlsym(h, "_ZNK9tesseract12PageIterator13RowAttributesEPfS1_S1_");
   return true;
 }
 

@@ -1,5 +1,5 @@
 import type { Metadata } from 'sharp';
-import { assertEncodedImageWithinLimit } from './image-input-limits';
+import { assertEncodedImageWithinLimit, assertInputPixels } from './image-input-limits';
 import { OcrEngineUnavailableError } from '../types';
 import type { OcrEngineFallback } from './ocr-pdf-combiner';
 import {
@@ -19,7 +19,7 @@ import {
   readOrientation,
   type OcrOrientation,
 } from './ocr-osd';
-import { resolveImageDpi } from './ocr-dpi';
+import { OCR_DEFAULT_DPI, resolveImageDpi } from './ocr-dpi';
 import {
   includesKoreanLanguage,
   KOREAN_ALTERNATIVE_TRIGGER_QUALITY,
@@ -40,8 +40,10 @@ import {
   sayOnnxFallbackOnce,
 } from './ocr-onnx-route';
 import {
+  isRawGrayPage,
   OCR_PREPROCESS_STEPS,
   OCR_UNEVEN_BACKGROUND_RATIO,
+  type OcrImageInput,
   type OcrPreprocessCache,
   type OcrPreprocessResult,
   type OcrPreprocessSteps,
@@ -75,7 +77,7 @@ import { findTesseractCli, readPreparedPage } from './ocr-tesseract-exec';
  * recognized as it is, unless detection was demanded, when the failure is raised.
  */
 async function detectPageOrientation(
-  imageBuffer: Buffer,
+  imageBuffer: OcrImageInput,
   demanded: boolean,
   signal?: AbortSignal
 ): Promise<{ orientation: OcrOrientation; quarterTurn: OcrQuarterTurn }> {
@@ -129,7 +131,7 @@ async function tryKoreanVerticalFallback(params: {
  * calibration tables are fitted on this output, so it is exported.
  */
 export async function recognizePage(
-  imageBuffer: Buffer,
+  imageBuffer: OcrImageInput,
   language: string = 'auto',
   options: OcrRecognitionOptions = {}
 ): Promise<RecognizedPage> {
@@ -141,10 +143,29 @@ export async function recognizePage(
   let located: LanguageData | undefined;
   const requestedData = (): LanguageData => (located ??= locateLanguagesData(language || OCR_AUTO_LANGUAGE, requested.traineddata));
 
-  const checkedHeader = precheckedHeader ?? (await assertEncodedImageWithinLimit(imageBuffer));
+  let checkedHeader: Metadata;
+  let imageDpi: { dpi: number; assumed: boolean };
+  if (isRawGrayPage(imageBuffer)) {
+    assertInputPixels(imageBuffer.width, imageBuffer.height);
+    checkedHeader = {
+      width: imageBuffer.width,
+      height: imageBuffer.height,
+      channels: 1,
+      space: 'b-w',
+      hasAlpha: false,
+      orientation: 1,
+      ...(imageBuffer.dpi !== undefined ? { density: imageBuffer.dpi } : {}),
+    } as Metadata;
+    imageDpi =
+      imageBuffer.dpi !== undefined
+        ? { dpi: imageBuffer.dpi, assumed: false }
+        : { dpi: OCR_DEFAULT_DPI, assumed: true };
+  } else {
+    checkedHeader = precheckedHeader ?? (await assertEncodedImageWithinLimit(imageBuffer));
+    // What the page declares about its size, for the searchable PDF; undeclared is recorded as assumed.
+    imageDpi = resolveImageDpi(imageBuffer);
+  }
   if (detectOrientation === true) assertOrientationDetectable();
-  // What the page declares about its size, for the searchable PDF; undeclared is recorded as assumed.
-  const imageDpi = resolveImageDpi(imageBuffer);
   let onnxFallback: OcrEngineFallback | undefined;
   let onnxDeclined = false;
   const failedRecognizers = new Set<OnnxRecognizer>();
@@ -260,7 +281,7 @@ export async function recognizePage(
 }
 
 async function recognizeWithExplicitOrientation(params: {
-  imageBuffer: Buffer;
+  imageBuffer: OcrImageInput;
   requested: { auto: boolean };
   requestedLanguage: string;
   requestedData: () => LanguageData;
@@ -309,7 +330,7 @@ async function recognizeWithExplicitOrientation(params: {
 }
 
 async function tryOrientationRetry(params: {
-  imageBuffer: Buffer;
+  imageBuffer: OcrImageInput;
   requested: { auto: boolean };
   requestedLanguage: string;
   requestedData: () => LanguageData;
@@ -386,7 +407,7 @@ async function tryOrientationRetry(params: {
 
 /** Reads the page with the ONNX engine in its helper process, as submitted (EXIF turn applied, then `quarterTurn`). */
 async function recognizeOnnxAttempt(
-  imageBuffer: Buffer,
+  imageBuffer: OcrImageInput,
   language: string,
   recognizer: OnnxRecognizer,
   quarterTurn: OcrQuarterTurn,

@@ -15,6 +15,7 @@ import {
 import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { assertInputPixels } from './image-input-limits';
 import { OCR_DEFAULT_DPI, OCR_MAX_DPI, OCR_MIN_RENDER_DPI } from './ocr-dpi';
+import type { RawGrayPage } from './ocr-preprocess';
 import { checkOpenedPdfRasterPageBudget, openPdfForReading } from './pdf-access';
 import { assertPdfJbig2WithinLimits } from './pdf-jbig2-guard';
 import {
@@ -57,6 +58,10 @@ const RENDER_MAX_DIAGNOSTIC_BYTES = 1024 * 1024;
 /** A rendered file is at most this many bytes per pixel (8-bit gray PGM) plus the header. */
 const RENDER_MAX_BYTES_PER_PIXEL = 1;
 const RENDER_FILE_OVERHEAD_BYTES = 64 * 1024;
+/** Maximum contiguous pages rendered per `pdftoppm` invocation (matches Policy 637 batching with bounded temp disk). */
+export const OCR_PDFTOPPM_MAX_BATCH_PAGES = 8;
+/** Maximum combined uncompressed PGM bytes per `pdftoppm` batch so high-DPI pages never spike temp storage. */
+const OCR_PDFTOPPM_MAX_BATCH_BYTES = 128 * 1024 * 1024;
 const RENDER_JOB_DIR_PREFIX = 'easyconvert-ocr-pages-';
 const RENDER_INPUT_NAME = 'input.pdf';
 const RENDER_OUTPUT_BASE = 'page';
@@ -145,11 +150,22 @@ export interface RenderedOcrPage {
   page: RenderedPdfPage;
 }
 
+export interface RenderedRawOcrPage {
+  /** 1-based page number in the PDF. */
+  pageNumber: number;
+  /** The page as uncompressed 8-bit grayscale pixels directly from Poppler P5 PGM. */
+  raw: RawGrayPage;
+  /** How the image relates to the PDF page: frame, resolution and size in pixels. */
+  page: RenderedPdfPage;
+}
+
 /** What a caller sees of one page: the PDF's frame for it, before anything is drawn. */
 export interface RenderPlan {
   pageNumbers: number[];
   frames: PdfPageFrame[];
   dpi: number;
+  /** Total pages in the source PDF when known (used to resolve zero-padded multi-page pdftoppm filenames). */
+  totalPdfPages?: number;
 }
 
 function selectOcrPageNumbers(pages: ReadonlySet<number> | undefined, pageCount: number): number[] {
@@ -181,7 +197,7 @@ export async function planPageRender(pdf: Buffer, pages: ReadonlySet<number> | u
   const frames = await readPdfPageFrames(pdf);
   const pageNumbers = selectOcrPageNumbers(pages, frames.length);
   assertPdfRasterPageBudget(frames, pageNumbers, dpi);
-  return { pageNumbers, frames: pageNumbers.map((pageNumber) => frames[pageNumber - 1]), dpi };
+  return { pageNumbers, frames: pageNumbers.map((pageNumber) => frames[pageNumber - 1]), dpi, totalPdfPages: frames.length };
 }
 
 /**
@@ -229,9 +245,107 @@ function describeRenderFailure(err: unknown, pageNumber: number): Error {
 /** A reader for the pages of one PDF, drawing each on demand into a private directory that `close` removes. */
 export interface PdfPageRenderer {
   plan: RenderPlan;
-  /** Draws page `plan.pageNumbers[index]`; the page is not kept after the call returns. */
+  /** Batch identifier for each index in `plan.pageNumbers`, allowing concurrent callers to interleave across distinct batches. */
+  batchOfIndex?: Int32Array;
+  /** Draws page `plan.pageNumbers[index]` as a gray PNG; the file is not kept after the call returns. */
   render(index: number, signal?: AbortSignal): Promise<RenderedOcrPage>;
+  /** Draws page `plan.pageNumbers[index]` as uncompressed 8-bit grayscale (no PNG round-trip). */
+  renderRaw?(index: number, signal?: AbortSignal): Promise<RenderedRawOcrPage>;
   close(): Promise<void>;
+}
+
+export interface PdfPageRendererOptions {
+  /** Override maximum pages per contiguous `pdftoppm` batch (clamped to `[1, OCR_PDFTOPPM_MAX_BATCH_PAGES]`). */
+  maxBatchPages?: number;
+  /** Optional index boundary where a batch must break (for example after the document ONNX switch probe wave). */
+  splitAtIndex?: number;
+  /** Concurrent OCR page workers; caps per-wave batch size to `floor(wavePages / concurrency)` so all cores stay saturated. */
+  concurrency?: number;
+}
+
+interface PdftoppmBatch {
+  firstPage: number;
+  lastPage: number;
+  indices: number[];
+  maxPageBytes: number;
+  prefix: string;
+}
+
+/**
+ * Groups consecutive requested page indices into bounded contiguous `pdftoppm` batches (`<= maxBatchPages`
+ * and `<= 128 MiB` combined PGM bytes) to amortize Poppler process startup without stalling parallel workers.
+ */
+export function planContiguousRenderBatches(
+  plan: RenderPlan,
+  jobDir: string,
+  options: PdfPageRendererOptions = {}
+): {
+  batches: PdftoppmBatch[];
+  batchOfIndex: Int32Array;
+} {
+  const maxCap = Math.max(1, Math.min(OCR_PDFTOPPM_MAX_BATCH_PAGES, options.maxBatchPages ?? OCR_PDFTOPPM_MAX_BATCH_PAGES));
+  const splitAt = options.splitAtIndex;
+  const total = plan.pageNumbers.length;
+  const workers = options.concurrency && options.concurrency > 1 ? options.concurrency : 1;
+  const hasSplit = splitAt !== undefined && splitAt > 0 && splitAt < total;
+  const segments: Array<[number, number]> = hasSplit ? [[0, splitAt], [splitAt, total]] : [[0, total]];
+
+  const batches: PdftoppmBatch[] = [];
+  const batchOfIndex = new Int32Array(total);
+
+  for (const [segStart, segEnd] of segments) {
+    const segLen = segEnd - segStart;
+    const segMaxBatch = workers > 1 ? Math.max(1, Math.min(maxCap, Math.floor(segLen / workers))) : maxCap;
+    let cur: PdftoppmBatch | null = null;
+    let curTotalBytes = 0;
+
+    for (let i = segStart; i < segEnd; i++) {
+      const pageNumber = plan.pageNumbers[i];
+      const expected = renderedSizePixels(plan.frames[i], plan.dpi);
+      const pageBytes = expected.width * expected.height * RENDER_MAX_BYTES_PER_PIXEL;
+      const contiguous =
+        cur !== null &&
+        pageNumber === cur.lastPage + 1 &&
+        cur.indices.length < segMaxBatch &&
+        curTotalBytes + pageBytes <= OCR_PDFTOPPM_MAX_BATCH_BYTES;
+
+      if (contiguous && cur !== null) {
+        cur.lastPage = pageNumber;
+        cur.indices.push(i);
+        if (pageBytes > cur.maxPageBytes) cur.maxPageBytes = pageBytes;
+        curTotalBytes += pageBytes;
+      } else {
+        cur = {
+          firstPage: pageNumber,
+          lastPage: pageNumber,
+          indices: [i],
+          maxPageBytes: pageBytes,
+          prefix: path.join(jobDir, `${RENDER_OUTPUT_BASE}-b${batches.length}`),
+        };
+        batches.push(cur);
+        curTotalBytes = pageBytes;
+      }
+      batchOfIndex[i] = batches.length - 1;
+    }
+  }
+  return { batches, batchOfIndex };
+}
+
+function resolveBatchPgmPath(prefix: string, pageNumber: number, singleFile: boolean, preferredDigits: number): string | null {
+  if (singleFile) {
+    const direct = `${prefix}.pgm`;
+    return fs.existsSync(direct) ? direct : null;
+  }
+  const preferred = `${prefix}-${String(pageNumber).padStart(preferredDigits, '0')}.pgm`;
+  if (fs.existsSync(preferred)) return preferred;
+  const unpadded = `${prefix}-${pageNumber}.pgm`;
+  if (fs.existsSync(unpadded)) return unpadded;
+  for (let digits = 2; digits <= 6; digits++) {
+    if (digits === preferredDigits) continue;
+    const candidate = `${prefix}-${String(pageNumber).padStart(digits, '0')}.pgm`;
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 /**
@@ -242,7 +356,8 @@ export interface PdfPageRenderer {
 export async function openPdfPageRenderer(
   pdf: Buffer,
   pages: ReadonlySet<number> | undefined,
-  requestedDpi: number | undefined
+  requestedDpi: number | undefined,
+  options: PdfPageRendererOptions = {}
 ): Promise<PdfPageRenderer> {
   // A file that opens with the empty password is checked, and drawn, as the plain document: its JBIG2 pages are declared in streams that are ciphertext in the input.
   const opened = await openPdfForReading(pdf);
@@ -260,50 +375,153 @@ export async function openPdfPageRenderer(
     await fs.promises.rm(jobDir, { recursive: true, force: true });
     throw err;
   }
+
+  const { batches, batchOfIndex } = planContiguousRenderBatches(plan, jobDir, options);
+  const preferredDigits = Math.max(1, String(plan.totalPdfPages ?? plan.pageNumbers[plan.pageNumbers.length - 1] ?? 1).length);
+  const batchPromises = new Map<number, Promise<void>>();
+  const consumedIndices = new Set<number>();
+  let singleRunSeq = 0;
+
+  const invokePdftoppm = async (
+    firstPage: number,
+    lastPage: number,
+    outputBase: string,
+    maxPageBytes: number,
+    pageCount: number,
+    errorPageNumber: number,
+    signal?: AbortSignal
+  ): Promise<void> => {
+    const singleFile = firstPage === lastPage;
+    const args = [
+      '-gray',
+      '-cropbox',
+      ...(singleFile ? ['-singlefile'] : []),
+      '-r',
+      String(plan.dpi),
+      '-f',
+      String(firstPage),
+      '-l',
+      String(lastPage),
+      inputPath,
+      outputBase,
+    ];
+    try {
+      await launchSandboxedBinary(pdftoppm, args, {
+        cwd: jobDir,
+        workDir: jobDir,
+        timeoutMs: OCR_RENDER_TIMEOUT_MS * Math.max(1, pageCount),
+        maxBuffer: RENDER_MAX_DIAGNOSTIC_BYTES,
+        maxFileSize: maxPageBytes + RENDER_FILE_OVERHEAD_BYTES,
+        memoryLimitMb: OCR_RENDER_MEMORY_LIMIT_MB,
+        networkIsolated: true,
+        signal,
+        expectedOutputBytes: 0,
+      });
+    } catch (err) {
+      if (signal?.aborted) throw signal.reason;
+      throw describeRenderFailure(err, errorPageNumber);
+    }
+  };
+
+  const readRenderedPgmFile = async (
+    pgmPath: string,
+    pageNumber: number,
+    frame: PdfPageFrame
+  ): Promise<RenderedRawOcrPage> => {
+    let file: Buffer;
+    try {
+      file = await readSandboxOutputAsync(pgmPath);
+    } catch {
+      throw new OcrEngineUnavailableError(`pdftoppm produced no image for page ${pageNumber}.`);
+    } finally {
+      await fs.promises.rm(pgmPath, { force: true });
+    }
+    const gray = parseGrayPgm(file);
+    if (!gray) {
+      throw new OcrEngineUnavailableError(`pdftoppm produced an unreadable image for page ${pageNumber}.`);
+    }
+    assertInputPixels(gray.width, gray.height);
+    return {
+      pageNumber,
+      raw: { kind: 'raw-gray', pixels: gray.pixels, width: gray.width, height: gray.height, dpi: plan.dpi },
+      page: { frame, dpi: plan.dpi, widthPx: gray.width, heightPx: gray.height },
+    };
+  };
+
+  const renderSingleRaw = async (index: number, signal?: AbortSignal): Promise<RenderedRawOcrPage> => {
+    const pageNumber = plan.pageNumbers[index];
+    const frame = plan.frames[index];
+    const expected = renderedSizePixels(frame, plan.dpi);
+    const outputBase = path.join(jobDir, `${RENDER_OUTPUT_BASE}-s${++singleRunSeq}-${pageNumber}`);
+    await invokePdftoppm(
+      pageNumber,
+      pageNumber,
+      outputBase,
+      expected.width * expected.height * RENDER_MAX_BYTES_PER_PIXEL,
+      1,
+      pageNumber,
+      signal
+    );
+    return readRenderedPgmFile(`${outputBase}.pgm`, pageNumber, frame);
+  };
+
+  const renderRaw = async (index: number, signal?: AbortSignal): Promise<RenderedRawOcrPage> => {
+    const pageNumber = plan.pageNumbers[index];
+    const frame = plan.frames[index];
+    const batchId = batchOfIndex[index];
+    const batch = batches[batchId];
+    // Re-rendering an already-consumed page (or a single-page batch) uses a dedicated single-file run.
+    if (batch.indices.length === 1 || consumedIndices.has(index)) {
+      return renderSingleRaw(index, signal);
+    }
+    let promise = batchPromises.get(batchId);
+    if (!promise) {
+      promise = invokePdftoppm(
+        batch.firstPage,
+        batch.lastPage,
+        batch.prefix,
+        batch.maxPageBytes,
+        batch.indices.length,
+        batch.firstPage,
+        signal
+      );
+      batchPromises.set(batchId, promise);
+      void promise.catch(() => {
+        if (batchPromises.get(batchId) === promise) batchPromises.delete(batchId);
+      });
+    }
+    try {
+      await promise;
+    } catch (err) {
+      if (signal?.aborted) throw signal.reason;
+      // Isolate batch failure to the exact failing page so healthy siblings and error messages stay exact.
+      if (err instanceof PdfPageRenderError || err instanceof PdfPageRenderLimitError) {
+        return renderSingleRaw(index, signal);
+      }
+      throw err;
+    }
+    signal?.throwIfAborted();
+    consumedIndices.add(index);
+    const pgmPath = resolveBatchPgmPath(batch.prefix, pageNumber, false, preferredDigits);
+    if (!pgmPath) {
+      return renderSingleRaw(index, signal);
+    }
+    return readRenderedPgmFile(pgmPath, pageNumber, frame);
+  };
+
   return {
     plan,
+    batchOfIndex,
+    renderRaw,
     async render(index: number, signal?: AbortSignal): Promise<RenderedOcrPage> {
-      const pageNumber = plan.pageNumbers[index];
-      const frame = plan.frames[index];
-      const expected = renderedSizePixels(frame, plan.dpi);
-      const outputBase = path.join(jobDir, `${RENDER_OUTPUT_BASE}-${pageNumber}`);
-      const args = ['-gray', '-cropbox', '-singlefile', '-r', String(plan.dpi), '-f', String(pageNumber), '-l', String(pageNumber), inputPath, outputBase];
-      try {
-        await launchSandboxedBinary(pdftoppm, args, {
-          cwd: jobDir,
-          workDir: jobDir,
-          timeoutMs: OCR_RENDER_TIMEOUT_MS,
-          maxBuffer: RENDER_MAX_DIAGNOSTIC_BYTES,
-          maxFileSize: expected.width * expected.height * RENDER_MAX_BYTES_PER_PIXEL + RENDER_FILE_OVERHEAD_BYTES,
-          memoryLimitMb: OCR_RENDER_MEMORY_LIMIT_MB,
-          networkIsolated: true,
-          signal,
-          expectedOutputBytes: 0,
-        });
-      } catch (err) {
-        // A render stopped by the job's signal ends with the job's reason, not as a failed page.
-        if (signal?.aborted) throw signal.reason;
-        throw describeRenderFailure(err, pageNumber);
-      }
-      let file: Buffer;
-      try {
-        file = await readSandboxOutputAsync(`${outputBase}.pgm`);
-      } catch {
-        throw new OcrEngineUnavailableError(`pdftoppm produced no image for page ${pageNumber}.`);
-      } finally {
-        await fs.promises.rm(`${outputBase}.pgm`, { force: true });
-      }
-      const gray = parseGrayPgm(file);
-      if (!gray) {
-        throw new OcrEngineUnavailableError(`pdftoppm produced an unreadable image for page ${pageNumber}.`);
-      }
-      assertInputPixels(gray.width, gray.height);
-      const encoded = await sharp(gray.pixels, { raw: { width: gray.width, height: gray.height, channels: 1 } })
+      const rendered = await renderRaw(index, signal);
+      const { raw, page, pageNumber } = rendered;
+      const encoded = await sharp(raw.pixels, { raw: { width: raw.width, height: raw.height, channels: 1 } })
         .toColourspace('b-w')
         .png({ compressionLevel: RENDER_PNG_COMPRESSION_LEVEL })
         .toBuffer();
       const image = withPngDensity(encoded, plan.dpi);
-      return { pageNumber, image, page: { frame, dpi: plan.dpi, widthPx: gray.width, heightPx: gray.height } };
+      return { pageNumber, image, page };
     },
     async close(): Promise<void> {
       await fs.promises.rm(jobDir, { recursive: true, force: true });

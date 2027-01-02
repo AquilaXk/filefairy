@@ -38,7 +38,10 @@ import {
   onnxSingleLineSecondReadingRecognizer,
 } from './ocr-onnx-route';
 import {
+  grayExceedsSpread,
+  isRawGrayPage,
   OCR_BLANK_IMAGE_MAX_SPREAD,
+  type OcrImageInput,
   type OcrPreprocessResult,
   type OcrPreprocessSteps,
 } from './ocr-preprocess';
@@ -130,7 +133,7 @@ export interface LanguageData {
 
 
 export interface RecognitionAttempt {
-  imageBuffer: Buffer;
+  imageBuffer: OcrImageInput;
   steps: OcrPreprocessSteps;
   /** Clockwise turn given to the page before it is prepared. */
   quarterTurn: OcrQuarterTurn;
@@ -365,7 +368,10 @@ export function readingQuality(result: OcrResult): number {
  * Whether a page image holds any mark: some channel spans more than OCR_BLANK_IMAGE_MAX_SPREAD between its darkest and lightest pixel.
  * A blank scan or an empty rendered page is one flat colour with a little noise.
  */
-export async function imageHasInk(image: Buffer): Promise<boolean> {
+export async function imageHasInk(image: OcrImageInput): Promise<boolean> {
+  if (isRawGrayPage(image)) {
+    return grayExceedsSpread(image.pixels, OCR_BLANK_IMAGE_MAX_SPREAD);
+  }
   const { channels } = await sharp(image).stats();
   return channels.some((channel) => channel.max - channel.min > OCR_BLANK_IMAGE_MAX_SPREAD);
 }

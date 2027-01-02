@@ -20,6 +20,8 @@ export interface OnnxRunRequest {
   id: number;
   width: number;
   height: number;
+  /** Pixel channel count (`1` for grayscale, `3` for RGB); omitted defaults to `3`. */
+  channels?: 1 | 3;
   detector: { width: number; height: number };
   language: string;
   recognizer: OnnxRecognizer;
@@ -144,8 +146,10 @@ export function validateRunRequest(request: OnnxRunRequest, payloadBytes: number
   if (!request.detector || !whole(request.detector.width) || !whole(request.detector.height)) return 'the request is malformed';
   if (typeof request.language !== 'string' || request.language.length > 64 || typeof request.recoverSpaces !== 'boolean') return 'the request is malformed';
   if (!Object.hasOwn(ONNX_RECOGNIZER_FILES, request.recognizer)) return 'the request names an unknown recognizer';
+  const channels = request.channels ?? 3;
+  if (channels !== 1 && channels !== 3) return 'the request has an invalid channel count';
   if (request.width * request.height > MAX_PAGE_PIXELS) return 'the page has too many pixels';
   if (request.detector.width * request.detector.height > MAX_DETECTOR_PIXELS) return 'the detector input has too many pixels';
-  if (payloadBytes !== 3 * (request.width * request.height + request.detector.width * request.detector.height)) return 'the payload does not match the sizes';
+  if (payloadBytes !== channels * (request.width * request.height + request.detector.width * request.detector.height)) return 'the payload does not match the sizes';
   return null;
 }

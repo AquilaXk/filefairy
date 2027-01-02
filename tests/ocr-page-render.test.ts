@@ -7,7 +7,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { InputPixelLimitError } from '../src/lib/conversions/image-input-limits';
 import { assembleCombinedOcrResult, performSmartMultiPagePdfOcr, recognizeRenderedPdfPages } from '../src/lib/conversions/ocr';
 import { pxToPdfUserSpace, type PdfPageFrame } from '../src/lib/conversions/pdf-page-geometry';
-import { OCR_MAX_RENDERED_PAGES, PdfPageRenderError, openPdfPageRenderer } from '../src/lib/conversions/pdf-page-render';
+import {
+  OCR_MAX_RENDERED_PAGES,
+  OCR_PDFTOPPM_MAX_BATCH_PAGES,
+  PdfPageRenderError,
+  openPdfPageRenderer,
+  planContiguousRenderBatches,
+} from '../src/lib/conversions/pdf-page-render';
+import sharp from 'sharp';
 import { OCR_DEFAULT_DPI, OCR_MAX_DPI } from '../src/lib/conversions/ocr-dpi';
 import { OcrEngineUnavailableError, PayloadLimitError, UnsupportedOptionError } from '../src/lib/types';
 import { getOracleToolPath, OracleToolMissingError } from './helpers/differential-oracle';
@@ -316,5 +323,70 @@ describe('a page of vector text with a small logo', () => {
       expect(result.combinedOcrResult.pages?.[0].source).toBe('text-layer');
     },
     TEST_TIMEOUT_MS
+  );
+});
+
+describe('chunked pdftoppm batch rendering and raw grayscale handoff (policy 654)', () => {
+  it('groups contiguous pages into bounded <= 8-page batches and splits non-contiguous selections', () => {
+    const frame: PdfPageFrame = { cropBox: { x0: 0, y0: 0, x1: 612, y1: 792 }, rotation: 0 };
+    const tenPages = Array.from({ length: 10 }, (_, i) => i + 1);
+    const { batches: contiguous } = planContiguousRenderBatches(
+      { pageNumbers: tenPages, frames: tenPages.map(() => frame), dpi: 150 },
+      '/tmp/job'
+    );
+    expect(OCR_PDFTOPPM_MAX_BATCH_PAGES).toBe(8);
+    expect(contiguous.map((b) => [b.firstPage, b.lastPage])).toEqual([
+      [1, 8],
+      [9, 10],
+    ]);
+
+    const sparse = [1, 2, 5, 6, 9];
+    const { batches: split } = planContiguousRenderBatches(
+      { pageNumbers: sparse, frames: sparse.map(() => frame), dpi: 150 },
+      '/tmp/job'
+    );
+    expect(split.map((b) => [b.firstPage, b.lastPage])).toEqual([
+      [1, 2],
+      [5, 6],
+      [9, 9],
+    ]);
+  });
+
+  oracleTest(
+    'renderRaw produces bit-identical grayscale pixels to PNG render without re-encoding and batches contiguous pages',
+    ['pdftoppm'],
+    async () => {
+      const doc = await PDFDocument.create();
+      const font = await doc.embedFont(StandardFonts.Helvetica);
+      for (let i = 1; i <= 3; i++) {
+        const page = doc.addPage([400, 300]);
+        page.drawText(`Batch page ${i} sample line`, { x: 30, y: 200, size: 18, font });
+      }
+      const pdf = Buffer.from(await doc.save());
+
+      const renderer = await openPdfPageRenderer(pdf, undefined, 150);
+      try {
+        const [r0, r1, r2] = await Promise.all([
+          renderer.renderRaw!(0),
+          renderer.renderRaw!(1),
+          renderer.renderRaw!(2),
+        ]);
+        expect([r0.pageNumber, r1.pageNumber, r2.pageNumber]).toEqual([1, 2, 3]);
+        expect(r0.raw.kind).toBe('raw-gray');
+        expect(r0.raw.dpi).toBe(150);
+        expect(r0.raw.pixels.length).toBe(r0.raw.width * r0.raw.height);
+
+        // Compare raw pixels directly against decoded PNG render of page 1
+        const pngPage = await renderer.render(0);
+        const decodedPng = await sharp(pngPage.image).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
+        expect(decodedPng.info.width).toBe(r0.raw.width);
+        expect(decodedPng.info.height).toBe(r0.raw.height);
+        expect(decodedPng.info.channels).toBe(1);
+        expect(decodedPng.data.equals(r0.raw.pixels)).toBe(true);
+      } finally {
+        await renderer.close();
+      }
+    },
+    REFERENCE_TIMEOUT_MS
   );
 });

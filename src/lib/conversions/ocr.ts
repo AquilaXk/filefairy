@@ -1,6 +1,6 @@
 import { remainingJobMs } from './job-time';
 import sharp from 'sharp';
-import { assertEncodedImageWithinLimit, openLimitedSharp } from './image-input-limits';
+import { assertEncodedImageWithinLimit, assertInputPixels, openLimitedSharp } from './image-input-limits';
 import {
   ConversionOptions,
   OcrEngineUnavailableError,
@@ -22,7 +22,7 @@ import { refineBitonalPlanWithJbig2 } from './jbig2-encode';
 import { resolvePdfAConformance } from './pdf-export-options';
 import { stopTesseractRunner } from './ocr-tesseract-runner';
 import { createLosslessSandwichPdfFromPdf, filterRedoOcrPages } from './ocr-pdf-sandwich';
-import { shutdownOnnxLayoutHelpers, tryDetectPageLayoutWithOnnx } from './ocr-layout-onnx-helper';
+import { onnxLayoutEnabled, shutdownOnnxLayoutHelpers, tryDetectPageLayoutWithOnnx } from './ocr-layout-onnx-helper';
 import { openPdfPageRenderer } from './pdf-page-render';
 import { OcrWorkBudget } from './ocr-work-budget';
 import { recognizeWithCli, type OcrEngineMarkupFormat } from './ocr-cli';
@@ -43,8 +43,10 @@ import {
   shouldSwitchDocumentToOnnx,
 } from './ocr-onnx-route';
 import {
+  isRawGrayPage,
   OCR_PREPROCESS_STEPS,
   preprocessOcrImage,
+  type OcrImageInput,
   type OcrPreprocessSteps,
 } from './ocr-preprocess';
 import { shutdownSharedOcrWorkerPool } from './ocr-worker-pool';
@@ -156,31 +158,61 @@ export interface RenderedPdfOcrOptions {
  * which grows with the number of pages, or one page takes longer than its own limit (ocr-work-budget.ts); no page is
  * returned then, since a partial document would read as a complete one.
  */
+/** Interleaves page indices round-robin across distinct `pdftoppm` batches so concurrent workers saturate CPU cores without colliding on one batch. */
+function interleaveByRenderBatch(indices: readonly number[], batchOfIndex: Int32Array | undefined): number[] {
+  if (!batchOfIndex || indices.length <= 2) return [...indices];
+  const groups = new Map<number, number[]>();
+  for (const idx of indices) {
+    const batch = batchOfIndex[idx];
+    let list = groups.get(batch);
+    if (!list) {
+      list = [];
+      groups.set(batch, list);
+    }
+    list.push(idx);
+  }
+  if (groups.size <= 1) return [...indices];
+  const lists = [...groups.values()];
+  const out: number[] = [];
+  for (let pos = 0; out.length < indices.length; pos++) {
+    for (const list of lists) {
+      if (pos < list.length) out.push(list[pos]);
+    }
+  }
+  return out;
+}
+
 export async function recognizeRenderedPdfPages(
   pdf: Buffer,
   pages: ReadonlySet<number> | undefined,
   options: RenderedPdfOcrOptions = {}
 ): Promise<Map<number, OcrResult>> {
-  const renderer = await openPdfPageRenderer(pdf, pages, options.dpi);
+  const concurrency = ocrPageConcurrency();
+  const requested = resolveOcrLanguages(options.language);
+  const switchCapable =
+    onnxSecondReadingRecognizer(requested.traineddata) !== null && onnxEnglishSecondReadingOn();
+  const renderer = await openPdfPageRenderer(pdf, pages, options.dpi, {
+    concurrency,
+    ...(switchCapable ? { splitAtIndex: OCR_DOCUMENT_ONNX_SWITCH_PAGES } : {}),
+  });
   try {
     const indices = renderer.plan.pageNumbers.map((_, index) => index);
-    const concurrency = ocrPageConcurrency();
     const bandsAllowed = indices.length < 2 && options.parallelBands !== false && concurrency > 1;
     const budget = new OcrWorkBudget(indices.length, options.jobDeadlineMs, options.signal);
-    const requested = resolveOcrLanguages(options.language);
-    let canSwitchDocument =
-      indices.length > OCR_DOCUMENT_ONNX_SWITCH_PAGES &&
-      onnxSecondReadingRecognizer(requested.traineddata) !== null &&
-      onnxEnglishSecondReadingOn();
+    let canSwitchDocument = indices.length > OCR_DOCUMENT_ONNX_SWITCH_PAGES && switchCapable;
     let switchToOnnx = false;
     const tesseractScores = new Array<number | null | undefined>(indices.length);
     const readRenderedIndex = (index: number) =>
       budget.guardPage(renderer.plan.pageNumbers[index], async (signal, rescue) => {
-        const rendered = await renderer.render(index, signal);
+        const renderedRaw = renderer.renderRaw ? await renderer.renderRaw(index, signal) : null;
+        const renderedFallback = renderedRaw ? null : await renderer.render(index, signal);
+        const pageNumber = renderedRaw ? renderedRaw.pageNumber : renderedFallback!.pageNumber;
+        const pageMeta = renderedRaw ? renderedRaw.page : renderedFallback!.page;
+        const ocrInput: OcrImageInput = renderedRaw ? renderedRaw.raw : renderedFallback!.image;
         // A page that was refused while it was being drawn costs no reading.
         signal.throwIfAborted();
         // As performOcr, with the gate of the page's second readings and the document's ONNX switch when earlier pages scored low.
-        const recognizedPage = await recognizePage(rendered.image, options.language, {
+        const recognizedPage = await recognizePage(ocrInput, options.language, {
           steps: OCR_PREPROCESS_STEPS,
           detectOrientation: options.detectOrientation,
           parallelBands: bandsAllowed,
@@ -197,14 +229,25 @@ export async function recognizeRenderedPdfPages(
         }
         const result = calibrateOcrResult(recognizedPage.result, recognizedPage.enginePath);
         signal.throwIfAborted();
-        const layoutRegions = await tryDetectPageLayoutWithOnnx(rendered.image, { signal });
+        let layoutRegions: Awaited<ReturnType<typeof tryDetectPageLayoutWithOnnx>> = null;
+        if (onnxLayoutEnabled()) {
+          const layoutPng = renderedRaw
+            ? await sharp(renderedRaw.raw.pixels, {
+                raw: { width: renderedRaw.raw.width, height: renderedRaw.raw.height, channels: 1 },
+              })
+                .toColourspace('b-w')
+                .png({ compressionLevel: 1 })
+                .toBuffer()
+            : renderedFallback!.image;
+          layoutRegions = await tryDetectPageLayoutWithOnnx(layoutPng, { signal });
+        }
         signal.throwIfAborted();
-        const engineMarkup = options.engineMarkup ? await readEngineMarkup(rendered.image, options.language, options.engineMarkup, signal) : undefined;
+        const engineMarkup = options.engineMarkup ? await readEngineMarkup(ocrInput, options.language, options.engineMarkup, signal) : undefined;
         return {
-          pageNumber: rendered.pageNumber,
+          pageNumber,
           result: {
             ...result,
-            pageRender: rendered.page,
+            pageRender: pageMeta,
             ...(layoutRegions && layoutRegions.length > 0 ? { layoutRegions } : {}),
             ...(engineMarkup ? { engineMarkup } : {}),
           },
@@ -212,10 +255,19 @@ export async function recognizeRenderedPdfPages(
       });
     const recognized = canSwitchDocument
       ? [
-          ...(await mapWithConcurrency(indices.slice(0, OCR_DOCUMENT_ONNX_SWITCH_PAGES), concurrency, readRenderedIndex)),
-          ...(await mapWithConcurrency(indices.slice(OCR_DOCUMENT_ONNX_SWITCH_PAGES), concurrency, readRenderedIndex)),
+          ...(await mapWithConcurrency(
+            interleaveByRenderBatch(indices.slice(0, OCR_DOCUMENT_ONNX_SWITCH_PAGES), renderer.batchOfIndex),
+            concurrency,
+            readRenderedIndex
+          )),
+          ...(await mapWithConcurrency(
+            interleaveByRenderBatch(indices.slice(OCR_DOCUMENT_ONNX_SWITCH_PAGES), renderer.batchOfIndex),
+            concurrency,
+            readRenderedIndex
+          )),
         ]
-      : await mapWithConcurrency(indices, concurrency, readRenderedIndex);
+      : await mapWithConcurrency(interleaveByRenderBatch(indices, renderer.batchOfIndex), concurrency, readRenderedIndex);
+    recognized.sort((a, b) => a.pageNumber - b.pageNumber);
     return new Map(recognized.map((entry) => [entry.pageNumber, entry.result]));
   } finally {
     await renderer.close();
@@ -317,14 +369,18 @@ export async function recognizeEncodedImagePages(
  * OcrEngineUnavailableError (503), never a markup written by this project and passed off as the engine's.
  */
 export async function readEngineMarkup(
-  imageBuffer: Buffer,
+  imageBuffer: OcrImageInput,
   language: string | undefined,
   format: OcrEngineMarkupFormat,
   signal?: AbortSignal
 ): Promise<{ format: OcrEngineMarkupFormat; content: string }> {
   const requested = resolveOcrLanguages(language);
   const data = locateLanguagesData(language || OCR_AUTO_LANGUAGE, requested.traineddata);
-  await assertEncodedImageWithinLimit(imageBuffer);
+  if (isRawGrayPage(imageBuffer)) {
+    assertInputPixels(imageBuffer.width, imageBuffer.height);
+  } else {
+    await assertEncodedImageWithinLimit(imageBuffer);
+  }
   const cli = findTesseractCli();
   if (!cli) {
     throw new OcrEngineUnavailableError('The engine markup (ocrEngineMarkup) needs the tesseract command line, which is not installed.');

@@ -13,6 +13,7 @@ import {
   KIND_INIT_FAILED,
   KIND_OK,
   KIND_REJECTED,
+  parseBinaryLineMetrics,
   parseNetpbmImage,
   recognizeWithTesseractRunner,
   runOsdWithTesseractRunner,
@@ -354,11 +355,14 @@ describe.skipIf(realTesseractMissing)('tesseract-runner native binary CLI, proto
       packFrame(1, 18, buildRawRecognizeBody({ oem: 4 })), // invalid oem
       packFrame(1, 19, buildRawRecognizeBody({ dpi: 10001 })), // dpi > MAX_DPI
       packFrame(1, 20, buildRawRecognizeBody({ flags: 3 })), // both hocr and alto
+      packFrame(1, 26, buildRawRecognizeBody({ flags: 5 })), // both hocr and binary metrics
+      packFrame(1, 27, buildRawRecognizeBody({ flags: 8 })), // unknown flag bit
       packFrame(1, 21, buildRawRecognizeBody({ tessdataDir: 'relative/path' })), // non-absolute
       packFrame(1, 22, buildRawRecognizeBody({ lang: '../eng' })), // traversal lang
       packFrame(1, 23, buildRawRecognizeBody({ trailing: Buffer.from([0x42]) })), // trailing garbage
       packFrame(1, 24, buildRawRecognizeBody({ lang: 'nonexistent_lang_xyz' })), // init failure -> KIND_INIT_FAILED
       packFrame(1, 25, buildRawRecognizeBody({ lang: 'eng' })), // valid tiny blank image -> KIND_OK
+      packFrame(1, 28, buildRawRecognizeBody({ lang: 'eng', flags: 4 })), // valid FLAG_METRICS -> KIND_OK
     ];
 
     const res = await runRawFrames(libArgs, badFrames);
@@ -366,13 +370,20 @@ describe.skipIf(realTesseractMissing)('tesseract-runner native binary CLI, proto
     // replies[0] is FRAME_READY
     expect(res.replies[0].type).toBe(10);
     const byId = new Map(res.replies.slice(1).map((r) => [r.id, r]));
-    for (let id = 10; id <= 23; id++) {
+    for (const id of [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 26, 27]) {
       const reply = byId.get(id);
       expect(reply, `missing reply for id=${id}`).toBeDefined();
       expect(reply!.body.readUInt32BE(0), `expected KIND_REJECTED for id=${id}`).toBe(KIND_REJECTED);
     }
     expect(byId.get(24)!.body.readUInt32BE(0)).toBe(KIND_INIT_FAILED);
     expect(byId.get(25)!.body.readUInt32BE(0)).toBe(KIND_OK);
+    const metricsReply = byId.get(28)!;
+    expect(metricsReply.body.readUInt32BE(0)).toBe(KIND_OK);
+    const mUtf8 = metricsReply.body.readUInt32BE(8);
+    const mTsv = metricsReply.body.readUInt32BE(12);
+    const mMarkup = metricsReply.body.readUInt32BE(16);
+    const mBytes = metricsReply.body.subarray(24 + mUtf8 + mTsv, 24 + mUtf8 + mTsv + mMarkup);
+    expect(mBytes.subarray(0, 4).toString('ascii')).toBe('LM01');
   });
 
   it('rejects oversized frame > MAX_FRAME_BYTES without allocating it and exits cleanly on --max-jobs', async () => {
@@ -460,6 +471,38 @@ describe.skipIf(realTesseractMissing)('tesseract-runner native binary CLI, proto
     expect(hocrRes.engineMarkup?.format).toBe('hocr');
     expect(hocrRes.engineMarkup?.content).toContain('ocr_page');
     expect(hocrRes.engineMarkup?.content).toContain('ocrx_word');
+
+    // 4b. Default FLAG_METRICS binary line metrics parity against FLAG_HOCR on bench/corpus/scan.png
+    expect(runnerGray.engineMarkup).toBeUndefined();
+    expect(runnerGray.lineBlocks?.length).toBe(hocrRes.lineBlocks?.length);
+    for (let i = 0; i < (hocrRes.lineBlocks?.length ?? 0); i++) {
+      const a = runnerGray.lineBlocks![i];
+      const b = hocrRes.lineBlocks![i];
+      expect(a.text).toBe(b.text);
+      expect(a.bbox).toEqual(b.bbox);
+      if (b.baseline) {
+        expect(a.baseline).toBeDefined();
+        expect(Math.abs(a.baseline!.y0 - b.baseline.y0)).toBeLessThanOrEqual(2);
+        expect(Math.abs(a.baseline!.y1 - b.baseline.y1)).toBeLessThanOrEqual(2);
+      }
+      if (b.rowHeight !== undefined) {
+        expect(a.rowHeight).toBeDefined();
+        expect(Math.abs(a.rowHeight! - b.rowHeight)).toBeLessThan(0.05);
+      }
+      if (b.ascenders !== undefined) {
+        expect(a.ascenders).toBeDefined();
+        expect(Math.abs(a.ascenders! - b.ascenders)).toBeLessThan(0.05);
+      }
+      if (b.descenders !== undefined) {
+        expect(a.descenders).toBeDefined();
+        expect(Math.abs(a.descenders! - b.descenders)).toBeLessThan(0.05);
+      }
+    }
+
+    // Fail-closed malformed binary metrics rejection
+    expect(parseBinaryLineMetrics(Buffer.from('NOPE'))).toEqual([]);
+    expect(parseBinaryLineMetrics(Buffer.concat([Buffer.from('LM01'), u32be(1)]))).toEqual([]);
+    expect(parseBinaryLineMetrics(Buffer.concat([Buffer.from('LM01'), u32be(999_999)]))).toEqual([]);
 
     const altoRes = await recognizeWithTesseractRunner({
       tessdataDir: tessdataDir!,

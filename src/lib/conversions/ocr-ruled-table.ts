@@ -1,5 +1,6 @@
-import type { OcrBBox, OcrLineBlock } from './ocr-pdf-combiner';
+import type { OcrBBox, OcrLineBlock, OcrResult } from './ocr-pdf-combiner';
 import type { ParagraphBlock, TableBlock, TableCellBlock } from './document-model/model';
+import type { SheetCell, SheetMerge } from './xlsx-writer';
 
 /**
  * Detects bordered/ruled tables in which Tesseract skipped cells while scoring its partial reading
@@ -819,6 +820,231 @@ export function detectBorderlessTablesFromLines(
   flushBand(visualRows.length);
 
   return tables;
+}
+
+/** Hard bounds on reconstructed OCR table dimensions (fail-closed against malformed cell indices). */
+const MAX_OCR_TABLE_ROWS = 4096;
+const MAX_OCR_TABLE_COLS = 256;
+
+export interface ExtractedOcrTable {
+  readonly bbox: OcrBBox;
+  readonly rows: string[][];
+  readonly merges: SheetMerge[];
+  readonly hasHeader: boolean;
+  readonly bordered: boolean;
+  readonly lineIndices: number[];
+  readonly tableBlock: TableBlock;
+}
+
+interface RuledTableGroup {
+  entries: Array<{ index: number; block: OcrLineBlock }>;
+}
+
+function buildRuledTableFromGroup(group: RuledTableGroup): ExtractedOcrTable | null {
+  let maxRow = -1;
+  let maxCol = -1;
+  for (const { block } of group.entries) {
+    const tc = block.bbox.tableCell;
+    if (!tc) continue;
+    const rowEnd = tc.rowIndex + Math.max(1, tc.rowSpan ?? 1) - 1;
+    const colEnd = tc.colIndex + Math.max(1, tc.colSpan ?? 1) - 1;
+    if (tc.rowIndex < 0 || tc.colIndex < 0 || rowEnd >= MAX_OCR_TABLE_ROWS || colEnd >= MAX_OCR_TABLE_COLS) {
+      return null;
+    }
+    if (rowEnd > maxRow) maxRow = rowEnd;
+    if (colEnd > maxCol) maxCol = colEnd;
+  }
+  const rowCount = maxRow + 1;
+  const colCount = maxCol + 1;
+  if (rowCount < 1 || colCount < 2) return null;
+
+  const cellLines: string[][][] = Array.from({ length: rowCount }, () =>
+    Array.from({ length: colCount }, () => [])
+  );
+  const cellSpans: Array<Array<{ colSpan: number; rowSpan: number; covered: boolean }>> = Array.from(
+    { length: rowCount },
+    () => Array.from({ length: colCount }, () => ({ colSpan: 1, rowSpan: 1, covered: false }))
+  );
+  const colMinX = new Float64Array(colCount).fill(Infinity);
+  const colMaxX = new Float64Array(colCount).fill(-Infinity);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const lineIndices: number[] = [];
+
+  for (const { index, block } of group.entries) {
+    const tc = block.bbox.tableCell;
+    if (!tc) continue;
+    lineIndices.push(index);
+    const text = (block.text || '').trim();
+    const r = tc.rowIndex;
+    const c = tc.colIndex;
+    const colSpan = Math.min(colCount - c, Math.max(1, tc.colSpan ?? 1));
+    const rowSpan = Math.min(rowCount - r, Math.max(1, tc.rowSpan ?? 1));
+    if (text) cellLines[r][c].push(text);
+    if (colSpan > cellSpans[r][c].colSpan) cellSpans[r][c].colSpan = colSpan;
+    if (rowSpan > cellSpans[r][c].rowSpan) cellSpans[r][c].rowSpan = rowSpan;
+    if (colSpan === 1) {
+      if (block.bbox.x < colMinX[c]) colMinX[c] = block.bbox.x;
+      if (block.bbox.x + block.bbox.width > colMaxX[c]) colMaxX[c] = block.bbox.x + block.bbox.width;
+    }
+    if (block.bbox.x < minX) minX = block.bbox.x;
+    if (block.bbox.y < minY) minY = block.bbox.y;
+    if (block.bbox.x + block.bbox.width > maxX) maxX = block.bbox.x + block.bbox.width;
+    if (block.bbox.y + block.bbox.height > maxY) maxY = block.bbox.y + block.bbox.height;
+  }
+
+  const merges: SheetMerge[] = [];
+  for (let r = 0; r < rowCount; r++) {
+    for (let c = 0; c < colCount; c++) {
+      const span = cellSpans[r][c];
+      if (span.covered) continue;
+      if (span.colSpan > 1 || span.rowSpan > 1) {
+        merges.push({ row: r, column: c, rowSpan: span.rowSpan, columnSpan: span.colSpan });
+        for (let dr = 0; dr < span.rowSpan; dr++) {
+          for (let dc = 0; dc < span.colSpan; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            if (r + dr < rowCount && c + dc < colCount) {
+              cellSpans[r + dr][c + dc].covered = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const rows: string[][] = Array.from({ length: rowCount }, (_, r) =>
+    Array.from({ length: colCount }, (_, c) => (cellSpans[r][c].covered ? '' : cellLines[r][c].join('\n')))
+  );
+  const nonEmptyRows = rows.filter((row) => row.some((cell) => cell !== '')).length;
+  if (nonEmptyRows < 2) return null;
+
+  const firstRowNumeric = rows[0].filter((cell) => isNumericCell(cell)).length;
+  const hasHeader = rowCount >= 2 && rows[0].some((cell) => cell !== '') && firstRowNumeric === 0;
+  const totalWidth = Math.max(colCount, maxX - minX);
+  const defaultColW = Math.max(1, Math.round(totalWidth / colCount));
+  const columnWidths = Array.from({ length: colCount }, (_, c) =>
+    Number.isFinite(colMinX[c]) && colMaxX[c] > colMinX[c] ? Math.max(1, Math.round(colMaxX[c] - colMinX[c])) : defaultColW
+  );
+
+  const tableRows: TableCellBlock[][] = rows.map((row, r) => {
+    const outRow: TableCellBlock[] = [];
+    for (let c = 0; c < colCount; c++) {
+      const span = cellSpans[r][c];
+      if (span.covered) {
+        // Horizontal continuation cells are omitted because the preceding cell carries `colSpan`;
+        // vertical continuation cells remain as `continuation: true` slots in the grid.
+        const coveredByLeft = c > 0 && !cellSpans[r][c - 1].covered && cellSpans[r][c - 1].colSpan > 1;
+        if (coveredByLeft) continue;
+        outRow.push({
+          paragraphs: [makeCellParagraph('')],
+          colSpan: 1,
+          rowSpan: 1,
+          continuation: true,
+          header: hasHeader && r === 0,
+        });
+        continue;
+      }
+      outRow.push({
+        paragraphs: [makeCellParagraph(row[c])],
+        colSpan: span.colSpan,
+        rowSpan: span.rowSpan,
+        continuation: false,
+        header: hasHeader && r === 0,
+      });
+    }
+    return outRow;
+  });
+
+  lineIndices.sort((a, b) => a - b);
+  return {
+    bbox: {
+      x: Number.isFinite(minX) ? minX : 0,
+      y: Number.isFinite(minY) ? minY : 0,
+      width: Number.isFinite(maxX - minX) ? Math.max(1, maxX - minX) : 1,
+      height: Number.isFinite(maxY - minY) ? Math.max(1, maxY - minY) : 1,
+    },
+    rows,
+    merges,
+    hasHeader,
+    bordered: true,
+    lineIndices,
+    tableBlock: {
+      type: 'table',
+      rows: tableRows,
+      columnWidths,
+      bordered: true,
+    },
+  };
+}
+
+/**
+ * Reconstructs structured multi-column tables from `lineBlocks` that were tagged with `tableId` and
+ * `bbox.tableCell` (e.g. by `tagRuledTableCells`).
+ */
+export function extractRuledTablesFromLines(lineBlocks: readonly OcrLineBlock[]): ExtractedOcrTable[] {
+  const groups = new Map<string, RuledTableGroup>();
+  for (let i = 0; i < lineBlocks.length; i++) {
+    const block = lineBlocks[i];
+    if (block.tableId === undefined || block.bbox.tableCell === undefined) continue;
+    const key = String(block.tableId);
+    let group = groups.get(key);
+    if (!group) {
+      group = { entries: [] };
+      groups.set(key, group);
+    }
+    group.entries.push({ index: i, block });
+  }
+  const tables: ExtractedOcrTable[] = [];
+  for (const group of groups.values()) {
+    const built = buildRuledTableFromGroup(group);
+    if (built) tables.push(built);
+  }
+  tables.sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
+  return tables;
+}
+
+/**
+ * Extracts all structured tables from a single OCR page: pre-tagged ruled grids first, then
+ * whitespace-gutter borderless tables on the remaining lines, sorted top-to-bottom.
+ */
+export function extractOcrTablesFromResult(
+  ocr: Pick<OcrResult, 'lineBlocks' | 'imageWidth'>
+): ExtractedOcrTable[] {
+  const lineBlocks = ocr.lineBlocks ?? [];
+  if (lineBlocks.length < 2) return [];
+  const ruled = extractRuledTablesFromLines(lineBlocks);
+  const consumed = new Set<number>(ruled.flatMap((t) => t.lineIndices));
+
+  const remainingIndices: number[] = [];
+  const remainingBlocks: OcrLineBlock[] = [];
+  for (let i = 0; i < lineBlocks.length; i++) {
+    if (consumed.has(i)) continue;
+    remainingIndices.push(i);
+    remainingBlocks.push(lineBlocks[i]);
+  }
+  const borderless = detectBorderlessTablesFromLines(remainingBlocks, ocr.imageWidth).map(
+    (table): ExtractedOcrTable => ({
+      bbox: table.bbox,
+      rows: table.rows,
+      merges: [],
+      hasHeader: table.hasHeader,
+      bordered: false,
+      lineIndices: table.lineIndices.map((localIdx) => remainingIndices[localIdx]),
+      tableBlock: table.tableBlock,
+    })
+  );
+
+  const combined = [...ruled, ...borderless];
+  combined.sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x);
+  return combined;
+}
+
+/** Converts an `ExtractedOcrTable` into typed `SheetCell[][]` rows (`null` for empty cells). */
+export function ocrTableSheetRows(table: ExtractedOcrTable): SheetCell[][] {
+  return table.rows.map((row) => row.map((cell) => (cell === '' ? null : cell)));
 }
 
 /**

@@ -2418,6 +2418,156 @@ describe('ONNX clean-room Arabic embedded Western digit rescue (#5B)', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('keeps 1-channel grayscale ONNX inputs compact (channels: 1) with bit-identical crops and validates protocol bounds (policy 654)', async () => {
+    const { prepareOnnxInput } = await import('../src/lib/conversions/ocr-onnx-input');
+    const { validateRunRequest } = await import('../src/lib/conversions/ocr-onnx-protocol');
+    const { cropLineForHtr, isNeutralLightPaperPage } = await import('../src/lib/conversions/ocr-onnx-htr');
+
+    const w = 160;
+    const h = 64;
+    const grayPixels = Buffer.alloc(w * h, 240);
+    for (let y = 20; y < 44; y++) {
+      for (let x = 20; x < 140; x++) {
+        grayPixels[y * w + x] = ((x + y) % 5 === 0) ? 24 : 235;
+      }
+    }
+    const rgbPixels = new Uint8Array(w * h * 3);
+    for (let i = 0; i < w * h; i++) {
+      const v = grayPixels[i];
+      rgbPixels[i * 3] = v;
+      rgbPixels[i * 3 + 1] = v;
+      rgbPixels[i * 3 + 2] = v;
+    }
+
+    // 1. RawGrayPage -> channels: 1 (1/3 payload bytes)
+    const rawPrepared = await prepareOnnxInput(
+      { kind: 'raw-gray', pixels: grayPixels, width: w, height: h, dpi: 300 },
+      { detectorMinSide: 32, detectorMaxSide: 160 }
+    );
+    expect(rawPrepared.channels).toBe(1);
+    expect(rawPrepared.rgb.length).toBe(rawPrepared.width * rawPrepared.height);
+    expect(rawPrepared.detector.rgb.length).toBe(rawPrepared.detector.width * rawPrepared.detector.height);
+
+    // 2. Encoded 8-bit grayscale PNG -> channels: 1
+    const grayPng = await sharp(grayPixels, { raw: { width: w, height: h, channels: 1 } })
+      .toColourspace('b-w')
+      .png()
+      .toBuffer();
+    const pngPrepared = await prepareOnnxInput(grayPng, { detectorMinSide: 32, detectorMaxSide: 160 });
+    expect(pngPrepared.channels).toBe(1);
+    expect(pngPrepared.rgb.length).toBe(w * h);
+
+    // 3. Protocol validation accepts channels: 1 and rejects invalid channel counts or mismatched byte sizes
+    const validReq = {
+      type: 'run' as const,
+      id: 1,
+      width: rawPrepared.width,
+      height: rawPrepared.height,
+      channels: 1 as const,
+      detector: { width: rawPrepared.detector.width, height: rawPrepared.detector.height },
+      language: 'eng',
+      recognizer: 'eng' as const,
+      recoverSpaces: false,
+    };
+    const expectedBytes = rawPrepared.rgb.length + rawPrepared.detector.rgb.length;
+    expect(validateRunRequest(validReq, expectedBytes)).toBeNull();
+    expect(validateRunRequest(validReq, expectedBytes * 3)).not.toBeNull();
+    expect(validateRunRequest({ ...validReq, channels: 2 as unknown as 1 }, expectedBytes * 2)).not.toBeNull();
+
+    // 4. Bit-identical crops and paper guard between channels: 1 and 3-channel RGB expansion
+    const box = { cx: 80, cy: 32, width: 120, height: 24, angle: 0.05 };
+    const crop1 = cropLine(grayPixels, w, h, box, false, 1);
+    const crop3 = cropLine(rgbPixels, w, h, box, false, 3);
+    expect(crop1.width).toBe(crop3.width);
+    expect(crop1.data).toEqual(crop3.data);
+
+    const htr1 = cropLineForHtr(grayPixels, w, h, box, 1);
+    const htr3 = cropLineForHtr(rgbPixels, w, h, box, 3);
+    expect(htr1.totalWidth).toBe(htr3.totalWidth);
+    expect(htr1.data).toEqual(htr3.data);
+
+    expect(isNeutralLightPaperPage(grayPixels, w, h, 1)).toBe(true);
+    expect(isNeutralLightPaperPage(rgbPixels, w, h, 3)).toBe(true);
+  });
+
+  it('enables lazy Kraken HTR European Latin rescue with latinExtendedMask while blocking non-Latin scripts (policy 654)', async () => {
+    const {
+      isAllowedLatinExtendedHtrChar,
+      parseHtrCodecJson,
+      rescueCursiveLinesWithHtr,
+    } = await import('../src/lib/conversions/ocr-onnx-htr');
+
+    expect(isAllowedLatinExtendedHtrChar('é')).toBe(true);
+    expect(isAllowedLatinExtendedHtrChar('ü')).toBe(true);
+    expect(isAllowedLatinExtendedHtrChar('ñ')).toBe(true);
+    expect(isAllowedLatinExtendedHtrChar('ç')).toBe(true);
+    expect(isAllowedLatinExtendedHtrChar('ł')).toBe(true);
+    expect(isAllowedLatinExtendedHtrChar('«')).toBe(true);
+    expect(isAllowedLatinExtendedHtrChar('€')).toBe(true);
+    expect(isAllowedLatinExtendedHtrChar('Д')).toBe(false);
+    expect(isAllowedLatinExtendedHtrChar('ר')).toBe(false);
+    expect(isAllowedLatinExtendedHtrChar('漢')).toBe(false);
+
+    // Codec with ASCII, European accented 'é', 'ç', and Cyrillic 'Д'
+    const codec = parseHtrCodecJson(
+      JSON.stringify({
+        classes: 7,
+        brancoIndice: 0,
+        caracteres: { c: 1, a: 2, f: 3, 'é': 4, 'ç': 5, 'Д': 6 },
+      })
+    )!;
+    expect(codec.latinMask[4]).toBe(0); // English ASCII mask excludes accented 'é'
+    expect(codec.latinExtendedMask[4]).toBe(1); // European Latin mask includes 'é'
+    expect(codec.latinExtendedMask[5]).toBe(1); // includes 'ç'
+    expect(codec.latinExtendedMask[6]).toBe(0); // excludes Cyrillic 'Д'
+
+    const w = 160;
+    const h = 48;
+    const paperGray = new Uint8Array(w * h).fill(235);
+    const boxes = [{ cx: 80, cy: 24, width: 120, height: 24, angle: 0, score: 0.9 }];
+    const lines = new Map([
+      [0, { text: 'caf', confidence: 0.55, chars: [{ char: 'c', step: 0, probability: 0.55 }, { char: 'a', step: 1, probability: 0.55 }, { char: 'f', step: 2, probability: 0.55 }], steps: 4 }],
+    ]);
+
+    const fakeOrt = {
+      InferenceSession: { create: async () => { throw new Error('unused'); } },
+      Tensor: class {
+        constructor(readonly type: 'float32', readonly data: Float32Array, readonly dims: number[]) {}
+      },
+    };
+    // Emit softmax [1, 7, 4] for "café", with Cyrillic 'Д' scoring higher at t=3 (must be masked out!)
+    const steps = 4;
+    const probs = new Float32Array(7 * steps);
+    probs[1 * steps + 0] = 0.94; // c
+    probs[2 * steps + 1] = 0.94; // a
+    probs[3 * steps + 2] = 0.94; // f
+    probs[6 * steps + 3] = 0.55; // Д (disallowed Cyrillic)
+    probs[4 * steps + 3] = 0.44; // é (allowed European Latin)
+    const fakeSession = {
+      inputNames: ['input'],
+      async run() {
+        return { out: { data: probs, dims: [1, 7, steps] } };
+      },
+    };
+
+    const replaced = await rescueCursiveLinesWithHtr({
+      ort: fakeOrt,
+      loadHtrRecognizer: async () => ({ session: fakeSession, codec }),
+      rgb: paperGray,
+      width: w,
+      height: h,
+      channels: 1,
+      language: 'fra',
+      recognizerKind: 'latin',
+      boxes,
+      allowVerticals: [false],
+      lines,
+    });
+    expect(replaced).toBe(1);
+    expect(lines.get(0)!.text).toBe('café');
+    expect(lines.get(0)!.text).not.toContain('Д');
+  });
 });
 
 // The real models are read by tests/ocr-onnx-real.test.ts, through the helper process.

@@ -36,7 +36,7 @@ import { pageSelectionOf, type PageSelectionOptions } from './page-range';
 import { PdfTextGeometryError } from './pdf-text-types';
 import { openPdfForRebuilding, openPdfForReading, type PdfAccess } from './pdf-access';
 import { assertPdfHeader, extractPdfDocument, readPdfDocument, type ExtractedPdfDocument, type ReadPdfResult } from './pdf-text-document';
-import type { Block, DocumentModel, ParagraphBlock } from './document-model/model';
+import type { DocumentModel } from './document-model/model';
 import { documentToHtml } from './document-model/html';
 import { documentToMarkdown } from './document-model/markdown';
 import { rethrowInputPixelLimit } from './image-input-limits';
@@ -45,7 +45,6 @@ import {
   filterRedoOcrPages,
 } from './ocr-pdf-sandwich';
 import { exportOcrToJson } from './ocr-export';
-import { detectBorderlessTablesFromLines } from './ocr-ruled-table';
 import { characterWeightedConfidence } from './ocr-calibration';
 import { renderPdfBlocks } from './pdf-blocks';
 import { renderPlainTextPdf } from './text-pdf-render';
@@ -84,22 +83,55 @@ import {
   DlaLayoutRegion,
   DlaPageLayout,
 } from './dla-engine';
+import { buildStructuredOcrDocumentModel, parseDlaTableGrid } from './pdf-office';
+import { extractOcrTablesFromResult } from './ocr-ruled-table';
 import { escapeMarkupAttribute } from '../text/escape';
 
-function resolveSinglePageDlaLayout(
-  dlaBoxes: DlaBoundingBox[],
-  pageOcrResults: Map<number, OcrResult>,
-  pageAnalyses: readonly PdfPageAnalysis[]
-): DlaPageLayout | null {
-  if (dlaBoxes.length === 0 || pageOcrResults.size > 1) return null;
-  const [layoutPage] = pageOcrResults.size === 1 ? [...pageOcrResults.values()] : [];
-  const layoutWidth = layoutPage ? layoutPage.imageWidth : pageAnalyses[0]?.width;
-  const layoutHeight = layoutPage ? layoutPage.imageHeight : pageAnalyses[0]?.height;
-  if (!layoutWidth || !layoutHeight) return null;
-  if (layoutPage?.layoutRegions && layoutPage.layoutRegions.length > 0) {
-    return analyzeDocumentLayoutWithRegions(dlaBoxes, layoutWidth, layoutHeight, layoutPage.layoutRegions);
+function collectPageDlaBoxes(ocr: OcrResult): DlaBoundingBox[] {
+  const pageConfidence = ocr.confidence ?? undefined;
+  if (ocr.lineBlocks && ocr.lineBlocks.length > 0) {
+    return ocr.lineBlocks.map((lb) => {
+      const fontSize = lb.rowHeight ?? lb.bbox.height;
+      return {
+        ...dlaGeometry(lb.bbox),
+        text: lb.text,
+        confidence: characterWeightedConfidence([lb]) ?? pageConfidence,
+        ...(fontSize > 0 ? { fontSize } : {}),
+      };
+    });
   }
-  return analyzeDocumentLayout(dlaBoxes, layoutWidth, layoutHeight);
+  if (ocr.lines && ocr.lines.length > 0) {
+    return dlaBoxesOfLines(ocr.lines, pageConfidence);
+  }
+  return [];
+}
+
+/**
+ * Resolves per-page Document Layout Analysis across all recognized OCR pages (lifting the single-page limit
+ * so multi-page scanned PDFs emit structured HTML and Markdown rather than collapsing into `<pre>`).
+ */
+function resolvePageDlaLayouts(
+  pageOcrResults: ReadonlyMap<number, OcrResult>,
+  pageAnalyses: readonly PdfPageAnalysis[]
+): DlaPageLayout[] {
+  if (pageOcrResults.size === 0) return [];
+  const analysisByPage = new Map(pageAnalyses.map((pa) => [pa.pageNumber, pa]));
+  const layouts: DlaPageLayout[] = [];
+
+  for (const [pageNumber, ocr] of [...pageOcrResults].sort(([a], [b]) => a - b)) {
+    const boxes = collectPageDlaBoxes(ocr);
+    if (boxes.length === 0) continue;
+    const analysis = analysisByPage.get(pageNumber);
+    const layoutWidth = ocr.imageWidth ?? analysis?.width;
+    const layoutHeight = ocr.imageHeight ?? analysis?.height;
+    if (!layoutWidth || !layoutHeight) continue;
+    const layout =
+      ocr.layoutRegions && ocr.layoutRegions.length > 0
+        ? analyzeDocumentLayoutWithRegions(boxes, layoutWidth, layoutHeight, ocr.layoutRegions)
+        : analyzeDocumentLayout(boxes, layoutWidth, layoutHeight);
+    layouts.push({ ...layout, pageNumber });
+  }
+  return layouts;
 }
 
 /**
@@ -184,62 +216,28 @@ function structuredPdfResult(
   return null;
 }
 
-function ocrParagraphBlock(text: string): ParagraphBlock {
-  return {
-    type: 'paragraph',
-    runs: [{ text, bold: false, italic: false, monospace: false }],
-    rtl: false,
-    align: 'left',
-  };
-}
-
 /**
- * Builds a DocumentModel with structured `TableBlock`s for recognized OCR pages that contain
- * detected borderless tables (preserving every column for Markdown/HTML output), or null when no
- * borderless table was found on any OCR page.
+ * Builds a structured `DocumentModel` for recognized OCR pages when at least one page contains a
+ * detected ruled or borderless table (preserving headings, lists, paragraphs, and every table column
+ * for HTML/Markdown output), or null when no table was detected on any OCR page.
  */
-function buildOcrBorderlessTableModel(pageOcrResults: ReadonlyMap<number, OcrResult>): DocumentModel | null {
-  let detectedAny = false;
-  const allBlocks: Block[] = [];
-  let pageWidthPt = 612;
-  let pageHeightPt = 792;
-
-  for (const [, ocr] of [...pageOcrResults].sort(([a], [b]) => a - b)) {
-    const lineBlocks = ocr.lineBlocks ?? [];
-    const tables = detectBorderlessTablesFromLines(lineBlocks, ocr.imageWidth);
-    if (tables.length === 0) {
-      if (ocr.text.trim()) allBlocks.push(ocrParagraphBlock(ocr.text.trim()));
-      continue;
-    }
-    detectedAny = true;
-    if (ocr.imageWidth && ocr.imageHeight) {
-      pageWidthPt = ocr.imageWidth;
-      pageHeightPt = ocr.imageHeight;
-    }
-    const tableLineSet = new Set<number>(tables.flatMap((t) => t.lineIndices));
-    const ordered: Array<{ y: number; block: Block }> = [];
-    for (const t of tables) ordered.push({ y: t.bbox.y, block: t.tableBlock });
-    for (let i = 0; i < lineBlocks.length; i++) {
-      if (tableLineSet.has(i)) continue;
-      const text = lineBlocks[i].text.trim();
-      if (text) ordered.push({ y: lineBlocks[i].bbox.y, block: ocrParagraphBlock(text) });
-    }
-    ordered.sort((a, b) => a.y - b.y);
-    for (const item of ordered) allBlocks.push(item.block);
-  }
-
-  if (!detectedAny) return null;
-  return {
-    sections: [{ columns: 1, blocks: allBlocks }],
-    images: [],
-    pageWidthPt,
-    pageHeightPt,
-    margins: { top: 36, right: 36, bottom: 36, left: 36 },
-    bodySize: 11,
-    bodyFont: 'sans',
-    headingSizes: [],
-    pageCount: Math.max(1, pageOcrResults.size),
-  };
+function buildOcrStructuredTableModel(
+  pageOcrResults: ReadonlyMap<number, OcrResult>,
+  pageAnalyses: readonly PdfPageAnalysis[]
+): DocumentModel | null {
+  const sorted = [...pageOcrResults].sort(([a], [b]) => a - b);
+  const hasAnyTable = sorted.some(([, ocr]) => extractOcrTablesFromResult(ocr).length > 0);
+  if (!hasAnyTable) return null;
+  const analysisByPage = new Map(pageAnalyses.map((pa) => [pa.pageNumber, pa]));
+  const pages = sorted.map(([pageNumber, ocr]) => ({
+    pageNumber,
+    text: ocr.text,
+    ocr,
+    width: analysisByPage.get(pageNumber)?.width,
+    height: analysisByPage.get(pageNumber)?.height,
+  }));
+  const model = buildStructuredOcrDocumentModel(pages);
+  return model.sections[0].blocks.length > 0 ? model : null;
 }
 
 /** The text of a PDF (its text layer, in reading order); see `extractPdfDocument` for the failures. */
@@ -447,22 +445,6 @@ function dlaBoxesOfLines(lines: readonly LooseOcrLine[], pageConfidence: number 
   return boxes;
 }
 
-/** The line boxes of the recognized pages, in the shape the Document Layout Analysis reads. */
-function collectDlaBoxes(pageOcrResults: ReadonlyMap<number, OcrResult>): DlaBoundingBox[] {
-  const dlaBoxes: DlaBoundingBox[] = [];
-  for (const ocr of pageOcrResults.values()) {
-    const pageConfidence = ocr.confidence ?? undefined;
-    if (ocr.lineBlocks && ocr.lineBlocks.length > 0) {
-      for (const lb of ocr.lineBlocks) {
-        dlaBoxes.push({ ...dlaGeometry(lb.bbox), text: lb.text, confidence: characterWeightedConfidence([lb]) ?? pageConfidence });
-      }
-    } else if (ocr.lines && ocr.lines.length > 0) {
-      dlaBoxes.push(...dlaBoxesOfLines(ocr.lines, pageConfidence));
-    }
-  }
-  return dlaBoxes;
-}
-
 const OFFICE_DOCUMENT_FORMATS = new Set(['docx', 'xlsx', 'pptx', 'epub', 'ods', 'odp', 'odt', 'xls']);
 const PDF_RASTER_TARGETS = new Set(['png', 'jpg', 'jpeg', 'tiff', 'tif', 'ppm']);
 
@@ -509,7 +491,38 @@ async function convertOcrMarkupSource(
   return null;
 }
 
-function renderDlaBlockHtml(b: DlaBlock, preserveTables = true): string {
+function renderDlaTableHtml(b: DlaBlock): string {
+  const grid = parseDlaTableGrid(b);
+  if (grid.length === 0) {
+    return `<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;margin-bottom:1rem;border-color:#CCD2FC;"><tr><td>${escapeMarkupAttribute(b.text)}</td></tr></table>`;
+  }
+  const hasHeader = grid.length >= 2;
+  const headerHtml = hasHeader
+    ? `<thead><tr>${grid[0].map((cell) => `<th>${escapeMarkupAttribute(cell)}</th>`).join('')}</tr></thead>`
+    : '';
+  const bodyRows = hasHeader ? grid.slice(1) : grid;
+  const bodyHtml = bodyRows
+    .map((row) => `<tr>${row.map((cell) => `<td>${escapeMarkupAttribute(cell)}</td>`).join('')}</tr>`)
+    .join('');
+  return `<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;margin-bottom:1rem;border-color:#CCD2FC;">${headerHtml}<tbody>${bodyHtml}</tbody></table>`;
+}
+
+function escapePipeCell(cell: string): string {
+  return cell.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+function renderDlaTableMarkdown(b: DlaBlock): string {
+  const grid = parseDlaTableGrid(b);
+  if (grid.length === 0) return `| ${escapePipeCell(b.text)} |`;
+  const colCount = Math.max(1, grid[0].length);
+  const header = `| ${grid[0].map(escapePipeCell).join(' | ')} |`;
+  const divider = `| ${new Array<string>(colCount).fill('---').join(' | ')} |`;
+  if (grid.length === 1) return `${header}\n${divider}`;
+  const body = grid.slice(1).map((row) => `| ${row.map(escapePipeCell).join(' | ')} |`);
+  return [header, divider, ...body].join('\n');
+}
+
+export function renderDlaBlockHtml(b: DlaBlock, preserveTables = true): string {
   switch (b.type) {
     case 'header':
       return `<header style="font-size:0.875rem;color:#6E768E;border-bottom:1px solid #E1E4EE;margin-bottom:1.5rem;padding-bottom:0.5rem;">${escapeMarkupAttribute(b.text)}</header>`;
@@ -521,7 +534,7 @@ function renderDlaBlockHtml(b: DlaBlock, preserveTables = true): string {
       return `<ul style="margin:0 0 0.5rem 1.5rem;padding:0;"><li>${escapeMarkupAttribute(b.text.replace(/^[•\-\*]\s*/, ''))}</li></ul>`;
     case 'table':
       return preserveTables
-        ? `<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;margin-bottom:1rem;border-color:#CCD2FC;"><tr><td>${escapeMarkupAttribute(b.text)}</td></tr></table>`
+        ? renderDlaTableHtml(b)
         : `<p style="margin-bottom:1rem;color:#373D54;">${escapeMarkupAttribute(b.text)}</p>`;
     case 'paragraph':
     default:
@@ -529,7 +542,7 @@ function renderDlaBlockHtml(b: DlaBlock, preserveTables = true): string {
   }
 }
 
-function renderDlaBlockMarkdown(b: DlaBlock, preserveTables = true): string {
+export function renderDlaBlockMarkdown(b: DlaBlock, preserveTables = true): string {
   switch (b.type) {
     case 'header':
       return `*${b.text}*\n\n---`;
@@ -540,7 +553,7 @@ function renderDlaBlockMarkdown(b: DlaBlock, preserveTables = true): string {
     case 'list_item':
       return `- ${b.text.replace(/^[•\-\*]\s*/, '')}`;
     case 'table':
-      return preserveTables ? `| ${b.text} |` : b.text;
+      return preserveTables ? renderDlaTableMarkdown(b) : b.text;
     case 'paragraph':
     default:
       return b.text;
@@ -661,13 +674,13 @@ async function runPdfOcrPass(params: {
 function renderPdfTextTarget(params: {
   tgt: string;
   extractedText: string;
-  dlaLayout: DlaPageLayout | null;
+  dlaLayouts: readonly DlaPageLayout[];
   baseName: string;
   ocrInfo: { text?: string; confidence?: number | null };
   ocrMetadata: Record<string, unknown> | undefined;
   preserveTables?: boolean;
 }): ConversionResult | null {
-  const { tgt, extractedText, dlaLayout, baseName, ocrInfo, ocrMetadata } = params;
+  const { tgt, extractedText, dlaLayouts, baseName, ocrInfo, ocrMetadata } = params;
   const preserveTables = params.preserveTables !== false;
   const ocrFields = {
     ocrExtractedText: ocrInfo.text,
@@ -676,15 +689,21 @@ function renderPdfTextTarget(params: {
   };
 
   if (tgt === 'txt') {
-    const textToEmit = dlaLayout && dlaLayout.fullText ? dlaLayout.fullText : extractedText;
+    const textToEmit =
+      dlaLayouts.length === 1 && dlaLayouts[0].fullText
+        ? dlaLayouts[0].fullText
+        : extractedText;
     const buffer = Buffer.from(textToEmit, 'utf-8');
     return { buffer, mimeType: 'text/plain', filename: `${baseName}.txt`, size: buffer.length, ...ocrFields };
   }
 
+  const nonEmptyLayouts = dlaLayouts.filter((layout) => layout.blocks.length > 0);
   if (tgt === 'html') {
     const bodyContent =
-      dlaLayout && dlaLayout.blocks.length > 0
-        ? dlaLayout.blocks.map((b) => renderDlaBlockHtml(b, preserveTables)).join('\n')
+      nonEmptyLayouts.length > 0
+        ? nonEmptyLayouts
+            .map((layout) => layout.blocks.map((b) => renderDlaBlockHtml(b, preserveTables)).join('\n'))
+            .join('\n<hr style="border:none;border-top:1px solid #E1E4EE;margin:2rem 0;"/>\n')
         : `<pre>${escapeMarkupAttribute(extractedText)}</pre>`;
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeMarkupAttribute(
       baseName
@@ -695,8 +714,10 @@ function renderPdfTextTarget(params: {
 
   if (tgt === 'md') {
     const mdText =
-      dlaLayout && dlaLayout.blocks.length > 0
-        ? dlaLayout.blocks.map((b) => renderDlaBlockMarkdown(b, preserveTables)).join('\n\n')
+      nonEmptyLayouts.length > 0
+        ? nonEmptyLayouts
+            .map((layout) => layout.blocks.map((b) => renderDlaBlockMarkdown(b, preserveTables)).join('\n\n'))
+            .join('\n\n---\n\n')
         : extractedText;
     const buffer = Buffer.from(mdText, 'utf-8');
     return { buffer, mimeType: 'text/markdown', filename: `${baseName}.md`, size: buffer.length, ...ocrFields };
@@ -715,12 +736,13 @@ function renderStructuredOrOcrTableHtmlMd(params: {
   structuredPdf: ExtractedPdfDocument | null;
   extractedText: string;
   pageOcrResults: ReadonlyMap<number, OcrResult>;
+  pageAnalyses: readonly PdfPageAnalysis[];
   baseName: string;
   options: ConversionOptions;
   ocrInfo: { text?: string; confidence?: number | null };
   ocrMetadata: Record<string, unknown> | undefined;
 }): ConversionResult | null {
-  const { tgt, structuredPdf, extractedText, pageOcrResults, baseName, options, ocrInfo, ocrMetadata } = params;
+  const { tgt, structuredPdf, extractedText, pageOcrResults, pageAnalyses, baseName, options, ocrInfo, ocrMetadata } = params;
   if (tgt !== 'html' && tgt !== 'md') return null;
   const structuredModel = structuredPdfModel(structuredPdf, extractedText, pageOcrResults.size);
   if (structuredModel !== null) {
@@ -731,7 +753,7 @@ function renderStructuredOrOcrTableHtmlMd(params: {
     return structuredPdfResult(tgt, structuredModel, baseName, options, omitScanBackdrop);
   }
   if (pageOcrResults.size === 0 || options.preserveTables === false) return null;
-  const ocrTableResult = structuredPdfResult(tgt, buildOcrBorderlessTableModel(pageOcrResults), baseName, options, true);
+  const ocrTableResult = structuredPdfResult(tgt, buildOcrStructuredTableModel(pageOcrResults, pageAnalyses), baseName, options, true);
   if (ocrTableResult === null) return null;
   return {
     ...ocrTableResult,
@@ -827,10 +849,10 @@ async function convertPdfDocumentSource(
   });
 
   const ocrMetadata = pdfOcrMetadata(pageOcrResults);
-  const dlaLayout = resolveSinglePageDlaLayout(collectDlaBoxes(pageOcrResults), pageOcrResults, pageAnalyses);
+  const dlaLayouts = resolvePageDlaLayouts(pageOcrResults, pageAnalyses);
 
   if (tgt === 'txt') {
-    return renderPdfTextTarget({ tgt, extractedText, dlaLayout, baseName, ocrInfo, ocrMetadata, preserveTables: options.preserveTables });
+    return renderPdfTextTarget({ tgt, extractedText, dlaLayouts, baseName, ocrInfo, ocrMetadata, preserveTables: options.preserveTables });
   }
 
   const structuredResult = renderStructuredOrOcrTableHtmlMd({
@@ -838,6 +860,7 @@ async function convertPdfDocumentSource(
     structuredPdf,
     extractedText,
     pageOcrResults,
+    pageAnalyses,
     baseName,
     options,
     ocrInfo,
@@ -845,7 +868,7 @@ async function convertPdfDocumentSource(
   });
   if (structuredResult !== null) return structuredResult;
 
-  const textTarget = renderPdfTextTarget({ tgt, extractedText, dlaLayout, baseName, ocrInfo, ocrMetadata, preserveTables: options.preserveTables });
+  const textTarget = renderPdfTextTarget({ tgt, extractedText, dlaLayouts, baseName, ocrInfo, ocrMetadata, preserveTables: options.preserveTables });
   if (textTarget !== null) return textTarget;
 
   if (tgt === 'pdf') {

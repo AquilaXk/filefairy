@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import JSZip from 'jszip';
 import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib';
 import sharp from 'sharp';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +12,10 @@ import { convertFile } from '../src/lib/conversions/index';
 import * as ocrMod from '../src/lib/conversions/ocr';
 import { performOcr, recognizePage, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import { renderOcrSearchablePdf } from '../src/lib/conversions/ocr-direct-pdf';
+import { renderDlaBlockHtml, renderDlaBlockMarkdown } from '../src/lib/conversions/document';
+import { parseAllXlsxWorksheets } from '../src/lib/conversions/office';
 import { readPdfContentForOffice } from '../src/lib/conversions/pdf-office';
+import { sheetsOfPdf } from '../src/lib/conversions/pdf-sheets';
 import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import * as onnxHelper from '../src/lib/conversions/ocr-onnx-helper';
 import { onnxOcrUnavailableReason } from '../src/lib/conversions/ocr-onnx-helper';
@@ -30,6 +34,8 @@ import {
   tagRuledTableCells,
 } from '../src/lib/conversions/ocr-ruled-table';
 import {
+  decodeAscii85Stream,
+  decodeAsciiHexStream,
   inspectPageTextRenderModes,
   stripInvisibleTextBlocks,
   stripPageInvisibleOcrText,
@@ -725,5 +731,373 @@ describe('OCR AbortSignal propagation and pdf-office redo digital-page guard (po
     if (content.kind === 'layout') {
       expect(content.extracted.text).toContain('Digital vector invoice line one');
     }
+  });
+});
+
+function ascii85Encode(bytes: Uint8Array): Buffer {
+  let out = '';
+  let i = 0;
+  while (i + 4 <= bytes.length) {
+    const val = (((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0);
+    if (val === 0) {
+      out += 'z';
+    } else {
+      let n = val;
+      const chars: number[] = new Array<number>(5);
+      for (let k = 4; k >= 0; k--) {
+        chars[k] = (n % 85) + 0x21;
+        n = Math.floor(n / 85);
+      }
+      out += String.fromCharCode(...chars);
+    }
+    i += 4;
+  }
+  const rem = bytes.length - i;
+  if (rem > 0) {
+    const pad = [0, 0, 0, 0];
+    for (let k = 0; k < rem; k++) pad[k] = bytes[i + k];
+    let n = (((pad[0] << 24) | (pad[1] << 16) | (pad[2] << 8) | pad[3]) >>> 0);
+    const chars: number[] = new Array<number>(5);
+    for (let k = 4; k >= 0; k--) {
+      chars[k] = (n % 85) + 0x21;
+      n = Math.floor(n / 85);
+    }
+    out += String.fromCharCode(...chars.slice(0, rem + 1));
+  }
+  return Buffer.from(`${out}~>`, 'latin1');
+}
+
+describe('Structured OCR Export (DOCX, XLSX, HTML, Markdown) and redo stripping hardening (policy 654)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function blankScanPdf(pageCount: number): Promise<Buffer> {
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < pageCount; i++) doc.addPage([612, 792]);
+    return Buffer.from(await doc.save());
+  }
+
+  function sampleMultiPageOcrMap(): Map<number, ocrMod.OcrResult> {
+    const page1Blocks: OcrLineBlock[] = [
+      {
+        text: 'Quarterly Sales Summary',
+        bbox: { x: 60, y: 120, width: 420, height: 32 },
+        rowHeight: 32,
+        words: [
+          { text: 'Quarterly', bbox: { x: 60, y: 120, width: 140, height: 32 }, confidence: 0.98 },
+          { text: 'Sales', bbox: { x: 210, y: 120, width: 90, height: 32 }, confidence: 0.98 },
+          { text: 'Summary', bbox: { x: 310, y: 120, width: 170, height: 32 }, confidence: 0.98 },
+        ],
+      },
+      {
+        text: 'Region',
+        tableId: 'ruled-table-0',
+        bbox: { x: 60, y: 200, width: 120, height: 18, tableCell: { rowIndex: 0, colIndex: 0 } },
+        rowHeight: 16,
+        words: [{ text: 'Region', bbox: { x: 60, y: 200, width: 120, height: 18 }, confidence: 0.97 }],
+      },
+      {
+        text: 'Units',
+        tableId: 'ruled-table-0',
+        bbox: { x: 240, y: 200, width: 100, height: 18, tableCell: { rowIndex: 0, colIndex: 1 } },
+        rowHeight: 16,
+        words: [{ text: 'Units', bbox: { x: 240, y: 200, width: 100, height: 18 }, confidence: 0.97 }],
+      },
+      {
+        text: 'Revenue',
+        tableId: 'ruled-table-0',
+        bbox: { x: 400, y: 200, width: 120, height: 18, tableCell: { rowIndex: 0, colIndex: 2 } },
+        rowHeight: 16,
+        words: [{ text: 'Revenue', bbox: { x: 400, y: 200, width: 120, height: 18 }, confidence: 0.97 }],
+      },
+      {
+        text: 'North',
+        tableId: 'ruled-table-0',
+        bbox: { x: 60, y: 240, width: 120, height: 18, tableCell: { rowIndex: 1, colIndex: 0 } },
+        rowHeight: 16,
+        words: [{ text: 'North', bbox: { x: 60, y: 240, width: 120, height: 18 }, confidence: 0.96 }],
+      },
+      {
+        text: '140',
+        tableId: 'ruled-table-0',
+        bbox: { x: 240, y: 240, width: 100, height: 18, tableCell: { rowIndex: 1, colIndex: 1 } },
+        rowHeight: 16,
+        words: [{ text: '140', bbox: { x: 240, y: 240, width: 100, height: 18 }, confidence: 0.96 }],
+      },
+      {
+        text: '4200.00',
+        tableId: 'ruled-table-0',
+        bbox: { x: 400, y: 240, width: 120, height: 18, tableCell: { rowIndex: 1, colIndex: 2 } },
+        rowHeight: 16,
+        words: [{ text: '4200.00', bbox: { x: 400, y: 240, width: 120, height: 18 }, confidence: 0.96 }],
+      },
+      {
+        text: 'South',
+        tableId: 'ruled-table-0',
+        bbox: { x: 60, y: 280, width: 120, height: 18, tableCell: { rowIndex: 2, colIndex: 0 } },
+        rowHeight: 16,
+        words: [{ text: 'South', bbox: { x: 60, y: 280, width: 120, height: 18 }, confidence: 0.96 }],
+      },
+      {
+        text: '95',
+        tableId: 'ruled-table-0',
+        bbox: { x: 240, y: 280, width: 100, height: 18, tableCell: { rowIndex: 2, colIndex: 1 } },
+        rowHeight: 16,
+        words: [{ text: '95', bbox: { x: 240, y: 280, width: 100, height: 18 }, confidence: 0.96 }],
+      },
+      {
+        text: '2850.00',
+        tableId: 'ruled-table-0',
+        bbox: { x: 400, y: 280, width: 120, height: 18, tableCell: { rowIndex: 2, colIndex: 2 } },
+        rowHeight: 16,
+        words: [{ text: '2850.00', bbox: { x: 400, y: 280, width: 120, height: 18 }, confidence: 0.96 }],
+      },
+      {
+        text: 'Prepared by regional operations team.',
+        bbox: { x: 60, y: 360, width: 420, height: 16 },
+        rowHeight: 16,
+        words: [{ text: 'Prepared by regional operations team.', bbox: { x: 60, y: 360, width: 420, height: 16 }, confidence: 0.95 }],
+      },
+    ];
+
+    const page2Blocks: OcrLineBlock[] = [
+      {
+        text: 'Appendix Notes',
+        bbox: { x: 60, y: 120, width: 300, height: 30 },
+        rowHeight: 30,
+        words: [
+          { text: 'Appendix', bbox: { x: 60, y: 120, width: 160, height: 30 }, confidence: 0.97 },
+          { text: 'Notes', bbox: { x: 230, y: 120, width: 130, height: 30 }, confidence: 0.97 },
+        ],
+      },
+      {
+        text: 'All figures verified prior to close.',
+        bbox: { x: 60, y: 200, width: 420, height: 16 },
+        rowHeight: 16,
+        words: [{ text: 'All figures verified prior to close.', bbox: { x: 60, y: 200, width: 420, height: 16 }, confidence: 0.95 }],
+      },
+      {
+        text: 'No adjustments pending for next cycle.',
+        bbox: { x: 60, y: 240, width: 420, height: 16 },
+        rowHeight: 16,
+        words: [{ text: 'No adjustments pending for next cycle.', bbox: { x: 60, y: 240, width: 420, height: 16 }, confidence: 0.95 }],
+      },
+    ];
+
+    return new Map<number, ocrMod.OcrResult>([
+      [
+        1,
+        {
+          text: 'Quarterly Sales Summary\nRegion Units Revenue\nNorth 140 4200.00\nSouth 95 2850.00\nPrepared by regional operations team.',
+          confidence: 0.96,
+          wordCount: 18,
+          lines: [
+            'Quarterly Sales Summary',
+            'Region Units Revenue',
+            'North 140 4200.00',
+            'South 95 2850.00',
+            'Prepared by regional operations team.',
+          ],
+          lineBlocks: page1Blocks,
+          imageWidth: 800,
+          imageHeight: 1000,
+          language: 'eng',
+        },
+      ],
+      [
+        2,
+        {
+          text: 'Appendix Notes\nAll figures verified prior to close.\nNo adjustments pending for next cycle.',
+          confidence: 0.95,
+          wordCount: 14,
+          lines: [
+            'Appendix Notes',
+            'All figures verified prior to close.',
+            'No adjustments pending for next cycle.',
+          ],
+          lineBlocks: page2Blocks,
+          imageWidth: 800,
+          imageHeight: 1000,
+          language: 'eng',
+        },
+      ],
+    ]);
+  }
+
+  it('exports multi-page scanned PDF to DOCX with real <w:tbl> and headings, XLSX with multi-column rows, and HTML/MD with real tables and per-page DLA', async () => {
+    const scanPdf = await blankScanPdf(2);
+    vi.spyOn(ocrMod, 'recognizeRenderedPdfPages').mockImplementation(async () => sampleMultiPageOcrMap());
+
+    // 1. DOCX: real WordprocessingML table (<w:tbl>) + Heading2 + page content
+    const docxRes = await convertFile(scanPdf, 'pdf', 'docx', { ocrEnabled: true, ocrLanguage: 'eng' }, 'report.pdf');
+    const docxZip = await JSZip.loadAsync(docxRes.buffer);
+    const docXml = await docxZip.file('word/document.xml')!.async('text');
+    expect(docXml).toContain('<w:tbl>');
+    expect(docXml).toContain('Heading2');
+    expect(docXml).toContain('Quarterly Sales Summary');
+    expect(docXml).toContain('4200.00');
+    expect(docXml).toContain('Appendix Notes');
+
+    // 2. XLSX: page 1 emits multi-column table sheet, page 2 falls back to 1-column text sheet
+    const xlsxRes = await convertFile(scanPdf, 'pdf', 'xlsx', { ocrEnabled: true, ocrLanguage: 'eng' }, 'report.pdf');
+    const sheets = await parseAllXlsxWorksheets(xlsxRes.buffer);
+    expect(sheets.map((s) => s.name)).toEqual(['Page 1 Table 1', 'Page 2']);
+    expect(sheets[0].rows).toEqual([
+      ['Region', 'Units', 'Revenue'],
+      ['North', '140', '4200.00'],
+      ['South', '95', '2850.00'],
+    ]);
+    expect(sheets[1].rows[0]).toEqual(['Appendix Notes']);
+
+    // 3. HTML: multi-column <table> (<th>/<td>) + headings across 2 pages, no <pre> collapse
+    const htmlRes = await convertFile(scanPdf, 'pdf', 'html', { ocrEnabled: true, ocrLanguage: 'eng' }, 'report.pdf');
+    const html = htmlRes.buffer.toString('utf-8');
+    expect(html).not.toContain('<pre>');
+    expect(html).toContain('<th>Region</th><th>Units</th><th>Revenue</th>');
+    expect(html).toContain('<td>North</td><td>140</td><td>4200.00</td>');
+    expect(html).toContain('Appendix Notes');
+
+    // 4. Markdown: GFM multi-column pipe table across 2 pages
+    const mdRes = await convertFile(scanPdf, 'pdf', 'md', { ocrEnabled: true, ocrLanguage: 'eng' }, 'report.pdf');
+    const md = mdRes.buffer.toString('utf-8');
+    expect(md).toContain('| Region | Units | Revenue |');
+    expect(md).toContain('| North | 140 | 4200.00 |');
+    expect(md).toContain('## Quarterly Sales Summary');
+    expect(md).toContain('Appendix Notes');
+  });
+
+  it('runs per-page DLA on multi-page prose-only scanned PDFs (no <pre> collapse) and renders multi-column DLA table blocks', async () => {
+    const scanPdf = await blankScanPdf(2);
+    const proseOnly = sampleMultiPageOcrMap();
+    // Replace page 1 with a prose-only page so we test the non-table DLA HTML/MD path directly across 2 pages.
+    proseOnly.set(1, {
+      ...proseOnly.get(2)!,
+      text: 'Chapter One\nFirst page body paragraph.',
+      lines: ['Chapter One', 'First page body paragraph.'],
+      lineBlocks: [
+        {
+          text: 'Chapter One',
+          bbox: { x: 60, y: 120, width: 260, height: 32 },
+          rowHeight: 32,
+          words: [{ text: 'Chapter One', bbox: { x: 60, y: 120, width: 260, height: 32 }, confidence: 0.97 }],
+        },
+        {
+          text: 'First page body paragraph.',
+          bbox: { x: 60, y: 200, width: 380, height: 16 },
+          rowHeight: 16,
+          words: [{ text: 'First page body paragraph.', bbox: { x: 60, y: 200, width: 380, height: 16 }, confidence: 0.96 }],
+        },
+      ],
+    });
+    vi.spyOn(ocrMod, 'recognizeRenderedPdfPages').mockImplementation(async () => proseOnly);
+
+    const htmlRes = await convertFile(scanPdf, 'pdf', 'html', { ocrEnabled: true, ocrLanguage: 'eng' }, 'prose2.pdf');
+    const html = htmlRes.buffer.toString('utf-8');
+    expect(html).not.toContain('<pre>');
+    expect(html).toContain('<h2');
+    expect(html).toContain('Chapter One');
+    expect(html).toContain('Appendix Notes');
+
+    // Direct test of renderDlaBlockHtml / renderDlaBlockMarkdown on a multi-column table block
+    const tableBlock = {
+      id: 'block_table_1',
+      type: 'table' as const,
+      bbox: { x: 20, y: 100, width: 500, height: 80 },
+      text: 'Item\tQty\tPrice\nBolt\t10\t2.50',
+      readingOrder: 1,
+      columnIndex: 0,
+      lineCount: 2,
+      items: [
+        { x: 20, y: 100, width: 100, height: 18, text: 'Item' },
+        { x: 200, y: 100, width: 80, height: 18, text: 'Qty' },
+        { x: 350, y: 100, width: 100, height: 18, text: 'Price' },
+        { x: 20, y: 132, width: 100, height: 18, text: 'Bolt' },
+        { x: 200, y: 132, width: 80, height: 18, text: '10' },
+        { x: 350, y: 132, width: 100, height: 18, text: '2.50' },
+      ],
+    };
+    const renderedHtml = renderDlaBlockHtml(tableBlock, true);
+    expect(renderedHtml).toContain('<thead><tr><th>Item</th><th>Qty</th><th>Price</th></tr></thead>');
+    expect(renderedHtml).toContain('<tbody><tr><td>Bolt</td><td>10</td><td>2.50</td></tr></tbody>');
+    const renderedMd = renderDlaBlockMarkdown(tableBlock, true);
+    expect(renderedMd).toBe('| Item | Qty | Price |\n| --- | --- | --- |\n| Bolt | 10 | 2.50 |');
+
+    // Also verify sheetsOfPdf directly with borderless OCR tables
+    const borderlessSheet = sheetsOfPdf({
+      layout: null,
+      recognized: new Map([[1, proseOnly.get(2)!.text]]),
+      ocrResults: sampleMultiPageOcrMap(),
+    });
+    expect(borderlessSheet.sheets[0].name).toBe('Page 1 Table 1');
+    expect(borderlessSheet.sheets[0].rows.length).toBe(3);
+  });
+
+  it('strips cross-stream BT..ET invisible OCR blocks across /Contents [...] arrays while preserving visible text', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText('Visible anchor', { x: 40, y: 700, size: 12, font });
+    const ctx = doc.context;
+
+    // Stream 1 opens BT and sets 3 Tr; Stream 2 emits the invisible word and closes ET; Stream 3 has visible text.
+    const s1 = ctx.register(ctx.flateStream(Buffer.from('BT /F1 12 Tf 3 Tr 40 600 Td ', 'latin1')));
+    const s2 = ctx.register(ctx.flateStream(Buffer.from('(StaleGhostCrossStream) Tj ET\n', 'latin1')));
+    const s3 = ctx.register(ctx.flateStream(Buffer.from('BT /F1 12 Tf 0 Tr 40 500 Td (KeptVisibleLine) Tj ET\n', 'latin1')));
+    page.node.set(PDFName.of('Contents'), ctx.obj([s1, s2, s3]));
+
+    const inspected = inspectPageTextRenderModes(page);
+    expect(inspected).toEqual({ invisibleTextBlocks: 1, visibleTextBlocks: 1 });
+
+    const stripped = stripPageInvisibleOcrText(page);
+    expect(stripped).toEqual({ strippedInvisibleBlocks: 1, visibleTextBlocks: 1 });
+
+    const after = inspectPageTextRenderModes(page);
+    expect(after).toEqual({ invisibleTextBlocks: 0, visibleTextBlocks: 1 });
+  });
+
+  it('decodes /ASCII85Decode, /ASCIIHexDecode, and multi-filter chains for redo stripping and fails closed on bounds/malformed streams', async () => {
+    const streamPayload = Buffer.from(
+      'BT /F1 12 Tf 3 Tr (HiddenOcr) Tj ET\nBT /F1 12 Tf 0 Tr (RealVisible) Tj ET\n',
+      'latin1'
+    );
+
+    // 1. /ASCII85Decode
+    const docA85 = await PDFDocument.create();
+    const pA85 = docA85.addPage([612, 792]);
+    const a85Dict = docA85.context.obj({ Filter: PDFName.of('ASCII85Decode') });
+    const a85Bytes = ascii85Encode(streamPayload);
+    a85Dict.set(PDFName.of('Length'), docA85.context.obj(a85Bytes.length));
+    const a85Ref = docA85.context.register(docA85.context.stream(a85Bytes, { Filter: PDFName.of('ASCII85Decode') }));
+    pA85.node.set(PDFName.of('Contents'), a85Ref);
+    expect(stripPageInvisibleOcrText(pA85)).toEqual({ strippedInvisibleBlocks: 1, visibleTextBlocks: 1 });
+    expect(inspectPageTextRenderModes(pA85)).toEqual({ invisibleTextBlocks: 0, visibleTextBlocks: 1 });
+
+    // 2. /ASCIIHexDecode
+    const docHex = await PDFDocument.create();
+    const pHex = docHex.addPage([612, 792]);
+    const hexBytes = Buffer.from(`${streamPayload.toString('hex')}>`, 'latin1');
+    const hexRef = docHex.context.register(docHex.context.stream(hexBytes, { Filter: PDFName.of('ASCIIHexDecode') }));
+    pHex.node.set(PDFName.of('Contents'), hexRef);
+    expect(stripPageInvisibleOcrText(pHex)).toEqual({ strippedInvisibleBlocks: 1, visibleTextBlocks: 1 });
+
+    // 3. Multi-filter chain [/ASCII85Decode /FlateDecode]
+    const docChain = await PDFDocument.create();
+    const pChain = docChain.addPage([612, 792]);
+    const chainedBytes = ascii85Encode(zlib.deflateSync(streamPayload));
+    const chainRef = docChain.context.register(
+      docChain.context.stream(chainedBytes, { Filter: [PDFName.of('ASCII85Decode'), PDFName.of('FlateDecode')] })
+    );
+    pChain.node.set(PDFName.of('Contents'), chainRef);
+    expect(stripPageInvisibleOcrText(pChain)).toEqual({ strippedInvisibleBlocks: 1, visibleTextBlocks: 1 });
+    expect(inspectPageTextRenderModes(pChain)).toEqual({ invisibleTextBlocks: 0, visibleTextBlocks: 1 });
+
+    // 4. Fail-closed bounds & malformed inputs
+    expect(decodeAscii85Stream(Buffer.from('!z~>', 'latin1'), 1024)).toBeNull(); // 'z' mid-tuple
+    expect(decodeAscii85Stream(Buffer.from('!~>', 'latin1'), 1024)).toBeNull(); // 1-char trailing tuple
+    expect(decodeAscii85Stream(Buffer.from('uuuuu~>', 'latin1'), 1024)).toBeNull(); // > 0xffffffff overflow
+    expect(decodeAsciiHexStream(Buffer.from('41GG>', 'latin1'), 1024)).toBeNull(); // invalid hex
+    expect(() => decodeAscii85Stream(Buffer.from('zzzz~>', 'latin1'), 8)).toThrow(DecompressionLimitError);
+    expect(() => decodeAsciiHexStream(Buffer.from('414243444546>', 'latin1'), 4)).toThrow(DecompressionLimitError);
   });
 });
