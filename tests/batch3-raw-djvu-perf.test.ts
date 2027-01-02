@@ -29,19 +29,19 @@ describe('RAW 8-bit decode flags, OMP_NUM_THREADS, and 8/16-bit TIFF layout read
     if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
   });
 
-  it('omits -6 for strictly 8-bit targets and keeps -6 for deep/lossless/HDR targets', () => {
-    for (const target of ['jpg', 'jpeg', 'webp', 'gif', 'bmp', 'ico', 'tga', 'ppm', 'pnm']) {
+  it('omits -6 for strictly 8-bit targets and keeps -6 for JPEG and deep/lossless/HDR targets', () => {
+    for (const target of ['webp', 'gif', 'bmp', 'ico', 'tga', 'ppm', 'pnm']) {
       expect(rawDecodeFlagsFor(target), target).toEqual(RAW_DECODE_FLAGS_8BIT);
       expect(rawDecodeFlagsFor(target), target).not.toContain('-6');
     }
-    for (const target of ['avif', 'png', 'tiff', 'tif', 'jxl', 'heic', 'heif', 'jp2', 'psd', 'exr', 'hdr', 'dng', 'pdf']) {
+    for (const target of ['jpg', 'jpeg', 'avif', 'png', 'tiff', 'tif', 'jxl', 'heic', 'heif', 'jp2', 'psd', 'exr', 'hdr', 'dng', 'pdf']) {
       expect(rawDecodeFlagsFor(target), target).toEqual(RAW_DECODE_FLAGS);
       expect(rawDecodeFlagsFor(target), target).toContain('-6');
     }
     // Deep or gain-map options force 16-bit decode even for 8-bit targets.
-    expect(rawDecodeFlagsFor('jpg', { outputDepth: 16 })).toEqual(RAW_DECODE_FLAGS);
-    expect(rawDecodeFlagsFor('jpg', { colorDepth: 16 })).toEqual(RAW_DECODE_FLAGS);
-    expect(rawDecodeFlagsFor('jpg', { gainMap: true })).toEqual(RAW_DECODE_FLAGS);
+    expect(rawDecodeFlagsFor('webp', { outputDepth: 16 })).toEqual(RAW_DECODE_FLAGS);
+    expect(rawDecodeFlagsFor('webp', { colorDepth: 16 })).toEqual(RAW_DECODE_FLAGS);
+    expect(rawDecodeFlagsFor('webp', { gainMap: true })).toEqual(RAW_DECODE_FLAGS);
   });
 
   it('pins RAF to OMP_NUM_THREADS=1 and bounds non-RAF sensors to min(4, cores)', () => {

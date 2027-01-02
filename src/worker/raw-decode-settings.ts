@@ -12,9 +12,13 @@ export const RAW_DECODE_UNRECOGNIZED_PATTERN = /unsupported file format|not raw 
 export const RAW_DECODE_FLAGS: readonly string[] = ['-T', '-6', '-w', '-o', '1'];
 /** dcraw_emu: write an 8-bit sRGB TIFF (-T without -6) for strictly 8-bit output targets. */
 export const RAW_DECODE_FLAGS_8BIT: readonly string[] = ['-T', '-w', '-o', '1'];
-/** Strictly 8-bit image targets that do not benefit from 16-bit intermediate TIFF samples. */
+/**
+ * Strictly 8-bit image targets that do not benefit from 16-bit intermediate TIFF samples.
+ * JPEG (`jpg`/`jpeg`) keeps `-6` (16-bit) so high-bit-depth sensors (such as 14-bit Canon CR3)
+ * avoid 8-bit pre-quantization noise before `cjpegli`/libvips encoding.
+ */
 export const RAW_EIGHT_BIT_TARGETS: ReadonlySet<string> = new Set([
-  'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'ico', 'tga', 'ppm', 'pnm',
+  'webp', 'gif', 'bmp', 'ico', 'tga', 'ppm', 'pnm',
 ]);
 /** Maximum OpenMP threads passed to `dcraw_emu` for non-X-Trans camera sensors. */
 export const RAW_DECODE_MAX_OMP_THREADS = 4;
