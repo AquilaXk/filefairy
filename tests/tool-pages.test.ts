@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toolAccepts } from '../src/hooks/useToolRun';
 import { resultNameOf } from '../src/lib/tools/tool-client';
 import { defaultToolOptions, TOOLS_WITH_OPTIONS, WEB_TOOLS } from '../src/lib/tools/tool-names';
+import { parseToolOptions } from '../src/lib/tools/web-tools';
 import { parseConverterSlug } from '../src/lib/slug-parser';
 import { drop, mountSlug, paste, stubBrowser, unmountPage } from './helpers/mount-converter-page';
 
@@ -132,7 +133,6 @@ describe('what a tool run is called and starts with', () => {
       'media-package',
       'protect',
       'redact-pdf',
-      'remove-exif',
       'reorder-pages',
       'resize-image',
       'rotate',
@@ -427,32 +427,54 @@ describe('a split by ranges with no range', () => {
     expect(buttonNamed(actionName)!.disabled).toBe(true);
   });
 
-  it('aligns protect-pdf copy permission default with backend (unchecked) and submits explicit opt-in', async () => {
+  it('aligns protect-pdf granular permissions defaults with backend and submits print, modify, extract, annotate, and source PDF access', async () => {
     const host = await mountSlug(ConverterPageView, 'protect-pdf');
     await inQueue(host, [pdf('secret.pdf')]);
     buttons().find((button) => button.textContent?.trim() === 'Options')!.click();
-    const checkboxes = await vi.waitFor(() => {
-      const inputs = [...document.querySelectorAll<HTMLInputElement>('dialog input[type=checkbox]')];
-      expect(inputs).toHaveLength(3);
-      return inputs;
+    const printSelect = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLSelectElement>('#tool-protect-perm-print');
+      expect(el).not.toBeNull();
+      return el!;
     });
-    // print defaults to full (checked); copy/extract defaults to false (unchecked); modify defaults to none (unchecked).
-    expect(checkboxes[0].checked).toBe(true);
-    expect(checkboxes[1].checked).toBe(false);
-    expect(checkboxes[2].checked).toBe(false);
+    const modifySelect = document.querySelector<HTMLSelectElement>('#tool-protect-perm-modify')!;
+    const extractBox = document.querySelector<HTMLInputElement>('#tool-protect-perm-extract')!;
+    const annotateBox = document.querySelector<HTMLInputElement>('#tool-protect-perm-annotate')!;
+    // print defaults to full; modify defaults to none; extract and annotate default to unchecked.
+    expect(printSelect.value).toBe('full');
+    expect(modifySelect.value).toBe('none');
+    expect(extractBox.checked).toBe(false);
+    expect(annotateBox.checked).toBe(false);
+
+    const setField = (el: HTMLInputElement | HTMLSelectElement, value: string, eventType: 'input' | 'change') => {
+      const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+      el.dispatchEvent(new Event(eventType, { bubbles: true }));
+    };
 
     const userPass = document.querySelector<HTMLInputElement>('#tool-protect-user')!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(userPass, 'pw123');
-    userPass.dispatchEvent(new Event('input', { bubbles: true }));
-    checkboxes[1].click();
+    setField(userPass, 'pw123', 'input');
+    setField(printSelect, 'low', 'change');
+    setField(modifySelect, 'form', 'change');
+    extractBox.click();
+    annotateBox.click();
+    setField(document.querySelector<HTMLInputElement>('#tool-pdf-password')!, 'old-secret', 'input');
+    document.querySelector<HTMLInputElement>('#tool-pdf-confirm-rights')!.click();
     [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent?.trim() === 'Apply Options')!.click();
 
     await vi.waitFor(() => expect(buttonNamed('Protect')!.disabled).toBe(false));
     buttonNamed('Protect')!.click();
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     const form = calls[0].body as FormData;
-    const sent = JSON.parse(String(form.get('options'))) as { protect?: { permissions?: { extract?: boolean } } };
-    expect(sent.protect?.permissions?.extract).toBe(true);
+    const rawOptions = String(form.get('options'));
+    const parsed = parseToolOptions('protect', rawOptions);
+    expect(parsed.protect?.permissions).toEqual({
+      print: 'low',
+      modify: 'form',
+      extract: true,
+      annotate: true,
+    });
+    expect(parsed.password).toBe('old-secret');
+    expect(parsed.confirmEditRights).toBe(true);
   });
 
   it('enables unlock-pdf when confirmEditRights is checked without a user password', async () => {
@@ -685,5 +707,271 @@ describe('operation-scoped conversion OptionsModal', () => {
     rowOptionsButton().click();
     await vi.waitFor(() => expect(document.querySelector('#opt-pdf-optimize')).not.toBeNull());
     expect(document.querySelector('#opt-pdf-pdfa')).toBeNull();
+  });
+});
+
+describe('Batch 5 UI-vs-API option parity and P0 fixes', () => {
+  const setInput = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const setSelect = (el: HTMLSelectElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const applyModal = () => {
+    [...document.querySelectorAll<HTMLButtonElement>('dialog button')]
+      .find((b) => b.textContent?.trim() === 'Apply Options')!
+      .click();
+  };
+
+  it('omits the Options button on /remove-exif so no empty modal can open', async () => {
+    const host = await mountSlug(ConverterPageView, 'remove-exif');
+    await inQueue(host, [new File([new Uint8Array([0xff, 0xd8])], 'photo.jpg', { type: 'image/jpeg' })]);
+    expect(buttonNamed('Options')).toBeUndefined();
+    expect(buttonNamed('Remove EXIF')!.disabled).toBe(false);
+  });
+
+  it('clamps /package-media segmentSeconds to API bounds (2..10)', async () => {
+    const host = await mountSlug(ConverterPageView, 'package-media');
+    await inQueue(host, [new File([new Uint8Array(16)], 'clip.mp4', { type: 'video/mp4' })]);
+    buttonNamed('Options')!.click();
+    const segInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#tool-pkg-seconds');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(segInput.min).toBe('2');
+    expect(segInput.max).toBe('10');
+
+    setInput(segInput, '60');
+    applyModal();
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+
+    buttonNamed('Package media')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const parsed = parseToolOptions('media-package', String((calls[0].body as FormData).get('options')));
+    expect(parsed.packaging?.segmentSeconds).toBe(10);
+  });
+
+  it('exposes anchor position and mutually exclusive left/top coordinates on /crop-image', async () => {
+    const host = await mountSlug(ConverterPageView, 'crop-image');
+    await inQueue(host, [new File([new Uint8Array(16)], 'photo.png', { type: 'image/png' })]);
+    buttonNamed('Options')!.click();
+    const posSelect = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLSelectElement>('#tool-crop-position');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(posSelect.options.length).toBe(11);
+    setSelect(posSelect, 'attention');
+    applyModal();
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+
+    buttonNamed('Crop image')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const anchorParsed = parseToolOptions('crop-image', String((calls[0].body as FormData).get('options')));
+    expect(anchorParsed.crop).toEqual({ width: 512, height: 512, position: 'attention' });
+
+    // Re-open and switch to explicit coordinates mode.
+    calls[0].settle(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    await vi.waitFor(() => expect(summary()).toBe('Done'));
+    buttonNamed('Options')!.click();
+    const coordsRadio = await vi.waitFor(() => {
+      const radios = [...document.querySelectorAll<HTMLInputElement>('input[name="tool-crop-mode"]')];
+      expect(radios).toHaveLength(2);
+      return radios[1];
+    });
+    coordsRadio.click();
+    const leftInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#tool-crop-left');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const topInput = document.querySelector<HTMLInputElement>('#tool-crop-top')!;
+    setInput(leftInput, '40');
+    setInput(topInput, '25');
+    applyModal();
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+
+    buttonNamed('Crop image')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    const coordsParsed = parseToolOptions('crop-image', String((calls[1].body as FormData).get('options')));
+    expect(coordsParsed.crop).toEqual({ width: 512, height: 512, left: 40, top: 25 });
+  });
+
+  it('exposes all 10 positions, fontSize, fontColor, layer, and PDF password on /watermark-pdf', async () => {
+    const host = await mountSlug(ConverterPageView, 'watermark-pdf');
+    await inQueue(host, [pdf('doc.pdf')]);
+    buttonNamed('Options')!.click();
+    const posSelect = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLSelectElement>('#tool-wm-position');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(posSelect.options.length).toBe(10);
+    setInput(document.querySelector<HTMLInputElement>('#tool-wm-text')!, 'DRAFT');
+    setInput(document.querySelector<HTMLInputElement>('#tool-wm-font-size')!, '48');
+    setInput(document.querySelector<HTMLInputElement>('#tool-wm-font-color')!, '#1e40af');
+    setSelect(posSelect, 'bottom-left');
+    setSelect(document.querySelector<HTMLSelectElement>('#tool-wm-layer')!, 'under');
+    setInput(document.querySelector<HTMLInputElement>('#tool-pdf-password')!, 'open-pw');
+    applyModal();
+
+    await vi.waitFor(() => expect(buttonNamed('Watermark')!.disabled).toBe(false));
+    buttonNamed('Watermark')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const parsed = parseToolOptions('watermark', String((calls[0].body as FormData).get('options')));
+    expect(parsed.watermark).toMatchObject({
+      text: 'DRAFT',
+      fontSize: 48,
+      fontColor: '#1e40af',
+      position: 'bottom-left',
+      layer: 'under',
+    });
+    expect(parsed.password).toBe('open-pw');
+  });
+
+  it('exposes subFilter, name, contactInfo, visible stamp, and PDF password on /sign-pdf', async () => {
+    const host = await mountSlug(ConverterPageView, 'sign-pdf');
+    await inQueue(host, [pdf('contract.pdf')]);
+    buttonNamed('Options')!.click();
+    const pemRadio = await vi.waitFor(() => {
+      const radios = [...document.querySelectorAll<HTMLInputElement>('input[name="sign-cred-mode"]')];
+      expect(radios).toHaveLength(2);
+      return radios[1];
+    });
+    pemRadio.click();
+    const certInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLTextAreaElement>('#tool-sign-cert');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    setInput(certInput, '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----');
+    setInput(document.querySelector<HTMLTextAreaElement>('#tool-sign-key')!, '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----');
+    setSelect(document.querySelector<HTMLSelectElement>('#tool-sign-subfilter')!, 'ETSI.CAdES.detached');
+    setInput(document.querySelector<HTMLInputElement>('#tool-sign-name')!, 'Jane Doe');
+    setInput(document.querySelector<HTMLInputElement>('#tool-sign-contact')!, 'jane@example.com');
+    document.querySelector<HTMLInputElement>('#tool-sign-visible-enabled')!.click();
+    const visibleText = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#tool-sign-visible-text');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    setInput(visibleText, 'Approved');
+    setInput(document.querySelector<HTMLInputElement>('#tool-sign-visible-page')!, '2');
+    setInput(document.querySelector<HTMLInputElement>('#tool-pdf-password')!, 'doc-pw');
+    applyModal();
+
+    await vi.waitFor(() => expect(buttonNamed('Sign PDF')!.disabled).toBe(false));
+    buttonNamed('Sign PDF')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const parsed = parseToolOptions('sign-pdf', String((calls[0].body as FormData).get('options')));
+    expect(parsed.sign).toMatchObject({
+      subFilter: 'ETSI.CAdES.detached',
+      name: 'Jane Doe',
+      contactInfo: 'jane@example.com',
+      visible: { page: 2, x: 36, y: 36, width: 220, height: 64, text: 'Approved' },
+    });
+    expect(parsed.password).toBe('doc-pw');
+  });
+
+  it('exposes color, mode, dpi, structured regions, and PDF password on /redact-pdf', async () => {
+    const host = await mountSlug(ConverterPageView, 'redact-pdf');
+    await inQueue(host, [pdf('private.pdf')]);
+    buttonNamed('Options')!.click();
+    const modeSelect = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLSelectElement>('#tool-redact-mode');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    setSelect(document.querySelector<HTMLSelectElement>('#tool-redact-preset')!, '');
+    setSelect(modeSelect, 'rasterize');
+    setInput(document.querySelector<HTMLInputElement>('#tool-redact-dpi')!, '240');
+    setInput(document.querySelector<HTMLInputElement>('#tool-redact-color')!, '#111827');
+    [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent?.includes('Add region'))!.click();
+    const regionPage = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#tool-redact-region-0-page');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    setInput(regionPage, '2');
+    setInput(document.querySelector<HTMLInputElement>('#tool-redact-region-0-x')!, '100');
+    setInput(document.querySelector<HTMLInputElement>('#tool-pdf-password')!, 'redact-pw');
+    applyModal();
+
+    await vi.waitFor(() => expect(buttonNamed('Redact PDF')!.disabled).toBe(false));
+    buttonNamed('Redact PDF')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const parsed = parseToolOptions('redact-pdf', String((calls[0].body as FormData).get('options')));
+    expect(parsed.redact).toMatchObject({
+      mode: 'rasterize',
+      dpi: 240,
+      color: '#111827',
+      regions: [{ page: 2, x: 100, y: 72, width: 180, height: 24 }],
+    });
+    expect(parsed.password).toBe('redact-pw');
+  });
+
+  it('exposes Creator/Producer and explicit null field removal on /edit-metadata', async () => {
+    const host = await mountSlug(ConverterPageView, 'edit-metadata');
+    await inQueue(host, [pdf('report.pdf')]);
+    buttonNamed('Options')!.click();
+    const creatorInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#tool-meta-creator');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    setInput(creatorInput, 'FileFairy Studio');
+    setInput(document.querySelector<HTMLInputElement>('#tool-meta-producer')!, 'PDF Writer');
+    document.querySelector<HTMLInputElement>('#tool-meta-clear-author')!.click();
+    expect(document.querySelector<HTMLInputElement>('#tool-meta-author')!.disabled).toBe(true);
+    setInput(document.querySelector<HTMLInputElement>('#tool-pdf-password')!, 'meta-pw');
+    applyModal();
+
+    await vi.waitFor(() => expect(buttonNamed('Save metadata')!.disabled).toBe(false));
+    buttonNamed('Save metadata')!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/tools/edit-metadata')).toBe(true));
+    const submitCall = calls.find((c) => c.url === '/api/tools/edit-metadata')!;
+    const parsed = parseToolOptions('edit-metadata', String((submitCall.body as FormData).get('options')));
+    expect(parsed.metadata?.set).toEqual({
+      Creator: 'FileFairy Studio',
+      Producer: 'PDF Writer',
+      Author: null,
+    });
+    expect(parsed.password).toBe('meta-pw');
+  });
+
+  it.each([
+    ['split-pdf', 'split', 'Split'],
+    ['rotate-pdf', 'rotate', 'Rotate'],
+    ['extract-pdf-pages', 'extract-pages', 'Extract pages'],
+    ['delete-pdf-pages', 'delete-pages', 'Delete pages'],
+    ['reorder-pdf-pages', 'reorder-pages', 'Reorder pages'],
+  ] as const)('exposes encrypted PDF password access on /%s', async (slug, tool, actionName) => {
+    const host = await mountSlug(ConverterPageView, slug);
+    await inQueue(host, [pdf('locked.pdf')]);
+    buttonNamed('Options')!.click();
+    const pwInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#tool-pdf-password');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    if (tool === 'extract-pages' || tool === 'delete-pages') {
+      setInput(document.querySelector<HTMLInputElement>('#tool-pages-input')!, '1');
+    } else if (tool === 'reorder-pages') {
+      setInput(document.querySelector<HTMLInputElement>('#tool-reorder-input')!, '1');
+    }
+    setInput(pwInput, 'locked-123');
+    document.querySelector<HTMLInputElement>('#tool-pdf-confirm-rights')!.click();
+    applyModal();
+
+    await vi.waitFor(() => expect(buttonNamed(actionName)!.disabled).toBe(false));
+    buttonNamed(actionName)!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const parsed = parseToolOptions(tool, String((calls[0].body as FormData).get('options')));
+    expect(parsed.password).toBe('locked-123');
+    expect(parsed.confirmEditRights).toBe(true);
   });
 });

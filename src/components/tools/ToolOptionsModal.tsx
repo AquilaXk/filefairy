@@ -7,6 +7,14 @@ import { useModalDialog } from '@/hooks/useModalDialog';
 import { defaultToolOptions, type MetadataEditsMap, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SECTION_HEADING_CLASS, SELECT_CLASS } from '../workbench/options/section-primitives';
 import {
+  CHECKBOX_ROW_CLASS,
+  ColorField,
+  parseOptionalNumberInput,
+  PDF_ACCESS_TOOLS,
+  PdfAccessSection,
+  type OptionsTranslator,
+} from './ToolOptionPrimitives';
+import {
   CreateThumbnailSection,
   CropImageSection,
   EditMetadataSection,
@@ -22,16 +30,22 @@ import {
 /** Each archive format and the key of its label: a key cannot hold a dot. */
 const ARCHIVE_FORMATS = [['zip', 'zip'], ['7z', '7z'], ['tar', 'tar'], ['tar.gz', 'tarGz'], ['tar.bz2', 'tarBz2']] as const;
 const ROTATIONS = [90, 180, 270] as const;
-const RADIO_ROW = 'flex items-center gap-3 min-h-[44px] text-sm font-normal text-ink cursor-pointer';
-
-function parseOptionalNumberInput(raw: string): number | undefined {
-  if (raw.trim() === '') return undefined;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
+const PROTECT_PRINT_MODES = ['full', 'low', 'none'] as const;
+const PROTECT_MODIFY_MODES = ['none', 'assembly', 'form', 'annotate', 'all'] as const;
+const WATERMARK_POSITIONS = [
+  ['center', 'posCenter'],
+  ['tile', 'posTile'],
+  ['top-left', 'posTopLeft'],
+  ['top-center', 'posTopCenter'],
+  ['top-right', 'posTopRight'],
+  ['center-left', 'posCenterLeft'],
+  ['center-right', 'posCenterRight'],
+  ['bottom-left', 'posBottomLeft'],
+  ['bottom-center', 'posBottomCenter'],
+  ['bottom-right', 'posBottomRight'],
+] as const;
 
 type Rotation = (typeof ROTATIONS)[number];
-type OptionsTranslator = ReturnType<typeof useTranslations<'tools.options'>>;
 
 interface SectionProps {
   options: WebToolOptions;
@@ -57,15 +71,15 @@ function SplitSection({ options, onChange, t }: Readonly<SectionProps>) {
     <section className="space-y-3">
       <fieldset>
         <legend className={LABEL_CLASS}>{t('split.label')}</legend>
-        <label className={RADIO_ROW}>
+        <label className={CHECKBOX_ROW_CLASS}>
           <input type="radio" name="tool-split-mode" checked={!byRanges && !byEveryN} onChange={() => onChange({ ...options, split: {} })} className="size-4 accent-accent cursor-pointer" />
           {t('split.every')}
         </label>
-        <label className={RADIO_ROW}>
+        <label className={CHECKBOX_ROW_CLASS}>
           <input type="radio" name="tool-split-mode" checked={byRanges} onChange={() => onChange({ ...options, split: { ranges: '' } })} className="size-4 accent-accent cursor-pointer" />
           {t('split.ranges')}
         </label>
-        <label className={RADIO_ROW}>
+        <label className={CHECKBOX_ROW_CLASS}>
           <input type="radio" name="tool-split-mode" checked={byEveryN} onChange={() => onChange({ ...options, split: { everyNPages: 2 } })} className="size-4 accent-accent cursor-pointer" />
           {t('split.everyN')}
         </label>
@@ -103,7 +117,7 @@ function RotateSection({ options, onChange, t }: Readonly<SectionProps>) {
       <fieldset>
         <legend className={LABEL_CLASS}>{t('rotate.label')}</legend>
         {ROTATIONS.map((degrees) => (
-          <label key={degrees} className={RADIO_ROW}>
+          <label key={degrees} className={CHECKBOX_ROW_CLASS}>
             <input type="radio" name="tool-rotation" checked={rotation === degrees} onChange={() => setRotate({ rotation: degrees })} className="size-4 accent-accent cursor-pointer" />
             {t(`rotate.r${degrees}`)}
           </label>
@@ -164,20 +178,60 @@ function ProtectSection({ options, onChange, t }: Readonly<SectionProps>) {
           </select>
         </div>
       </section>
-      <section className="space-y-1">
+      <section className="space-y-3">
         <h3 className={SECTION_HEADING_CLASS}>{t('protect.permissions')}</h3>
-        <label className={RADIO_ROW}>
-          <input type="checkbox" checked={perms.print !== 'none'} onChange={(e) => setPerm({ print: e.target.checked ? 'full' : 'none' })} className="size-4 accent-accent cursor-pointer" />
-          <span className="select-none">{t('protect.permPrint')}</span>
-        </label>
-        <label className={RADIO_ROW}>
-          <input type="checkbox" checked={perms.extract === true} onChange={(e) => setPerm({ extract: e.target.checked })} className="size-4 accent-accent cursor-pointer" />
-          <span className="select-none">{t('protect.permCopy')}</span>
-        </label>
-        <label className={RADIO_ROW}>
-          <input type="checkbox" checked={perms.modify === 'all'} onChange={(e) => setPerm({ modify: e.target.checked ? 'all' : 'none' })} className="size-4 accent-accent cursor-pointer" />
-          <span className="select-none">{t('protect.permModify')}</span>
-        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="tool-protect-perm-print" className={LABEL_CLASS}>{t('protect.permPrint')}</label>
+            <select
+              id="tool-protect-perm-print"
+              value={perms.print ?? 'full'}
+              onChange={(e) => setPerm({ print: e.target.value as 'none' | 'low' | 'full' })}
+              className={SELECT_CLASS}
+            >
+              {PROTECT_PRINT_MODES.map((mode) => (
+                <option key={mode} value={mode}>{t(`protect.printOptions.${mode}`)}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="tool-protect-perm-modify" className={LABEL_CLASS}>{t('protect.permModify')}</label>
+            <select
+              id="tool-protect-perm-modify"
+              value={perms.modify ?? 'none'}
+              onChange={(e) =>
+                setPerm({ modify: e.target.value as 'none' | 'assembly' | 'annotate' | 'form' | 'all' })
+              }
+              className={SELECT_CLASS}
+            >
+              {PROTECT_MODIFY_MODES.map((mode) => (
+                <option key={mode} value={mode}>{t(`protect.modifyOptions.${mode}`)}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <label className={CHECKBOX_ROW_CLASS}>
+            <input
+              id="tool-protect-perm-extract"
+              type="checkbox"
+              checked={perms.extract === true}
+              onChange={(e) => setPerm({ extract: e.target.checked })}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <span className="select-none">{t('protect.permCopy')}</span>
+          </label>
+          <label className={CHECKBOX_ROW_CLASS}>
+            <input
+              id="tool-protect-perm-annotate"
+              type="checkbox"
+              checked={perms.annotate === true}
+              onChange={(e) => setPerm({ annotate: e.target.checked })}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <span className="select-none">{t('protect.permAnnotate')}</span>
+          </label>
+        </div>
       </section>
     </>
   );
@@ -195,7 +249,7 @@ function UnlockSection({ options, onChange, t }: Readonly<SectionProps>) {
           className={INPUT_CLASS}
         />
       </div>
-      <label className={RADIO_ROW}>
+      <label className={CHECKBOX_ROW_CLASS}>
         <input
           type="checkbox"
           checked={unlock.confirmEditRights ?? options.confirmEditRights ?? false}
@@ -208,12 +262,132 @@ function UnlockSection({ options, onChange, t }: Readonly<SectionProps>) {
   );
 }
 
+function WatermarkTextFields({
+  watermark,
+  onPatch,
+  t,
+}: Readonly<{
+  watermark: NonNullable<WebToolOptions['watermark']>;
+  onPatch: (patch: Partial<NonNullable<WebToolOptions['watermark']>>) => void;
+  t: OptionsTranslator;
+}>) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <label htmlFor="tool-wm-text" className={LABEL_CLASS}>{t('watermark.text')}</label>
+        <input
+          id="tool-wm-text" type="text" autoComplete="off" value={watermark.text ?? ''}
+          placeholder={t('watermark.textHint')}
+          onChange={(e) => onPatch({ type: 'text', text: e.target.value || undefined })}
+          className={INPUT_CLASS}
+        />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="tool-wm-font-size" className={LABEL_CLASS}>{t('watermark.fontSize')}</label>
+          <input
+            id="tool-wm-font-size"
+            type="number"
+            min={6}
+            max={200}
+            step={1}
+            placeholder="36"
+            value={watermark.fontSize ?? ''}
+            onChange={(e) => onPatch({ fontSize: parseOptionalNumberInput(e.target.value) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <ColorField
+          id="tool-wm-font-color"
+          label={t('watermark.fontColor')}
+          pickerAriaLabel={t('watermark.fontColorPicker')}
+          value={watermark.fontColor}
+          defaultHex="#808080"
+          onChange={(fontColor) => onPatch({ fontColor })}
+        />
+      </div>
+    </div>
+  );
+}
+
+function WatermarkImageFields({
+  watermark,
+  imageError,
+  wmImageInputRef,
+  onImagePick,
+  onPatch,
+  t,
+}: Readonly<{
+  watermark: NonNullable<WebToolOptions['watermark']>;
+  imageError: string | null;
+  wmImageInputRef: React.RefObject<HTMLInputElement | null>;
+  onImagePick: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onPatch: (patch: Partial<NonNullable<WebToolOptions['watermark']>>) => void;
+  t: OptionsTranslator;
+}>) {
+  return (
+    <div className="space-y-3">
+      <div>
+        <label htmlFor="tool-wm-image" className={LABEL_CLASS}>{t('watermark.imageLabel')}</label>
+        <input
+          ref={wmImageInputRef}
+          id="tool-wm-image"
+          type="file"
+          tabIndex={-1}
+          accept="image/png,image/jpeg"
+          onChange={onImagePick}
+          className="sr-only"
+        />
+        <div>
+          <button
+            type="button"
+            onClick={() => wmImageInputRef.current?.click()}
+            className="mt-1.5 min-h-[44px] px-3 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer"
+          >
+            {t('watermark.imagePick')}
+          </button>
+        </div>
+        {watermark.image && (
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-success">
+            <span>{t('watermark.imageLoaded')}</span>
+            <button
+              type="button"
+              onClick={() => onPatch({ image: undefined, imageType: undefined })}
+              className="min-h-[44px] px-3 rounded-xs border border-rule text-ink hover:bg-sunken cursor-pointer"
+            >
+              {t('watermark.clearImage')}
+            </button>
+          </div>
+        )}
+        {imageError && (
+          <p role="alert" className="mt-1 text-xs text-danger">
+            {imageError}
+          </p>
+        )}
+      </div>
+      <div>
+        <label htmlFor="tool-wm-scale" className={LABEL_CLASS}>{t('watermark.scale')}</label>
+        <input
+          id="tool-wm-scale"
+          type="number"
+          min={0.05}
+          max={5}
+          step={0.05}
+          value={watermark.scale ?? 1}
+          onChange={(e) => onPatch({ scale: parseOptionalNumberInput(e.target.value) })}
+          className={INPUT_CLASS}
+        />
+      </div>
+    </div>
+  );
+}
+
 function WatermarkSection({
   options,
   onChange,
   t,
-  showPages = true,
-}: Readonly<SectionProps & { showPages?: boolean }>) {
+  isPdf = true,
+}: Readonly<SectionProps & { isPdf?: boolean }>) {
   const watermark = options.watermark ?? {};
   const mode = watermark.type === 'image' ? 'image' : 'text';
   const [imageError, setImageError] = useState<string | null>(null);
@@ -255,7 +429,7 @@ function WatermarkSection({
       <fieldset className="space-y-1">
         <legend className={LABEL_CLASS}>{t('watermark.modeLabel')}</legend>
         <div className="flex flex-wrap gap-4">
-          <label className={RADIO_ROW}>
+          <label className={CHECKBOX_ROW_CLASS}>
             <input
               type="radio"
               name="tool-wm-mode"
@@ -265,7 +439,7 @@ function WatermarkSection({
             />
             <span>{t('watermark.modeText')}</span>
           </label>
-          <label className={RADIO_ROW}>
+          <label className={CHECKBOX_ROW_CLASS}>
             <input
               type="radio"
               name="tool-wm-mode"
@@ -279,69 +453,16 @@ function WatermarkSection({
       </fieldset>
 
       {mode === 'text' ? (
-        <div>
-          <label htmlFor="tool-wm-text" className={LABEL_CLASS}>{t('watermark.text')}</label>
-          <input
-            id="tool-wm-text" type="text" autoComplete="off" value={watermark.text ?? ''}
-            placeholder={t('watermark.textHint')}
-            onChange={(e) => setWatermark({ type: 'text', text: e.target.value || undefined })}
-            className={INPUT_CLASS}
-          />
-        </div>
+        <WatermarkTextFields watermark={watermark} onPatch={setWatermark} t={t} />
       ) : (
-        <div className="space-y-3">
-          <div>
-            <label htmlFor="tool-wm-image" className={LABEL_CLASS}>{t('watermark.imageLabel')}</label>
-            <input
-              ref={wmImageInputRef}
-              id="tool-wm-image"
-              type="file"
-              tabIndex={-1}
-              accept="image/png,image/jpeg"
-              onChange={handleImagePick}
-              className="sr-only"
-            />
-            <div>
-              <button
-                type="button"
-                onClick={() => wmImageInputRef.current?.click()}
-                className="mt-1.5 min-h-[44px] px-3 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer"
-              >
-                {t('watermark.imagePick')}
-              </button>
-            </div>
-            {watermark.image && (
-              <div className="mt-2 flex items-center justify-between gap-2 text-xs text-success">
-                <span>{t('watermark.imageLoaded')}</span>
-                <button
-                  type="button"
-                  onClick={() => setWatermark({ image: undefined, imageType: undefined })}
-                  className="min-h-[44px] px-3 rounded-xs border border-rule text-ink hover:bg-sunken cursor-pointer"
-                >
-                  {t('watermark.clearImage')}
-                </button>
-              </div>
-            )}
-            {imageError && (
-              <p role="alert" className="mt-1 text-xs text-danger">
-                {imageError}
-              </p>
-            )}
-          </div>
-          <div>
-            <label htmlFor="tool-wm-scale" className={LABEL_CLASS}>{t('watermark.scale')}</label>
-            <input
-              id="tool-wm-scale"
-              type="number"
-              min={0.05}
-              max={5}
-              step={0.05}
-              value={watermark.scale ?? 1}
-              onChange={(e) => setWatermark({ scale: parseOptionalNumberInput(e.target.value) })}
-              className={INPUT_CLASS}
-            />
-          </div>
-        </div>
+        <WatermarkImageFields
+          watermark={watermark}
+          imageError={imageError}
+          wmImageInputRef={wmImageInputRef}
+          onImagePick={handleImagePick}
+          onPatch={setWatermark}
+          t={t}
+        />
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -353,10 +474,9 @@ function WatermarkSection({
             onChange={(e) => setWatermark({ position: e.target.value as NonNullable<WebToolOptions['watermark']>['position'] })}
             className={SELECT_CLASS}
           >
-            <option value="center">{t('watermark.posCenter')}</option>
-            <option value="tile">{t('watermark.posTile')}</option>
-            <option value="top-right">{t('watermark.posTopRight')}</option>
-            <option value="bottom-right">{t('watermark.posBottomRight')}</option>
+            {WATERMARK_POSITIONS.map(([pos, key]) => (
+              <option key={pos} value={pos}>{t(`watermark.${key}`)}</option>
+            ))}
           </select>
         </div>
         <div>
@@ -368,7 +488,7 @@ function WatermarkSection({
           />
         </div>
       </div>
-      <div className={showPages ? 'grid grid-cols-1 sm:grid-cols-2 gap-4' : undefined}>
+      <div className={isPdf ? 'grid grid-cols-1 sm:grid-cols-2 gap-4' : undefined}>
         <div>
           <label htmlFor="tool-wm-rotation" className={LABEL_CLASS}>{t('watermark.rotation')}</label>
           <input
@@ -377,18 +497,32 @@ function WatermarkSection({
             className={INPUT_CLASS}
           />
         </div>
-        {showPages && (
+        {isPdf && (
           <div>
-            <label htmlFor="tool-wm-pages" className={LABEL_CLASS}>{t('watermark.pages')}</label>
-            <input
-              id="tool-wm-pages" type="text" autoComplete="off" value={watermark.pages ?? ''}
-              placeholder={t('watermark.pagesHint')}
-              onChange={(e) => setWatermark({ pages: e.target.value || undefined })}
-              className={INPUT_CLASS}
-            />
+            <label htmlFor="tool-wm-layer" className={LABEL_CLASS}>{t('watermark.layer')}</label>
+            <select
+              id="tool-wm-layer"
+              value={watermark.layer ?? 'over'}
+              onChange={(e) => setWatermark({ layer: e.target.value as 'over' | 'under' })}
+              className={SELECT_CLASS}
+            >
+              <option value="over">{t('watermark.layerOver')}</option>
+              <option value="under">{t('watermark.layerUnder')}</option>
+            </select>
           </div>
         )}
       </div>
+      {isPdf && (
+        <div>
+          <label htmlFor="tool-wm-pages" className={LABEL_CLASS}>{t('watermark.pages')}</label>
+          <input
+            id="tool-wm-pages" type="text" autoComplete="off" value={watermark.pages ?? ''}
+            placeholder={t('watermark.pagesHint')}
+            onChange={(e) => setWatermark({ pages: e.target.value || undefined })}
+            className={INPUT_CLASS}
+          />
+        </div>
+      )}
     </section>
   );
 }
@@ -425,7 +559,7 @@ function PasswordOnlySection({ options, onChange, t }: Readonly<SectionProps>) {
 }
 
 function MediaWatermarkSection(props: Readonly<SectionProps>) {
-  return <WatermarkSection {...props} showPages={false} />;
+  return <WatermarkSection {...props} isPdf={false} />;
 }
 
 const SECTIONS: Partial<Record<WebTool, (props: Readonly<SectionProps>) => React.ReactElement>> = {
@@ -471,6 +605,7 @@ export default function ToolOptionsModal({ tool, toolName, initialOptions, onSav
   const touchedMetadataKeysRef = useRef<Set<string>>(new Set());
   useModalDialog(dialogRef, true, onClose);
   const Section = SECTIONS[tool];
+  const showPdfAccess = PDF_ACCESS_TOOLS.has(tool);
 
   const handleOptionsChange = (next: WebToolOptions) => {
     if (tool === 'edit-metadata') {
@@ -515,6 +650,7 @@ export default function ToolOptionsModal({ tool, toolName, initialOptions, onSav
       </div>
       <div className="px-5 sm:px-6 py-5 space-y-6 max-h-[70dvh] overflow-y-auto divide-y divide-rule [&>section:not(:first-child)]:pt-5">
         {Section && <Section options={options} onChange={handleOptionsChange} t={t} />}
+        {showPdfAccess && <PdfAccessSection options={options} onChange={handleOptionsChange} t={t} />}
       </div>
       <div className="px-5 sm:px-6 py-4 bg-sunken/50 border-t border-rule rounded-b-xs flex items-center justify-between gap-3">
         <button

@@ -40,6 +40,8 @@ function normalizeCaptureOptions(options: WebsiteCaptureOptions): WebsiteCapture
   if (options.delayMs !== undefined) out.delayMs = options.delayMs;
   if (options.quality !== undefined) out.quality = options.quality;
   if (options.timeoutMs !== undefined) out.timeoutMs = options.timeoutMs;
+  if (options.cssMediaType !== undefined) out.cssMediaType = options.cssMediaType;
+  if (options.closeCookieBanners !== undefined) out.closeCookieBanners = options.closeCookieBanners;
   if (options.pdf) out.pdf = { ...options.pdf };
   return out;
 }

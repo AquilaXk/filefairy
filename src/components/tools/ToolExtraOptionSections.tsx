@@ -1,11 +1,24 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
-import type { useTranslations } from '#intl';
-import type { MetadataEditsMap, WebToolOptions } from '@/lib/tools/tool-names';
-import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, parseOptionalPositiveInt, SELECT_CLASS } from '../workbench/options/section-primitives';
-
-type OptionsTranslator = ReturnType<typeof useTranslations<'tools.options'>>;
+import React, { useEffect, useRef, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import type { CropPosition, MetadataEditsMap, WebToolOptions } from '@/lib/tools/tool-names';
+import type { PdfRedactRegion, PdfSignOptions } from '@/lib/pdf-postprocess-types';
+import {
+  HELP_TEXT_CLASS,
+  INPUT_CLASS,
+  LABEL_CLASS,
+  parseOptionalNonNegativeInt,
+  parseOptionalPositiveInt,
+  SELECT_CLASS,
+} from '../workbench/options/section-primitives';
+import {
+  CHECKBOX_ROW_CLASS,
+  clampOptionalFloat,
+  clampOptionalInt,
+  ColorField,
+  type OptionsTranslator,
+} from './ToolOptionPrimitives';
 
 export interface ToolSectionProps {
   options: WebToolOptions;
@@ -13,7 +26,6 @@ export interface ToolSectionProps {
   t: OptionsTranslator;
 }
 
-const CHECKBOX_ROW = 'flex items-center gap-3 min-h-[44px] text-sm font-normal text-ink cursor-pointer';
 const PICK_FILE_BTN_CLASS =
   'mt-1.5 min-h-[44px] px-3 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer';
 const TEXTAREA_CLASS =
@@ -21,16 +33,52 @@ const TEXTAREA_CLASS =
 
 const MAX_P12_UPLOAD_BYTES = 256 * 1024;
 const MAX_PEM_UPLOAD_BYTES = 128 * 1024;
+const MIN_SEGMENT_SECONDS = 2;
+const MAX_SEGMENT_SECONDS = 10;
+const MIN_REDACT_DPI = 150;
+const MAX_REDACT_DPI = 300;
+const MAX_COORD = 100_000;
+const MAX_CROP_SIDE = 32_767;
+const DEFAULT_VISIBLE_STAMP: NonNullable<PdfSignOptions['visible']> = {
+  page: 1,
+  x: 36,
+  y: 36,
+  width: 220,
+  height: 64,
+};
+const DEFAULT_REDACT_REGION: PdfRedactRegion = {
+  page: 1,
+  x: 72,
+  y: 72,
+  width: 180,
+  height: 24,
+};
 
 const METADATA_FIELD_KEYS = [
   ['Title', 'title'],
   ['Author', 'author'],
   ['Subject', 'subject'],
   ['Keywords', 'keywords'],
+  ['Creator', 'creator'],
+  ['Producer', 'producer'],
   ['Artist', 'artist'],
   ['Copyright', 'copyright'],
   ['Description', 'description'],
 ] as const;
+
+const CROP_POSITIONS: ReadonlyArray<CropPosition> = [
+  'center',
+  'north',
+  'northeast',
+  'east',
+  'southeast',
+  'south',
+  'southwest',
+  'west',
+  'northwest',
+  'entropy',
+  'attention',
+];
 
 function bytesToBase64(bytes: Uint8Array): string {
   const CHUNK = 16_384;
@@ -40,6 +88,147 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...slice);
   }
   return btoa(binary);
+}
+
+function SignVisibleStampFields({
+  visible,
+  onPatch,
+  t,
+}: Readonly<{
+  visible: NonNullable<PdfSignOptions['visible']>;
+  onPatch: (patch: Partial<NonNullable<PdfSignOptions['visible']>>) => void;
+  t: OptionsTranslator;
+}>) {
+  return (
+    <div className="rounded-xs border border-rule bg-sunken/40 p-3.5 space-y-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label htmlFor="tool-sign-visible-page" className={LABEL_CLASS}>
+            {t('sign.visiblePage')}
+          </label>
+          <input
+            id="tool-sign-visible-page"
+            type="number"
+            min={1}
+            max={MAX_COORD}
+            step={1}
+            value={visible.page ?? 1}
+            onChange={(event) => onPatch({ page: clampOptionalInt(event.target.value, 1, MAX_COORD) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-sign-visible-font-size" className={LABEL_CLASS}>
+            {t('sign.visibleFontSize')}
+          </label>
+          <input
+            id="tool-sign-visible-font-size"
+            type="number"
+            min={4}
+            max={72}
+            step={1}
+            placeholder="10"
+            value={visible.fontSize ?? ''}
+            onChange={(event) => onPatch({ fontSize: clampOptionalFloat(event.target.value, 4, 72) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div>
+          <label htmlFor="tool-sign-visible-x" className={LABEL_CLASS}>
+            {t('sign.visibleX')}
+          </label>
+          <input
+            id="tool-sign-visible-x"
+            type="number"
+            min={0}
+            max={MAX_COORD}
+            value={visible.x ?? ''}
+            onChange={(event) => onPatch({ x: clampOptionalFloat(event.target.value, 0, MAX_COORD) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-sign-visible-y" className={LABEL_CLASS}>
+            {t('sign.visibleY')}
+          </label>
+          <input
+            id="tool-sign-visible-y"
+            type="number"
+            min={0}
+            max={MAX_COORD}
+            value={visible.y ?? ''}
+            onChange={(event) => onPatch({ y: clampOptionalFloat(event.target.value, 0, MAX_COORD) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-sign-visible-width" className={LABEL_CLASS}>
+            {t('sign.visibleWidth')}
+          </label>
+          <input
+            id="tool-sign-visible-width"
+            type="number"
+            min={1}
+            max={MAX_COORD}
+            value={visible.width ?? ''}
+            onChange={(event) => onPatch({ width: clampOptionalFloat(event.target.value, 1, MAX_COORD) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-sign-visible-height" className={LABEL_CLASS}>
+            {t('sign.visibleHeight')}
+          </label>
+          <input
+            id="tool-sign-visible-height"
+            type="number"
+            min={1}
+            max={MAX_COORD}
+            value={visible.height ?? ''}
+            onChange={(event) => onPatch({ height: clampOptionalFloat(event.target.value, 1, MAX_COORD) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor="tool-sign-visible-text" className={LABEL_CLASS}>
+          {t('sign.visibleText')}
+        </label>
+        <input
+          id="tool-sign-visible-text"
+          type="text"
+          maxLength={256}
+          value={visible.text ?? ''}
+          placeholder={t('sign.visibleTextHint')}
+          onChange={(event) => onPatch({ text: event.target.value || undefined })}
+          className={INPUT_CLASS}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <ColorField
+          id="tool-sign-visible-border"
+          label={t('sign.visibleBorderColor')}
+          pickerAriaLabel={t('sign.visibleBorderColorPicker')}
+          value={visible.borderColor}
+          defaultHex="#475569"
+          onChange={(borderColor) => onPatch({ borderColor })}
+        />
+        <ColorField
+          id="tool-sign-visible-bg"
+          label={t('sign.visibleBackgroundColor')}
+          pickerAriaLabel={t('sign.visibleBackgroundColorPicker')}
+          value={visible.backgroundColor}
+          defaultHex="#f8fafc"
+          onChange={(backgroundColor) => onPatch({ backgroundColor })}
+        />
+      </div>
+    </div>
+  );
 }
 
 export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
@@ -102,7 +291,7 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
       <fieldset className="space-y-1">
         <legend className={LABEL_CLASS}>{t('sign.credentialType')}</legend>
         <div className="flex flex-wrap gap-4">
-          <label className={CHECKBOX_ROW}>
+          <label className={CHECKBOX_ROW_CLASS}>
             <input
               type="radio"
               name="sign-cred-mode"
@@ -112,7 +301,7 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
             />
             <span>{t('sign.modeP12')}</span>
           </label>
-          <label className={CHECKBOX_ROW}>
+          <label className={CHECKBOX_ROW_CLASS}>
             <input
               type="radio"
               name="sign-cred-mode"
@@ -240,6 +429,25 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
           />
         </div>
         <div>
+          <label htmlFor="tool-sign-subfilter" className={LABEL_CLASS}>
+            {t('sign.subFilter')}
+          </label>
+          <select
+            id="tool-sign-subfilter"
+            value={sign.subFilter ?? 'adbe.pkcs7.detached'}
+            onChange={(event) =>
+              patchSign({ subFilter: event.target.value as 'adbe.pkcs7.detached' | 'ETSI.CAdES.detached' })
+            }
+            className={SELECT_CLASS}
+          >
+            <option value="adbe.pkcs7.detached">{t('sign.subFilters.pkcs7')}</option>
+            <option value="ETSI.CAdES.detached">{t('sign.subFilters.pades')}</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
           <label htmlFor="tool-sign-digest" className={LABEL_CLASS}>
             {t('sign.digest')}
           </label>
@@ -256,9 +464,35 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
             <option value="sha512">{t('sign.digests.sha512')}</option>
           </select>
         </div>
+        <div>
+          <label htmlFor="tool-sign-name" className={LABEL_CLASS}>
+            {t('sign.name')}
+          </label>
+          <input
+            id="tool-sign-name"
+            type="text"
+            maxLength={256}
+            value={sign.name ?? ''}
+            onChange={(event) => patchSign({ name: event.target.value || undefined })}
+            className={INPUT_CLASS}
+          />
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="tool-sign-contact" className={LABEL_CLASS}>
+            {t('sign.contactInfo')}
+          </label>
+          <input
+            id="tool-sign-contact"
+            type="text"
+            maxLength={256}
+            value={sign.contactInfo ?? ''}
+            onChange={(event) => patchSign({ contactInfo: event.target.value || undefined })}
+            className={INPUT_CLASS}
+          />
+        </div>
         <div>
           <label htmlFor="tool-sign-reason" className={LABEL_CLASS}>
             {t('sign.reason')}
@@ -266,34 +500,200 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
           <input
             id="tool-sign-reason"
             type="text"
+            maxLength={256}
             value={sign.reason ?? ''}
             onChange={(event) => patchSign({ reason: event.target.value || undefined })}
             className={INPUT_CLASS}
           />
         </div>
-        <div>
-          <label htmlFor="tool-sign-location" className={LABEL_CLASS}>
-            {t('sign.location')}
-          </label>
+      </div>
+
+      <div>
+        <label htmlFor="tool-sign-location" className={LABEL_CLASS}>
+          {t('sign.location')}
+        </label>
+        <input
+          id="tool-sign-location"
+          type="text"
+          maxLength={256}
+          value={sign.location ?? ''}
+          onChange={(event) => patchSign({ location: event.target.value || undefined })}
+          className={INPUT_CLASS}
+        />
+      </div>
+
+      <div className="space-y-3">
+        <label className={CHECKBOX_ROW_CLASS}>
           <input
-            id="tool-sign-location"
-            type="text"
-            value={sign.location ?? ''}
-            onChange={(event) => patchSign({ location: event.target.value || undefined })}
-            className={INPUT_CLASS}
+            id="tool-sign-visible-enabled"
+            type="checkbox"
+            checked={Boolean(sign.visible)}
+            onChange={(event) =>
+              patchSign({ visible: event.target.checked ? { ...DEFAULT_VISIBLE_STAMP } : undefined })
+            }
+            className="size-4 accent-accent cursor-pointer"
           />
-        </div>
+          <span className="select-none">{t('sign.visibleToggle')}</span>
+        </label>
+        {sign.visible && (
+          <SignVisibleStampFields
+            visible={sign.visible}
+            onPatch={(patch) => patchSign({ visible: { ...sign.visible, ...patch } })}
+            t={t}
+          />
+        )}
       </div>
     </section>
   );
 }
 
+function RedactRegionsEditor({
+  regions,
+  onChange,
+  t,
+}: Readonly<{
+  regions: readonly PdfRedactRegion[];
+  onChange: (next: PdfRedactRegion[] | undefined) => void;
+  t: OptionsTranslator;
+}>) {
+  const addRegion = () => onChange([...regions, { ...DEFAULT_REDACT_REGION }]);
+  const removeRegion = (idx: number) => {
+    const next = regions.filter((_, index) => index !== idx);
+    onChange(next.length > 0 ? next : undefined);
+  };
+  const updateField = (idx: number, field: keyof PdfRedactRegion, raw: string) => {
+    const min = field === 'page' || field === 'width' || field === 'height' ? 1 : 0;
+    const parsed = field === 'page' ? clampOptionalInt(raw, min, MAX_COORD) : clampOptionalFloat(raw, min, MAX_COORD);
+    if (parsed === undefined) return;
+    const next = regions.map((item, index) => (index === idx ? { ...item, [field]: parsed } : item));
+    onChange(next);
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-medium text-ink">{t('redact.regions')}</span>
+        <button
+          type="button"
+          onClick={addRegion}
+          className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer"
+        >
+          <Plus aria-hidden="true" className="size-4" />
+          <span>{t('redact.addRegion')}</span>
+        </button>
+      </div>
+      <p className={HELP_TEXT_CLASS}>{t('redact.regionsHelp')}</p>
+      {regions.length > 0 && (
+        <ul className="space-y-3">
+          {regions.map((region, idx) => (
+            <li key={`region-${idx}`} className="rounded-xs border border-rule bg-sunken/40 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-ink-2">
+                  {t('redact.regionRow', { index: idx + 1 })}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t('redact.removeRegion', { index: idx + 1 })}
+                  onClick={() => removeRegion(idx)}
+                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xs border border-rule text-ink-3 hover:text-danger hover:border-danger transition-colors cursor-pointer"
+                >
+                  <Trash2 aria-hidden="true" className="size-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <div>
+                  <label htmlFor={`tool-redact-region-${idx}-page`} className={LABEL_CLASS}>
+                    {t('redact.regionPage')}
+                  </label>
+                  <input
+                    id={`tool-redact-region-${idx}-page`}
+                    type="number"
+                    min={1}
+                    max={MAX_COORD}
+                    step={1}
+                    value={region.page}
+                    onChange={(event) => updateField(idx, 'page', event.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`tool-redact-region-${idx}-x`} className={LABEL_CLASS}>
+                    {t('redact.regionX')}
+                  </label>
+                  <input
+                    id={`tool-redact-region-${idx}-x`}
+                    type="number"
+                    min={0}
+                    max={MAX_COORD}
+                    value={region.x}
+                    onChange={(event) => updateField(idx, 'x', event.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`tool-redact-region-${idx}-y`} className={LABEL_CLASS}>
+                    {t('redact.regionY')}
+                  </label>
+                  <input
+                    id={`tool-redact-region-${idx}-y`}
+                    type="number"
+                    min={0}
+                    max={MAX_COORD}
+                    value={region.y}
+                    onChange={(event) => updateField(idx, 'y', event.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`tool-redact-region-${idx}-w`} className={LABEL_CLASS}>
+                    {t('redact.regionWidth')}
+                  </label>
+                  <input
+                    id={`tool-redact-region-${idx}-w`}
+                    type="number"
+                    min={1}
+                    max={MAX_COORD}
+                    value={region.width}
+                    onChange={(event) => updateField(idx, 'width', event.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div className="col-span-2 sm:col-span-1">
+                  <label htmlFor={`tool-redact-region-${idx}-h`} className={LABEL_CLASS}>
+                    {t('redact.regionHeight')}
+                  </label>
+                  <input
+                    id={`tool-redact-region-${idx}-h`}
+                    type="number"
+                    min={1}
+                    max={MAX_COORD}
+                    value={region.height}
+                    onChange={(event) => updateField(idx, 'height', event.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function RedactPdfSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
   const redact = options.redact ?? {};
+  const [dpiText, setDpiText] = useState(() => (redact.dpi !== undefined ? String(redact.dpi) : ''));
+
+  useEffect(() => {
+    setDpiText(redact.dpi !== undefined ? String(redact.dpi) : '');
+  }, [redact.dpi]);
+
   const patchRedact = (patch: Partial<NonNullable<WebToolOptions['redact']>>) =>
     onChange({ ...options, redact: { ...redact, ...patch } });
 
   const patternsText = (redact.patterns ?? []).join('\n');
+  const isStreamOnly = redact.mode === 'stream';
 
   return (
     <section className="space-y-4">
@@ -359,6 +759,7 @@ export function RedactPdfSection({ options, onChange, t }: Readonly<ToolSectionP
           <input
             id="tool-redact-overlay"
             type="text"
+            maxLength={64}
             value={redact.overlayText ?? ''}
             placeholder={t('redact.overlayPlaceholder')}
             onChange={(event) => patchRedact({ overlayText: event.target.value || undefined })}
@@ -367,8 +768,72 @@ export function RedactPdfSection({ options, onChange, t }: Readonly<ToolSectionP
         </div>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="tool-redact-mode" className={LABEL_CLASS}>
+            {t('redact.mode')}
+          </label>
+          <select
+            id="tool-redact-mode"
+            value={redact.mode ?? 'auto'}
+            onChange={(event) => {
+              const mode = event.target.value as 'auto' | 'stream' | 'rasterize';
+              patchRedact({
+                mode,
+                ...(mode === 'stream' ? { dpi: undefined } : {}),
+              });
+            }}
+            className={SELECT_CLASS}
+          >
+            <option value="auto">{t('redact.modes.auto')}</option>
+            <option value="stream">{t('redact.modes.stream')}</option>
+            <option value="rasterize">{t('redact.modes.rasterize')}</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="tool-redact-dpi" className={LABEL_CLASS}>
+            {t('redact.dpi')}
+          </label>
+          <input
+            id="tool-redact-dpi"
+            type="number"
+            min={MIN_REDACT_DPI}
+            max={MAX_REDACT_DPI}
+            step={10}
+            disabled={isStreamOnly}
+            placeholder="200"
+            value={isStreamOnly ? '' : dpiText}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setDpiText(raw);
+              patchRedact({ dpi: clampOptionalInt(raw, MIN_REDACT_DPI, MAX_REDACT_DPI) });
+            }}
+            onBlur={() => {
+              const clamped = clampOptionalInt(dpiText, MIN_REDACT_DPI, MAX_REDACT_DPI);
+              setDpiText(clamped !== undefined ? String(clamped) : '');
+            }}
+            className={`${INPUT_CLASS} disabled:opacity-50`}
+          />
+        </div>
+      </div>
+
+      <ColorField
+        id="tool-redact-color"
+        label={t('redact.color')}
+        pickerAriaLabel={t('redact.colorPicker')}
+        value={redact.color}
+        defaultHex="#000000"
+        onChange={(color) => patchRedact({ color })}
+      />
+
+      <RedactRegionsEditor
+        regions={redact.regions ?? []}
+        onChange={(regions) => patchRedact({ regions })}
+        t={t}
+      />
+
       <div className="space-y-1">
-        <label className={CHECKBOX_ROW}>
+        <label className={CHECKBOX_ROW_CLASS}>
           <input
             type="checkbox"
             checked={Boolean(redact.caseSensitive)}
@@ -377,7 +842,7 @@ export function RedactPdfSection({ options, onChange, t }: Readonly<ToolSectionP
           />
           <span>{t('redact.caseSensitive')}</span>
         </label>
-        <label className={CHECKBOX_ROW}>
+        <label className={CHECKBOX_ROW_CLASS}>
           <input
             type="checkbox"
             checked={redact.stripMetadata !== false}
@@ -394,6 +859,13 @@ export function RedactPdfSection({ options, onChange, t }: Readonly<ToolSectionP
 export function EditMetadataSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
   const currentSet: MetadataEditsMap = options.metadata?.set ?? {};
 
+  const commitSet = (nextSet: MetadataEditsMap) => {
+    onChange({
+      ...options,
+      metadata: { ...options.metadata, set: Object.keys(nextSet).length > 0 ? nextSet : undefined },
+    });
+  };
+
   const updateField = (field: string, value: string) => {
     const nextSet: MetadataEditsMap = { ...currentSet };
     if (value.trim() === '') {
@@ -401,30 +873,55 @@ export function EditMetadataSection({ options, onChange, t }: Readonly<ToolSecti
     } else {
       nextSet[field] = value;
     }
-    onChange({
-      ...options,
-      metadata: { ...options.metadata, set: Object.keys(nextSet).length > 0 ? nextSet : undefined },
-    });
+    commitSet(nextSet);
+  };
+
+  const toggleClearField = (field: string, clear: boolean) => {
+    const nextSet: MetadataEditsMap = { ...currentSet };
+    if (clear) {
+      nextSet[field] = null;
+    } else {
+      delete nextSet[field];
+    }
+    commitSet(nextSet);
   };
 
   return (
     <section className="space-y-3">
       <p className={HELP_TEXT_CLASS}>{t('metadata.help')}</p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {METADATA_FIELD_KEYS.map(([apiKey, msgKey]) => (
-          <div key={apiKey} className={apiKey === 'Description' ? 'sm:col-span-2' : undefined}>
-            <label htmlFor={`tool-meta-${msgKey}`} className={LABEL_CLASS}>
-              {t(`metadata.fields.${msgKey}`)}
-            </label>
-            <input
-              id={`tool-meta-${msgKey}`}
-              type="text"
-              value={typeof currentSet[apiKey] === 'string' ? currentSet[apiKey] : ''}
-              onChange={(event) => updateField(apiKey, event.target.value)}
-              className={INPUT_CLASS}
-            />
-          </div>
-        ))}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        {METADATA_FIELD_KEYS.map(([apiKey, msgKey]) => {
+          const isCleared = currentSet[apiKey] === null;
+          const fieldValue = typeof currentSet[apiKey] === 'string' ? currentSet[apiKey] : '';
+          return (
+            <div key={apiKey} className={apiKey === 'Description' ? 'sm:col-span-2' : undefined}>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label htmlFor={`tool-meta-${msgKey}`} className="text-sm font-medium leading-snug text-ink">
+                  {t(`metadata.fields.${msgKey}`)}
+                </label>
+                <label className="inline-flex items-center gap-1.5 min-h-[28px] text-xs font-medium text-ink-2 cursor-pointer select-none shrink-0">
+                  <input
+                    id={`tool-meta-clear-${msgKey}`}
+                    type="checkbox"
+                    checked={isCleared}
+                    onChange={(event) => toggleClearField(apiKey, event.target.checked)}
+                    className="size-4 accent-accent cursor-pointer"
+                  />
+                  <span>{t('metadata.removeField')}</span>
+                </label>
+              </div>
+              <input
+                id={`tool-meta-${msgKey}`}
+                type="text"
+                disabled={isCleared}
+                value={isCleared ? '' : fieldValue}
+                placeholder={isCleared ? t('metadata.willRemove') : undefined}
+                onChange={(event) => updateField(apiKey, event.target.value)}
+                className={`${INPUT_CLASS} disabled:opacity-60`}
+              />
+            </div>
+          );
+        })}
       </div>
     </section>
   );
@@ -575,6 +1072,19 @@ export function ReorderPagesSection({ options, onChange, t }: Readonly<ToolSecti
 export function MediaPackageSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
   const packaging = options.packaging ?? { format: 'hls' as const };
   const format = packaging.format ?? 'hls';
+  const [segmentText, setSegmentText] = useState(() =>
+    packaging.segmentSeconds !== undefined ? String(packaging.segmentSeconds) : '6'
+  );
+
+  useEffect(() => {
+    const expected = packaging.segmentSeconds !== undefined ? String(packaging.segmentSeconds) : '';
+    setSegmentText((prev) => {
+      const clampedPrev = clampOptionalInt(prev, MIN_SEGMENT_SECONDS, MAX_SEGMENT_SECONDS);
+      if (clampedPrev === packaging.segmentSeconds) return prev;
+      return expected;
+    });
+  }, [packaging.segmentSeconds]);
+
   const patchPackaging = (patch: Partial<NonNullable<WebToolOptions['packaging']>>) =>
     onChange({ ...options, packaging: { ...packaging, ...patch } });
 
@@ -627,14 +1137,25 @@ export function MediaPackageSection({ options, onChange, t }: Readonly<ToolSecti
           <input
             id="tool-pkg-seconds"
             type="number"
-            min={1}
-            max={60}
-            value={packaging.segmentSeconds ?? 6}
-            onChange={(event) =>
-              patchPackaging({ segmentSeconds: event.target.value ? Number(event.target.value) : undefined })
-            }
+            min={MIN_SEGMENT_SECONDS}
+            max={MAX_SEGMENT_SECONDS}
+            step={1}
+            value={segmentText}
+            aria-describedby="tool-pkg-seconds-help"
+            onChange={(event) => {
+              const raw = event.target.value;
+              setSegmentText(raw);
+              patchPackaging({ segmentSeconds: clampOptionalInt(raw, MIN_SEGMENT_SECONDS, MAX_SEGMENT_SECONDS) });
+            }}
+            onBlur={() => {
+              const clamped = clampOptionalInt(segmentText, MIN_SEGMENT_SECONDS, MAX_SEGMENT_SECONDS);
+              setSegmentText(clamped !== undefined ? String(clamped) : '');
+            }}
             className={INPUT_CLASS}
           />
+          <p id="tool-pkg-seconds-help" className={HELP_TEXT_CLASS}>
+            {t('packaging.segmentSecondsHelp')}
+          </p>
         </div>
         <div>
           <label htmlFor="tool-pkg-vcodec" className={LABEL_CLASS}>
@@ -704,7 +1225,7 @@ export function ResizeImageSection({ options, onChange, t }: Readonly<ToolSectio
             id="tool-resize-width"
             type="number"
             min={1}
-            max={32767}
+            max={MAX_CROP_SIDE}
             value={resize.width ?? ''}
             onChange={(event) => patchResize({ width: parseOptionalPositiveInt(event.target.value) })}
             className={INPUT_CLASS}
@@ -718,7 +1239,7 @@ export function ResizeImageSection({ options, onChange, t }: Readonly<ToolSectio
             id="tool-resize-height"
             type="number"
             min={1}
-            max={32767}
+            max={MAX_CROP_SIDE}
             value={resize.height ?? ''}
             onChange={(event) => patchResize({ height: parseOptionalPositiveInt(event.target.value) })}
             className={INPUT_CLASS}
@@ -750,8 +1271,26 @@ export function ResizeImageSection({ options, onChange, t }: Readonly<ToolSectio
 
 export function CropImageSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
   const crop = options.crop ?? {};
+  const isCoords = crop.left !== undefined || crop.top !== undefined;
   const patchCrop = (patch: Partial<NonNullable<WebToolOptions['crop']>>) =>
     onChange({ ...options, crop: { ...crop, ...patch } });
+
+  const updateOffset = (axis: 'left' | 'top', raw: string) => {
+    const parsed = parseOptionalNonNegativeInt(raw);
+    const bounded = parsed !== undefined ? Math.min(MAX_CROP_SIDE, parsed) : undefined;
+    const nextLeft = axis === 'left' ? bounded : crop.left;
+    const nextTop = axis === 'top' ? bounded : crop.top;
+    if (nextLeft === undefined && nextTop === undefined) {
+      patchCrop({ left: undefined, top: undefined, position: undefined });
+      return;
+    }
+    patchCrop({
+      left: nextLeft ?? 0,
+      top: nextTop ?? 0,
+      position: undefined,
+    });
+  };
+
   return (
     <section className="space-y-4">
       <p className={HELP_TEXT_CLASS}>{t('crop.help')}</p>
@@ -764,7 +1303,7 @@ export function CropImageSection({ options, onChange, t }: Readonly<ToolSectionP
             id="tool-crop-width"
             type="number"
             min={1}
-            max={32767}
+            max={MAX_CROP_SIDE}
             value={crop.width ?? ''}
             onChange={(event) => patchCrop({ width: parseOptionalPositiveInt(event.target.value) })}
             className={INPUT_CLASS}
@@ -778,13 +1317,96 @@ export function CropImageSection({ options, onChange, t }: Readonly<ToolSectionP
             id="tool-crop-height"
             type="number"
             min={1}
-            max={32767}
+            max={MAX_CROP_SIDE}
             value={crop.height ?? ''}
             onChange={(event) => patchCrop({ height: parseOptionalPositiveInt(event.target.value) })}
             className={INPUT_CLASS}
           />
         </div>
       </div>
+
+      <fieldset className="space-y-1">
+        <legend className={LABEL_CLASS}>{t('crop.modeLabel')}</legend>
+        <div className="flex flex-wrap gap-4">
+          <label className={CHECKBOX_ROW_CLASS}>
+            <input
+              type="radio"
+              name="tool-crop-mode"
+              checked={!isCoords}
+              onChange={() => patchCrop({ left: undefined, top: undefined })}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <span>{t('crop.modeAnchor')}</span>
+          </label>
+          <label className={CHECKBOX_ROW_CLASS}>
+            <input
+              type="radio"
+              name="tool-crop-mode"
+              checked={isCoords}
+              onChange={() => patchCrop({ position: undefined, left: crop.left ?? 0, top: crop.top ?? 0 })}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <span>{t('crop.modeCoords')}</span>
+          </label>
+        </div>
+      </fieldset>
+
+      {isCoords ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="tool-crop-left" className={LABEL_CLASS}>
+              {t('crop.left')}
+            </label>
+            <input
+              id="tool-crop-left"
+              type="number"
+              min={0}
+              max={MAX_CROP_SIDE}
+              value={crop.left ?? 0}
+              onChange={(event) => updateOffset('left', event.target.value)}
+              className={INPUT_CLASS}
+            />
+          </div>
+          <div>
+            <label htmlFor="tool-crop-top" className={LABEL_CLASS}>
+              {t('crop.top')}
+            </label>
+            <input
+              id="tool-crop-top"
+              type="number"
+              min={0}
+              max={MAX_CROP_SIDE}
+              value={crop.top ?? 0}
+              onChange={(event) => updateOffset('top', event.target.value)}
+              className={INPUT_CLASS}
+            />
+          </div>
+        </div>
+      ) : (
+        <div>
+          <label htmlFor="tool-crop-position" className={LABEL_CLASS}>
+            {t('crop.position')}
+          </label>
+          <select
+            id="tool-crop-position"
+            value={crop.position ?? 'center'}
+            onChange={(event) =>
+              patchCrop({
+                position: event.target.value as CropPosition,
+                left: undefined,
+                top: undefined,
+              })
+            }
+            className={SELECT_CLASS}
+          >
+            {CROP_POSITIONS.map((pos) => (
+              <option key={pos} value={pos}>
+                {t(`crop.positions.${pos}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </section>
   );
 }
@@ -836,6 +1458,8 @@ const EXTRACT_AUDIO_FORMAT_VALUES: ReadonlyArray<NonNullable<NonNullable<WebTool
   'wav',
   'flac',
   'm4a',
+  'ogg',
+  'opus',
   'aiff',
   'wma',
 ];

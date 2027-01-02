@@ -4,7 +4,7 @@ import React, { useRef, useState } from 'react';
 import { useTranslations } from '#intl';
 import { X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/useModalDialog';
-import type { WebsiteCaptureOptions } from '@/lib/capture-options';
+import type { WebsiteCaptureCssMediaType, WebsiteCaptureOptions } from '@/lib/capture-options';
 import {
   HELP_TEXT_CLASS,
   INPUT_CLASS,
@@ -18,6 +18,7 @@ const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 800;
 const DEFAULT_MARGIN = 10;
 const DEFAULT_QUALITY = 85;
+const MAX_DELAY_MS = 30_000;
 const CHECK_ROW = 'flex items-center gap-3 min-h-[44px] text-sm font-normal text-ink cursor-pointer';
 
 function clampInt(raw: string, min: number, max: number): number | undefined {
@@ -46,22 +47,45 @@ interface CaptureDraftFields {
   widthText: string;
   heightText: string;
   qualityText: string;
+  delayText: string;
+}
+
+function buildPdfCaptureOptions(
+  draftPdf: WebsiteCaptureOptions['pdf'],
+  marginText: string
+): WebsiteCaptureOptions['pdf'] | undefined {
+  const margin = clampFloat(marginText, 0, 50);
+  const pageRanges = draftPdf?.pageRanges?.trim() || undefined;
+  const displayHeaderFooter = draftPdf?.displayHeaderFooter === true ? true : undefined;
+  const headerTemplate = displayHeaderFooter ? (draftPdf?.headerTemplate?.trim() || undefined) : undefined;
+  const footerTemplate = displayHeaderFooter ? (draftPdf?.footerTemplate?.trim() || undefined) : undefined;
+  const pdf: NonNullable<WebsiteCaptureOptions['pdf']> = {
+    ...(draftPdf?.paper !== undefined ? { paper: draftPdf.paper } : {}),
+    ...(draftPdf?.landscape !== undefined ? { landscape: draftPdf.landscape } : {}),
+    ...(draftPdf?.printBackground !== undefined ? { printBackground: draftPdf.printBackground } : {}),
+    ...(margin !== undefined ? { margin } : {}),
+    ...(pageRanges !== undefined ? { pageRanges } : {}),
+    ...(displayHeaderFooter !== undefined ? { displayHeaderFooter } : {}),
+    ...(headerTemplate !== undefined ? { headerTemplate } : {}),
+    ...(footerTemplate !== undefined ? { footerTemplate } : {}),
+  };
+  return Object.keys(pdf).length > 0 ? pdf : undefined;
 }
 
 function buildCaptureOptions(targetFormat: 'pdf' | 'png' | 'jpg', fields: CaptureDraftFields): WebsiteCaptureOptions {
   const next: WebsiteCaptureOptions = {};
   if (fields.draft.waitUntil !== undefined) next.waitUntil = fields.draft.waitUntil;
+  const delayMs = clampInt(fields.delayText, 0, MAX_DELAY_MS);
+  if (delayMs !== undefined) next.delayMs = delayMs;
+  if (fields.draft.cssMediaType !== undefined) next.cssMediaType = fields.draft.cssMediaType;
+  if (fields.draft.closeCookieBanners === true) next.closeCookieBanners = true;
+
   if (targetFormat === 'pdf') {
-    const margin = clampFloat(fields.marginText, 0, 50);
-    const pdf: NonNullable<WebsiteCaptureOptions['pdf']> = {
-      ...(fields.draft.pdf?.paper !== undefined ? { paper: fields.draft.pdf.paper } : {}),
-      ...(fields.draft.pdf?.landscape !== undefined ? { landscape: fields.draft.pdf.landscape } : {}),
-      ...(fields.draft.pdf?.printBackground !== undefined ? { printBackground: fields.draft.pdf.printBackground } : {}),
-      ...(margin !== undefined ? { margin } : {}),
-    };
-    if (Object.keys(pdf).length > 0) next.pdf = pdf;
+    const pdf = buildPdfCaptureOptions(fields.draft.pdf, fields.marginText);
+    if (pdf) next.pdf = pdf;
     return next;
   }
+
   const width = clampInt(fields.widthText, 200, 3840);
   const height = clampInt(fields.heightText, 200, 16384);
   if (width !== undefined || height !== undefined) {
@@ -90,6 +114,8 @@ function PdfCaptureSection({
   onUpdatePdf: (patch: Partial<NonNullable<WebsiteCaptureOptions['pdf']>>) => void;
 }>) {
   const t = useTranslations('websiteCapture.options');
+  const showHeaderFooter = pdf?.displayHeaderFooter === true;
+
   return (
     <section className="space-y-4">
       <h3 className={SECTION_HEADING_CLASS}>{t('pdfSection')}</h3>
@@ -129,24 +155,88 @@ function PdfCaptureSection({
           />
         </div>
       </div>
-      <label className={CHECK_ROW}>
+
+      <div>
+        <label htmlFor="capture-pdf-page-ranges" className={LABEL_CLASS}>
+          {t('pageRangesLabel')}
+        </label>
         <input
-          type="checkbox"
-          checked={pdf?.landscape ?? false}
-          onChange={(e) => onUpdatePdf({ landscape: e.target.checked })}
-          className="size-4 accent-accent cursor-pointer"
+          id="capture-pdf-page-ranges"
+          type="text"
+          autoComplete="off"
+          maxLength={128}
+          placeholder={t('pageRangesHint')}
+          value={pdf?.pageRanges ?? ''}
+          onChange={(e) => onUpdatePdf({ pageRanges: e.target.value || undefined })}
+          className={INPUT_CLASS}
         />
-        <span>{t('landscapeLabel')}</span>
-      </label>
-      <label className={CHECK_ROW}>
-        <input
-          type="checkbox"
-          checked={pdf?.printBackground ?? true}
-          onChange={(e) => onUpdatePdf({ printBackground: e.target.checked })}
-          className="size-4 accent-accent cursor-pointer"
-        />
-        <span>{t('printBackgroundLabel')}</span>
-      </label>
+        <p className={HELP_TEXT_CLASS}>{t('pageRangesHelp')}</p>
+      </div>
+
+      <div className="space-y-1">
+        <label className={CHECK_ROW}>
+          <input
+            type="checkbox"
+            checked={pdf?.landscape ?? false}
+            onChange={(e) => onUpdatePdf({ landscape: e.target.checked })}
+            className="size-4 accent-accent cursor-pointer"
+          />
+          <span>{t('landscapeLabel')}</span>
+        </label>
+        <label className={CHECK_ROW}>
+          <input
+            type="checkbox"
+            checked={pdf?.printBackground ?? true}
+            onChange={(e) => onUpdatePdf({ printBackground: e.target.checked })}
+            className="size-4 accent-accent cursor-pointer"
+          />
+          <span>{t('printBackgroundLabel')}</span>
+        </label>
+        <label className={CHECK_ROW}>
+          <input
+            id="capture-pdf-header-footer"
+            type="checkbox"
+            checked={showHeaderFooter}
+            onChange={(e) => onUpdatePdf({ displayHeaderFooter: e.target.checked ? true : undefined })}
+            className="size-4 accent-accent cursor-pointer"
+          />
+          <span>{t('displayHeaderFooterLabel')}</span>
+        </label>
+      </div>
+
+      {showHeaderFooter && (
+        <div className="rounded-xs border border-rule bg-sunken/40 p-3.5 space-y-3">
+          <div>
+            <label htmlFor="capture-pdf-header-template" className={LABEL_CLASS}>
+              {t('headerTemplateLabel')}
+            </label>
+            <input
+              id="capture-pdf-header-template"
+              type="text"
+              maxLength={4096}
+              placeholder={t('headerTemplateHint')}
+              value={pdf?.headerTemplate ?? ''}
+              onChange={(e) => onUpdatePdf({ headerTemplate: e.target.value || undefined })}
+              className={INPUT_CLASS}
+            />
+          </div>
+          <div>
+            <label htmlFor="capture-pdf-footer-template" className={LABEL_CLASS}>
+              {t('footerTemplateLabel')}
+            </label>
+            <input
+              id="capture-pdf-footer-template"
+              type="text"
+              maxLength={4096}
+              placeholder={t('footerTemplateHint')}
+              value={pdf?.footerTemplate ?? ''}
+              onChange={(e) => onUpdatePdf({ footerTemplate: e.target.value || undefined })}
+              className={INPUT_CLASS}
+            />
+          </div>
+          <p className={HELP_TEXT_CLASS}>{t('headerFooterHelp')}</p>
+        </div>
+      )}
     </section>
   );
 }
@@ -256,6 +346,7 @@ export default function CaptureOptionsModal({
   const [widthText, setWidthText] = useState(() => formatOptionalNumber(initialOptions.viewport?.width));
   const [heightText, setHeightText] = useState(() => formatOptionalNumber(initialOptions.viewport?.height));
   const [qualityText, setQualityText] = useState(() => formatOptionalNumber(initialOptions.quality));
+  const [delayText, setDelayText] = useState(() => formatOptionalNumber(initialOptions.delayMs));
 
   useModalDialog(dialogRef, true, onClose);
 
@@ -265,10 +356,11 @@ export default function CaptureOptionsModal({
     setWidthText('');
     setHeightText('');
     setQualityText('');
+    setDelayText('');
   };
 
   const handleSave = () => {
-    onSave(buildCaptureOptions(targetFormat, { draft, marginText, widthText, heightText, qualityText }));
+    onSave(buildCaptureOptions(targetFormat, { draft, marginText, widthText, heightText, qualityText, delayText }));
     onClose();
   };
 
@@ -292,7 +384,7 @@ export default function CaptureOptionsModal({
         </button>
       </div>
 
-      <div className="p-5 space-y-5 max-h-[70dvh] overflow-y-auto">
+      <div className="p-5 space-y-5 max-h-[70dvh] overflow-y-auto divide-y divide-rule [&>section:not(:first-child)]:pt-5">
         {targetFormat === 'pdf' ? (
           <PdfCaptureSection
             pdf={draft.pdf}
@@ -314,20 +406,75 @@ export default function CaptureOptionsModal({
           />
         )}
 
-        <section>
-          <label htmlFor="capture-wait-until" className={LABEL_CLASS}>
-            {t('waitUntilLabel')}
+        <section className="space-y-4">
+          <h3 className={SECTION_HEADING_CLASS}>{t('pageLoadSection')}</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="capture-wait-until" className={LABEL_CLASS}>
+                {t('waitUntilLabel')}
+              </label>
+              <select
+                id="capture-wait-until"
+                value={draft.waitUntil ?? 'load'}
+                onChange={(e) => setDraft((prev) => ({ ...prev, waitUntil: e.target.value as 'load' | 'idle' }))}
+                className={SELECT_CLASS}
+              >
+                <option value="load">{t('waitUntilLoad')}</option>
+                <option value="idle">{t('waitUntilIdle')}</option>
+              </select>
+              <p className={HELP_TEXT_CLASS}>{t('waitUntilHelp')}</p>
+            </div>
+            <div>
+              <label htmlFor="capture-delay-ms" className={LABEL_CLASS}>
+                {t('delayMsLabel')}
+              </label>
+              <input
+                id="capture-delay-ms"
+                type="number"
+                min={0}
+                max={MAX_DELAY_MS}
+                step={100}
+                placeholder="0"
+                value={delayText}
+                onChange={(e) => setDelayText(e.target.value)}
+                onBlur={() => setDelayText(formatOptionalNumber(clampInt(delayText, 0, MAX_DELAY_MS)))}
+                className={INPUT_CLASS}
+              />
+              <p className={HELP_TEXT_CLASS}>{t('delayMsHelp')}</p>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="capture-css-media" className={LABEL_CLASS}>
+              {t('cssMediaTypeLabel')}
+            </label>
+            <select
+              id="capture-css-media"
+              value={draft.cssMediaType ?? ''}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  cssMediaType: (e.target.value || undefined) as WebsiteCaptureCssMediaType | undefined,
+                }))
+              }
+              className={SELECT_CLASS}
+            >
+              <option value="">{t('cssMediaDefault')}</option>
+              <option value="screen">{t('cssMediaScreen')}</option>
+              <option value="print">{t('cssMediaPrint')}</option>
+            </select>
+          </div>
+
+          <label className={CHECK_ROW}>
+            <input
+              id="capture-close-cookie-banners"
+              type="checkbox"
+              checked={draft.closeCookieBanners === true}
+              onChange={(e) => setDraft((prev) => ({ ...prev, closeCookieBanners: e.target.checked ? true : undefined }))}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <span>{t('closeCookieBannersLabel')}</span>
           </label>
-          <select
-            id="capture-wait-until"
-            value={draft.waitUntil ?? 'load'}
-            onChange={(e) => setDraft((prev) => ({ ...prev, waitUntil: e.target.value as 'load' | 'idle' }))}
-            className={SELECT_CLASS}
-          >
-            <option value="load">{t('waitUntilLoad')}</option>
-            <option value="idle">{t('waitUntilIdle')}</option>
-          </select>
-          <p className={HELP_TEXT_CLASS}>{t('waitUntilHelp')}</p>
         </section>
       </div>
 
