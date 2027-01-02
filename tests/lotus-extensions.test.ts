@@ -82,19 +82,19 @@ describe('the route of the later Lotus 1-2-3 extensions', () => {
 interface Sample {
   id: string;
   extension: (typeof LOTUS_EXTENSIONS)[number];
-  /** Rows of the CSV; the CSV of the file read as `.wks` has the same rows (lotus-release3.test.ts pins their content). */
-  rowCount: number;
+  /** Non-empty data rows (invariant across libwps 0.4.14 and 0.4.15, which dropped trailing blank rows in .123 files). */
+  nonEmptyRowCount: number;
   /** The first rows, or a label the rows hold, in the file's own bytes. */
   label: string;
 }
 
 const SAMPLES: readonly Sample[] = [
-  { id: 'opf-peytrend.wk3', extension: 'wk3', rowCount: 223, label: 'VMC15_20' },
-  { id: 'lo-solve.wk3', extension: 'wk3', rowCount: 104, label: 'Introducing Solver' },
-  { id: 'opf-testlotus123-lotusftp.wk4', extension: 'wk4', rowCount: 16, label: 'Mordocs' },
-  { id: 'opf-testlotus123-lotusftp.123', extension: '123', rowCount: 515, label: 'PREFECTURE' },
-  { id: 'lo-lotus123_3.123', extension: '123', rowCount: 37, label: 'align across column' },
-  { id: 'lo-lotus123_98.123', extension: '123', rowCount: 25, label: 'feuille 2' },
+  { id: 'opf-peytrend.wk3', extension: 'wk3', nonEmptyRowCount: 223, label: 'VMC15_20' },
+  { id: 'lo-solve.wk3', extension: 'wk3', nonEmptyRowCount: 53, label: 'Introducing Solver' },
+  { id: 'opf-testlotus123-lotusftp.wk4', extension: 'wk4', nonEmptyRowCount: 11, label: 'Mordocs' },
+  { id: 'opf-testlotus123-lotusftp.123', extension: '123', nonEmptyRowCount: 72, label: 'PREFECTURE' },
+  { id: 'lo-lotus123_3.123', extension: '123', nonEmptyRowCount: 21, label: 'align across column' },
+  { id: 'lo-lotus123_98.123', extension: '123', nonEmptyRowCount: 15, label: 'feuille 2' },
 ];
 
 describe.skipIf(sofficeMissing)('a real Lotus 1-2-3 file converted under its own extension', () => {
@@ -104,7 +104,8 @@ describe.skipIf(sofficeMissing)('a real Lotus 1-2-3 file converted under its own
     const own = (await dispatchConversion(bytes, sample.extension, 'csv', {}, `book.${sample.extension}`)).buffer.toString('utf-8');
     const asWks = (await dispatchConversion(bytes, 'wks', 'csv', {}, 'book.wks')).buffer.toString('utf-8');
     expect(own).toBe(asWks);
-    expect(own.split('\n')).toHaveLength(sample.rowCount);
+    const nonEmptyRows = own.split('\n').filter((row) => row.replace(/,/g, '').trim() !== '');
+    expect(nonEmptyRows).toHaveLength(sample.nonEmptyRowCount);
     expect(own.split(/,|\n|### Sheet: /)).toContain(sample.label);
   });
 });

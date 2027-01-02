@@ -78,7 +78,8 @@ interface Sample {
   labels: readonly string[];
   /** The first rows of the CSV the conversion writes. */
   firstRows: readonly string[];
-  rowCount: number;
+  /** Non-empty data rows (invariant across libwps 0.4.14 and 0.4.15, which dropped trailing blank rows in .123 files). */
+  nonEmptyRowCount: number;
 }
 
 const SAMPLES: readonly Sample[] = [
@@ -86,25 +87,25 @@ const SAMPLES: readonly Sample[] = [
     id: 'opf-testlotus123-lotusftp.wk4',
     labels: ['EMPID', 'Mordocs', 'Kaplan', 'Donovan'],
     firstRows: [',,,,,,,', ',,EMPID,LAST,FIRST,DOH,SALARIED,DEPTNUM', ',,67543,Mordocs,Arthur,1988-08-13,1,2323', ',,65437,Smith,Wendy,1989-12-21,0,3434'],
-    rowCount: 16,
+    nonEmptyRowCount: 11,
   },
   {
     id: 'opf-peytrend.wk3',
     labels: ['VMC5_10', 'VMC15_20', 'VMC30_35'],
     firstRows: ['NO,DATE,VMC5_10,VMC15_20,VMC30_35', '5,219,0.25921844,0.27645291,0.3257515', '6,219,0.26533066,0.25380762,0.19509018'],
-    rowCount: 223,
+    nonEmptyRowCount: 223,
   },
   {
     id: 'lo-lotus123_3.123',
     labels: ['italic', 'underline', 'protected', 'align across column'],
     firstRows: ['### Sheet: Sheet1', '3,3,italic,underline', 'red,yellow,red(pattern),14pt,18pt,centaur', 'red(back),yellow(backpatt),'],
-    rowCount: 37,
+    nonEmptyRowCount: 21,
   },
   {
     id: 'lo-lotus123_98.123',
     labels: ['titre', 'aacccddeeeeeeeeeeeeeee', 'qqqqwwqwqqwwq', 'feuille 2'],
     firstRows: ['### Sheet: Sheet1', 'titre,,,,,,,,titre,q', '', ''],
-    rowCount: 25,
+    nonEmptyRowCount: 15,
   },
 ];
 
@@ -115,7 +116,8 @@ describe.skipIf(sofficeMissing)('a real Lotus 1-2-3 release 3 and later file con
     const csv = (await dispatchConversion(bytes, 'wks', 'csv', {}, `${sample.id}.wks`)).buffer.toString('utf-8');
     const rows = csv.split('\n');
     expect(rows.slice(0, sample.firstRows.length)).toEqual(sample.firstRows);
-    expect(rows).toHaveLength(sample.rowCount);
+    const nonEmptyRows = rows.filter((row) => row.replace(/,/g, '').trim() !== '');
+    expect(nonEmptyRows).toHaveLength(sample.nonEmptyRowCount);
     for (const label of sample.labels) expect(csv.split(/,|\n|### Sheet: /)).toContain(label);
   });
 
