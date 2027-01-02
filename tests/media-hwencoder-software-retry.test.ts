@@ -109,7 +109,7 @@ describe('hardware encoder runtime failure', () => {
   oracleTest('retries once with the software encoder and produces a decodable file', ['ffmpeg', 'ffprobe'], async () => {
     const { bin, log } = makeFfmpeg('retry-ok', false);
     const { convertMedia } = await loadConverter(bin);
-    const result = await convertMedia(sourceMp4, 'mp4', 'mkv', {}, 'clip');
+    const result = await convertMedia(sourceMp4, 'mp4', 'mkv', { video: { codec: 'h264' } }, 'clip');
 
     expect(attempts(log)).toEqual(['h264_nvenc', 'libx264']);
     const out = path.join(workDir, 'retry-ok.mkv');
@@ -134,7 +134,7 @@ describe('hardware encoder runtime failure', () => {
     const { bin, log } = makeFfmpeg('retry-fails', true);
     const { convertMedia } = await loadConverter(bin);
     const printed = captureEngineOutput();
-    await expect(convertMedia(sourceMp4, 'mp4', 'mkv', {}, 'clip')).rejects.toThrow(FAILURE);
+    await expect(convertMedia(sourceMp4, 'mp4', 'mkv', { video: { codec: 'h264' } }, 'clip')).rejects.toThrow(FAILURE);
     const logged = printed.outputs().join('\n');
     printed.restore();
     // The error that is reported is the hardware encoder's, not the retry's: the log holds that one's output.
@@ -148,7 +148,7 @@ describe('hardware encoder runtime failure', () => {
     const { convertMedia } = await loadConverter(bin);
     const printed = captureEngineOutput();
     await expect(
-      convertMedia(sourceMp4, 'mp4', 'mkv', { disableHwaccel: true }, 'clip')
+      convertMedia(sourceMp4, 'mp4', 'mkv', { disableHwaccel: true, video: { codec: 'h264' } }, 'clip')
     ).rejects.toThrow(FAILURE);
     const logged = printed.outputs().join('\n');
     printed.restore();

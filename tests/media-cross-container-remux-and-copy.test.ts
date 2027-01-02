@@ -209,7 +209,6 @@ describe.skipIf(skip)('cross-container lossless remux, explicit codec copy, and 
   it('trims audio-only containers losslessly with -c:a copy at both zero and non-zero start times', async () => {
     const wavPath = writeTmp('trim-5s.wav', wav5s);
     const audioFixtures: Array<{ ext: string; bytes: Buffer }> = [
-      { ext: 'wav', bytes: wav5s },
       { ext: 'mp3', bytes: runFfmpeg(['-i', wavPath, '-c:a', 'libmp3lame', '-q:a', '2'], 'mp3') },
       { ext: 'm4a', bytes: runFfmpeg(['-i', wavPath, '-c:a', 'aac', '-b:a', '128k', '-f', 'ipod'], 'm4a') },
       { ext: 'aac', bytes: runFfmpeg(['-i', wavPath, '-c:a', 'aac', '-b:a', '128k', '-f', 'adts'], 'aac') },

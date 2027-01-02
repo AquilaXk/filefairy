@@ -180,7 +180,7 @@ describe('worker software retry', () => {
     fs.writeFileSync(bin, script, { mode: 0o755 });
     process.env.FFMPEG_PATH = bin;
 
-    const result = await dispatchConversion(sourceMp4, 'mp4', 'mkv', {}, 'clip.mp4');
+    const result = await dispatchConversion(sourceMp4, 'mp4', 'mkv', { video: { codec: 'h264' } }, 'clip.mp4');
     expect(result.buffer.length).toBeGreaterThan(0);
     expect(attempts(log)).toEqual(['h264_nvenc probe=1', 'h264_nvenc probe=0', 'libx264']);
   }, TEST_TIMEOUT_MS);

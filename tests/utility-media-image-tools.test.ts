@@ -359,7 +359,11 @@ describe('utility tool AbortSignal forwarding, bounded file reads, cleanup, and 
 
     await runWebTool('resize-image', [{ name: 'a.png', buffer: png }], { resize: { width: 2 } }, controller.signal);
     await runWebTool('crop-image', [{ name: 'a.png', buffer: png }], { crop: { width: 2, height: 2 } }, controller.signal);
-    await runWebTool('remove-exif', [{ name: 'a.png', buffer: png }], {}, controller.signal);
+    // JPEG/PNG/WebP take the synchronous lossless container block-stripper; TIFF uses the engine fallback with AbortSignal.
+    await runWebTool('remove-exif', [{ name: 'a.tif', buffer: Buffer.from('tif') }], {}, controller.signal);
+    const aborted = new AbortController();
+    aborted.abort(new Error('lossless-strip-aborted'));
+    await expect(runWebTool('remove-exif', [{ name: 'a.png', buffer: png }], {}, aborted.signal)).rejects.toThrow('lossless-strip-aborted');
     await runWebTool('trim-video', [{ name: 'a.mp4', buffer: Buffer.from('vid') }], { trim: { start: 0, end: 1 } }, controller.signal);
     await runWebTool('trim-audio', [{ name: 'a.mp3', buffer: Buffer.from('aud') }], { trim: { start: 0, end: 1 } }, controller.signal);
     await runWebTool('extract-audio', [{ name: 'a.mp4', buffer: Buffer.from('vid') }], { extractAudio: { format: 'mp3' } }, controller.signal);

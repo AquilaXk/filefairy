@@ -1075,6 +1075,7 @@ export async function runRemoveExifTool(
   srcExt: string,
   signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  signal?.throwIfAborted();
   const base = path.parse(filename).name || 'image';
   const canonical = canonicalFormat(srcExt);
   const losslessContainer = Object.hasOwn(LOSSLESS_METADATA_STRIP_CONTAINERS, canonical)
