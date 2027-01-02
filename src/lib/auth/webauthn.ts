@@ -234,11 +234,15 @@ export function coseKeyToPublicKey(coseMap: Map<CborMapKey, CborValue>): {
     if (n.length < MIN_RSA_MODULUS_BYTES || n.length > MAX_RSA_MODULUS_BYTES) {
       throw new WebAuthnVerificationError('RS256 modulus must be between 2048 and 4096 bits');
     }
+    if (n[0] === 0 || e[0] === 0) {
+      throw new WebAuthnVerificationError('RS256 key parameters must not contain leading zero bytes');
+    }
     if (!isRsaExponentValid(e)) {
       throw new WebAuthnVerificationError('RS256 public exponent is invalid');
     }
+    let publicKey: crypto.KeyObject;
     try {
-      const publicKey = crypto.createPublicKey({
+      publicKey = crypto.createPublicKey({
         key: {
           kty: 'RSA',
           n: Buffer.from(n).toString('base64url'),
@@ -246,10 +250,14 @@ export function coseKeyToPublicKey(coseMap: Map<CborMapKey, CborValue>): {
         },
         format: 'jwk',
       });
-      return { algorithm: -257, publicKey };
     } catch {
       throw new WebAuthnVerificationError('Invalid RS256 public key material');
     }
+    const modulusLength = publicKey.asymmetricKeyDetails?.modulusLength;
+    if (typeof modulusLength !== 'number' || modulusLength < 2048 || modulusLength > 4096) {
+      throw new WebAuthnVerificationError('RS256 modulus must be between 2048 and 4096 bits');
+    }
+    return { algorithm: -257, publicKey };
   }
 
   if (alg === -8 && kty === 1) {

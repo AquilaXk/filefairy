@@ -10,10 +10,18 @@ import { DELETE as deletePasskeyRoute } from '../src/app/api/auth/passkeys/[id]/
 import { hashPassword } from '../src/lib/auth/crypto';
 import { eraseAccount, planAccountErasure } from '../src/lib/auth/erase-account';
 import { resetLoginRateLimiterStore } from '../src/lib/auth/login-rate-limiter';
-import { findPasskeyById, listPasskeysForUser, resetPasskeyStore } from '../src/lib/auth/passkey-store';
+import {
+  createPasskey,
+  createPasskeyChallenge,
+  findPasskeyById,
+  listPasskeysForUser,
+  resetPasskeyStore,
+} from '../src/lib/auth/passkey-store';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { createSessionCookie, createSessionToken, getSessionFromRequest } from '../src/lib/auth/session';
-import { MAX_PASSKEYS_PER_USER } from '../src/lib/auth/webauthn';
+import { revokeStandingAccess } from '../src/lib/auth/standing-access';
+import { generateTotpSecret, sealTotpSecret } from '../src/lib/auth/totp';
+import { coseKeyToPublicKey, MAX_PASSKEYS_PER_USER, WebAuthnVerificationError } from '../src/lib/auth/webauthn';
 import { CborDecodeError, decodeCborExact } from '../src/lib/auth/webauthn-cbor';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
 
@@ -607,5 +615,151 @@ describe('WebAuthn Passkeys', () => {
       if (emailStatus === 429) break;
     }
     expect(emailStatus).toBe(429);
+  });
+
+  it('refuses passkey registration for unverified accounts and revokes standing passkeys in revokeStandingAccess', async () => {
+    // Blocker #1a: unverified email account cannot start or verify passkey registration
+    const { hash, salt, iterations } = await hashPassword('StrongPass123!');
+    const unverified = await redisUserStore.createUser({
+      email: 'unverified-pk@example.com',
+      name: 'Unverified User',
+      provider: 'email',
+      passwordHash: hash,
+      salt,
+      passwordIterations: iterations,
+      emailVerified: false,
+      acceptedTermsVersion: TERMS_VERSION,
+    });
+    const unverifiedCookie = sessionCookieFor(redisUserStore.sanitizeUser(unverified));
+    const optDenied = await registerOptionsRoute(jsonPost('/api/auth/passkeys/register/options', {}, unverifiedCookie));
+    expect(optDenied.status).toBe(403);
+
+    const directChallenge = await createPasskeyChallenge({
+      kind: 'register',
+      userId: unverified.id,
+      rpId: RP_ID,
+      origin: ORIGIN,
+    });
+    const auth = createRealAuthenticator(-7);
+    const verDenied = await registerVerifyRoute(
+      jsonPost(
+        '/api/auth/passkeys/register/verify',
+        { challengeId: directChallenge.challengeId, credential: buildRegistrationPayload(auth, directChallenge.challenge) },
+        unverifiedCookie
+      )
+    );
+    expect(verDenied.status).toBe(403);
+    expect(await listPasskeysForUser(unverified.id)).toEqual([]);
+
+    // Blocker #1b: revokeStandingAccess purges passkeys created before cutoff, or all when cutoff omitted
+    const oldPasskey = createRealAuthenticator(-7);
+    const newPasskey = createRealAuthenticator(-8);
+    await createPasskey({
+      id: oldPasskey.credentialId,
+      userId: unverified.id,
+      publicKeyCose: oldPasskey.cosePublicKey.toString('base64url'),
+      algorithm: -7,
+      counter: 0,
+      label: 'Pre-verification squatter key',
+      createdAt: 1_000,
+    });
+    await createPasskey({
+      id: newPasskey.credentialId,
+      userId: unverified.id,
+      publicKeyCose: newPasskey.cosePublicKey.toString('base64url'),
+      algorithm: -8,
+      counter: 0,
+      label: 'Post-verification owner key',
+      createdAt: 5_000,
+    });
+
+    await revokeStandingAccess(unverified.id, 3_000);
+    expect(await findPasskeyById(oldPasskey.credentialId)).toBeNull();
+    expect(await findPasskeyById(newPasskey.credentialId)).not.toBeNull();
+
+    await revokeStandingAccess(unverified.id);
+    expect(await findPasskeyById(newPasskey.credentialId)).toBeNull();
+    expect(await listPasskeysForUser(unverified.id)).toEqual([]);
+  });
+
+  it('requires TOTP 2FA challenge on UV=false passkey assertions when 2FA is enabled, and allows UV=true', async () => {
+    // Blocker #3 regression
+    const user = await createPasswordUser('pk-2fa@example.com');
+    const cookie = sessionCookieFor(redisUserStore.sanitizeUser(user));
+    const auth = createRealAuthenticator(-7, 0);
+
+    const regOpt = await (await registerOptionsRoute(jsonPost('/api/auth/passkeys/register/options', {}, cookie))).json();
+    expect(
+      (
+        await registerVerifyRoute(
+          jsonPost(
+            '/api/auth/passkeys/register/verify',
+            { challengeId: regOpt.challengeId, credential: buildRegistrationPayload(auth, regOpt.options.challenge) },
+            cookie
+          )
+        )
+      ).status
+    ).toBe(201);
+
+    const totpSecret = generateTotpSecret();
+    await redisUserStore.updateUser(user.id, {
+      twoFactorEnabled: true,
+      twoFactorSecret: sealTotpSecret(totpSecret, user.id),
+    });
+
+    // UV=false (flags = 0x01 only): must return 2FA challenge and NO session cookie
+    const optUvFalse = await (await loginOptionsRoute(jsonPost('/api/auth/passkeys/login/options', {}))).json();
+    const resUvFalse = await loginVerifyRoute(
+      jsonPost('/api/auth/passkeys/login/verify', {
+        challengeId: optUvFalse.challengeId,
+        credential: buildAssertionPayload(auth, optUvFalse.options.challenge, 1, { flags: 0x01 }),
+      })
+    );
+    expect(resUvFalse.status).toBe(200);
+    const bodyUvFalse = await resUvFalse.json();
+    expect(bodyUvFalse.requiresTwoFactor).toBe(true);
+    expect(bodyUvFalse.twoFactorRequired).toBe(true);
+    expect(typeof bodyUvFalse.challengeToken).toBe('string');
+    expect(resUvFalse.headers.get('set-cookie')).toBeNull();
+
+    // UV=true (flags = 0x01 | 0x04): multi-factor passkey completes sign-in with session cookie
+    const optUvTrue = await (await loginOptionsRoute(jsonPost('/api/auth/passkeys/login/options', {}))).json();
+    const resUvTrue = await loginVerifyRoute(
+      jsonPost('/api/auth/passkeys/login/verify', {
+        challengeId: optUvTrue.challengeId,
+        credential: buildAssertionPayload(auth, optUvTrue.options.challenge, 2, { flags: 0x01 | 0x04 }),
+      })
+    );
+    expect(resUvTrue.status).toBe(200);
+    expect(resUvTrue.headers.get('set-cookie')).toContain('easyconvert_session=');
+  });
+
+  it('rejects RS256 keys with leading-zero-padded weak modulus or leading-zero exponent', () => {
+    // Blocker #4 regression: 512-bit RSA modulus left-padded with 192 zero bytes to 256 bytes
+    const weakRsa = crypto.generateKeyPairSync('rsa', { modulusLength: 512 });
+    const weakJwk = weakRsa.publicKey.export({ format: 'jwk' });
+    const weakN = Buffer.from(weakJwk.n!, 'base64url');
+    const paddedN = Buffer.concat([Buffer.alloc(256 - weakN.length, 0), weakN]);
+    const validE = Buffer.from(weakJwk.e!, 'base64url');
+
+    const paddedModulusMap = new Map<number, number | Uint8Array>([
+      [1, 3],
+      [3, -257],
+      [-1, new Uint8Array(paddedN)],
+      [-2, new Uint8Array(validE)],
+    ]);
+    expect(() => coseKeyToPublicKey(paddedModulusMap)).toThrow(WebAuthnVerificationError);
+
+    // Leading zero on exponent must also be rejected
+    const strongRsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const strongJwk = strongRsa.publicKey.export({ format: 'jwk' });
+    const paddedE = Buffer.concat([Buffer.from([0x00]), Buffer.from(strongJwk.e!, 'base64url')]);
+    const paddedExpMap = new Map<number, number | Uint8Array>([
+      [1, 3],
+      [3, -257],
+      [-1, new Uint8Array(Buffer.from(strongJwk.n!, 'base64url'))],
+      [-2, new Uint8Array(paddedE)],
+    ]);
+    expect(() => coseKeyToPublicKey(paddedExpMap)).toThrow(WebAuthnVerificationError);
   });
 });

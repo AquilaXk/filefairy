@@ -13,7 +13,10 @@ import {
   isGitHubOAuthConfigured,
   OAUTH_STATE_COOKIE_NAME,
 } from '../src/lib/auth/oauth';
-import { redisUserStore } from '../src/lib/auth/redis-user-store';
+import {
+  LINK_GITHUB_LUA_SCRIPT,
+  redisUserStore,
+} from '../src/lib/auth/redis-user-store';
 import { createSessionCookie, createSessionToken, getSessionFromRequest } from '../src/lib/auth/session';
 import { generateTotpSecret, sealTotpSecret } from '../src/lib/auth/totp';
 import { TWO_FACTOR_CHALLENGE_COOKIE_NAME } from '../src/lib/auth/two-factor-challenge';
@@ -450,5 +453,74 @@ describe('GitHub OAuth Sign-In', () => {
     expect(handedOver?.githubId).toBe('4001');
     expect(handedOver?.passwordHash).toBe('');
     expect(handedOver?.emailVerified).toBe(true);
+  });
+
+  it('prevents email-change verification bypass on githubId match and enforces purgingAt/erasingAt guards on linkGithubId', async () => {
+    // Blocker #2 regression: changing account email to an unowned address must NOT be marked verified by a GitHub login for another address
+    const user = await redisUserStore.createUser({
+      email: 'owner@example.com',
+      name: 'Owner',
+      provider: 'github',
+      githubId: '9901',
+      emailVerified: true,
+      acceptedTermsVersion: TERMS_VERSION,
+    });
+    expect(await redisUserStore.changeEmail(user.id, 'unowned@company.test')).toBe('ok');
+    expect((await redisUserStore.findById(user.id))?.emailVerified).toBe(false);
+
+    const sessionCookie = createSessionCookie(createSessionToken(redisUserStore.sanitizeUser((await redisUserStore.findById(user.id))!))).split(';')[0]!;
+    const mismatchSession = await createOAuthSession({ provider: 'github' });
+    mockGitHubFetch({
+      userBody: { id: 9901, login: 'ownergh', name: 'Owner' },
+      emailsBody: [{ email: 'owner@example.com', primary: true, verified: true }],
+    });
+    const mismatchRes = await githubCallbackRoute(
+      new NextRequest(`${ORIGIN}/api/auth/github/callback?code=c_mismatch&state=${mismatchSession.state}`, {
+        headers: { cookie: `${GITHUB_OAUTH_STATE_COOKIE_NAME}=${mismatchSession.state}; ${sessionCookie}` },
+      })
+    );
+    expect(mismatchRes.headers.get('location')).toBe(`${ORIGIN}/dashboard`);
+    expect((await redisUserStore.findById(user.id))?.emailVerified).toBe(false);
+
+    // Confirming when GitHub DOES return the exact matching verified email succeeds
+    const matchSession = await createOAuthSession({ provider: 'github' });
+    vi.restoreAllMocks();
+    mockGitHubFetch({
+      userBody: { id: 9901, login: 'ownergh', name: 'Owner' },
+      emailsBody: [{ email: 'unowned@company.test', primary: true, verified: true }],
+    });
+    const matchRes = await githubCallbackRoute(
+      new NextRequest(`${ORIGIN}/api/auth/github/callback?code=c_match&state=${matchSession.state}`, {
+        headers: { cookie: `${GITHUB_OAUTH_STATE_COOKIE_NAME}=${matchSession.state}; ${sessionCookie}` },
+      })
+    );
+    expect(matchRes.headers.get('location')).toBe(`${ORIGIN}/dashboard`);
+    expect((await redisUserStore.findById(user.id))?.emailVerified).toBe(true);
+
+    // Blocker #5 regression: LINK_GITHUB_LUA_SCRIPT & in-memory linkGithubId refuse purgingAt (with emailVerified: true) and erasingAt
+    expect(LINK_GITHUB_LUA_SCRIPT).toContain('if user["erasingAt"] ~= nil then');
+    expect(LINK_GITHUB_LUA_SCRIPT).toContain('if user["purgingAt"] ~= nil and updates["emailVerified"] == true then');
+
+    const erasingUser = await redisUserStore.createUser({
+      email: 'erasing@example.com',
+      name: 'Erasing',
+      provider: 'email',
+      emailVerified: true,
+      acceptedTermsVersion: TERMS_VERSION,
+    });
+    await redisUserStore.updateUser(erasingUser.id, { erasingAt: Date.now() });
+    expect(await redisUserStore.linkGithubId(erasingUser.id, '9902', { emailVerified: true })).toBe('missing');
+    expect(await redisUserStore.findByGithubId('9902')).toBeNull();
+
+    const purgingUser = await redisUserStore.createUser({
+      email: 'purging@example.com',
+      name: 'Purging',
+      provider: 'email',
+      emailVerified: false,
+      acceptedTermsVersion: TERMS_VERSION,
+    });
+    await redisUserStore.updateUser(purgingUser.id, { purgingAt: Date.now() });
+    expect(await redisUserStore.linkGithubId(purgingUser.id, '9903', { emailVerified: true })).toBe('missing');
+    expect(await redisUserStore.findByGithubId('9903')).toBeNull();
   });
 });

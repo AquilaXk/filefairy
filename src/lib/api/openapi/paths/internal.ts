@@ -543,7 +543,7 @@ export const internalPaths = {
       ),
       responses: {
         '200': {
-          ...sessionUserResponse('Signed in with passkey.'),
+          ...sessionUserResponse('Signed in with passkey, or returns requiresTwoFactor + challengeToken when 2FA is enabled and UV=false.'),
         },
         '400': createCodedErrorResponse('Invalid JSON or missing fields.', ['invalid_json', 'missing_fields', 'client_address_unknown']),
         '401': createCodedErrorResponse('Invalid challenge, signature, or signature counter rollback.', ['invalid_token', 'invalid_credentials']),

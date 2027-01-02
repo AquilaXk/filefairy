@@ -14,6 +14,7 @@ import { consumePasskeyChallenge, findPasskeyById, recordPasskeyUse } from '@/li
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { createSessionCookie, createSessionToken } from '@/lib/auth/session';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
+import { createTwoFactorChallengeToken } from '@/lib/auth/two-factor-challenge';
 import {
   decodeBase64UrlBounded,
   MAX_CREDENTIAL_ID_BYTES,
@@ -175,6 +176,22 @@ export async function POST(req: NextRequest) {
     }
 
     await resetLoginAttempts(userRecord.email);
+
+    // Single-factor passkey assertions (UV=false) must still pass the account's TOTP 2FA gate when 2FA is enabled.
+    if (userRecord.twoFactorEnabled && userRecord.twoFactorSecret && !verified.userVerified) {
+      const challengeToken = createTwoFactorChallengeToken(userRecord);
+      log.info('auth_audit', { event: 'passkey.signin.2fa_challenge', userId: userRecord.id });
+      return NextResponse.json(
+        {
+          success: true,
+          requiresTwoFactor: true,
+          twoFactorRequired: true,
+          challengeToken,
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
     const user = await redisKeyStore.withCreditTier(redisUserStore.sanitizeUser(userRecord));
     const token = createSessionToken(user);
     const response = NextResponse.json({ success: true, user }, { headers: { 'Cache-Control': 'private, no-store' } });

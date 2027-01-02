@@ -101,6 +101,12 @@ if user["githubId"] and user["githubId"] ~= ARGV[2] then
   return -1
 end
 local updates = cjson.decode(ARGV[3])
+if user["erasingAt"] ~= nil then
+  return 0
+end
+if user["purgingAt"] ~= nil and updates["emailVerified"] == true then
+  return 0
+end
 for k, v in pairs(updates) do
   if v == cjson.null then
     user[k] = nil
@@ -572,7 +578,7 @@ export class RedisUserStore {
     }
 
     const existing = this.distributedUsers.get(userId);
-    if (!existing) return 'missing';
+    if (!existing || existing.erasingAt !== undefined) return 'missing';
     const owner = this.distributedGithubIds.get(normalizedGithubId);
     if (owner && owner !== userId) return 'conflict';
     if (existing.githubId && existing.githubId !== normalizedGithubId) return 'conflict';

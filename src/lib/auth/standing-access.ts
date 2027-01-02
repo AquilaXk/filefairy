@@ -3,7 +3,7 @@ import { webhookDispatcher } from '../api-keys/webhook-dispatcher';
 import { getWebhookSecretStore } from '../api-keys/webhook-secret-store';
 import { credentialsVault } from '../storage/credentials-vault';
 import { isEmailVerified } from './email-verified';
-import { deleteAllPasskeysForUser } from './passkey-store';
+import { deleteAllPasskeysForUser, deletePasskey, listPasskeysForUser } from './passkey-store';
 import { redisUserStore } from './redis-user-store';
 import { revokeAllUserSessions } from './session';
 import type { UserRecord } from './types';
@@ -39,6 +39,16 @@ export async function revokeStandingAccess(userId: string, createdBefore?: numbe
       ? await credentialsVault.listByUser(userId)
       : (await credentialsVault.list(userId)).filter((credential) => isStanding(credential.createdAt)).map((credential) => credential.id);
   for (const credentialRef of credentialRefs) await credentialsVault.delete(credentialRef, userId);
+  if (createdBefore === undefined) {
+    await deleteAllPasskeysForUser(userId);
+  } else {
+    const passkeys = await listPasskeysForUser(userId);
+    for (const passkey of passkeys) {
+      if (isStanding(passkey.createdAt)) {
+        await deletePasskey(userId, passkey.id);
+      }
+    }
+  }
 }
 
 /** The account is being erased by the purge of unverified accounts (or is gone): it cannot be handed over, and nothing of it was changed. */

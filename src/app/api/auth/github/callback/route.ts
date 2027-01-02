@@ -76,11 +76,19 @@ async function resolveByGithubIdRecord(
         ),
       };
     }
-    const confirmed = await redisUserStore.updateUser(existing.id, {
-      emailVerified: true,
-      ...(githubProfile.avatarUrl && !existing.avatarUrl ? { avatarUrl: githubProfile.avatarUrl } : {}),
-    });
-    return { userRecord: confirmed || existing };
+    const emailMatches = existing.email.trim().toLowerCase() === githubProfile.email.trim().toLowerCase();
+    const updates: Parameters<typeof redisUserStore.updateUser>[1] = {};
+    if (emailMatches) {
+      updates.emailVerified = true;
+    }
+    if (githubProfile.avatarUrl && !existing.avatarUrl) {
+      updates.avatarUrl = githubProfile.avatarUrl;
+    }
+    if (Object.keys(updates).length > 0) {
+      const confirmed = await redisUserStore.updateUser(existing.id, updates);
+      return { userRecord: confirmed || existing };
+    }
+    return { userRecord: existing };
   }
   if (githubProfile.avatarUrl && !existing.avatarUrl) {
     const updated = await redisUserStore.updateUser(existing.id, { avatarUrl: githubProfile.avatarUrl });

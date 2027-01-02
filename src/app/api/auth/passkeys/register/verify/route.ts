@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readJsonObject } from '@/lib/api/json-body';
 import { authStoreUnavailableRefusal, codedRefusal, serverFault } from '@/lib/api/problem-details';
+import { isEmailVerified } from '@/lib/auth/email-verified';
 import { consumePasskeyChallenge, createPasskey, sanitizePasskey } from '@/lib/auth/passkey-store';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
@@ -83,6 +84,9 @@ export async function POST(req: NextRequest) {
     if (!record) return codedRefusal(404, undefined, 'Account not found.');
     if (typeof record.suspendedAt === 'number') {
       return codedRefusal(403, undefined, 'Forbidden: account is suspended.');
+    }
+    if (!isEmailVerified(record)) {
+      return codedRefusal(403, undefined, 'Verify your email address before registering a passkey.');
     }
 
     const challenge = await consumePasskeyChallenge(challengeId);
