@@ -30,6 +30,7 @@ import {
 } from './media-ffmpeg-container-args';
 import { assertChannelLimits, opusDefaultBitrate, planAudioChannels } from './media-audio-channels';
 import {
+  AUDIO_TARGET_SPECS,
   assertEncoderAvailable,
   AudioTargetSpec,
   isAudioOnlyTarget,
@@ -429,8 +430,9 @@ async function transcodeArguments(ctx: BuildContext, outputPath: string): Promis
   // The spec's limits describe its own encoder; a caller-selected different codec has other limits.
   const specEncoderInUse =
     audioSpec !== undefined && (!options.audio?.codec || AUDIO_CODEC_MAP[options.audio.codec] === audioSpec.encoder);
-  if (audioSpec && specEncoderInUse) {
-    await assertEncoderLimits(tgt, audioSpec, options, input, ffmpegBin);
+  const audioLimitSpec = resolveAudioLimitSpec(tgt, isVideo, audioSpec, specEncoderInUse, options);
+  if (audioLimitSpec) {
+    await assertEncoderLimits(tgt, audioLimitSpec, options, input, ffmpegBin);
   }
 
   const mapping = await addStreamMapping(ctx, isVideo, audioSpec);
@@ -455,7 +457,7 @@ async function transcodeArguments(ctx: BuildContext, outputPath: string): Promis
     return [...globalArgs, ...inputArgs, ...outputArgs, outputPath];
   }
 
-  const measureArguments = await addAudioArguments(ctx, { isVideo, audioSpec, specEncoderInUse, mapping });
+  const measureArguments = await addAudioArguments(ctx, { isVideo, audioSpec, audioLimitSpec, specEncoderInUse, mapping });
   if (measureArguments) return measureArguments;
 
   if (audioSpec?.muxer === 'ipod' && fastStart) {
@@ -694,8 +696,27 @@ function addVariableFrameRateTiming(ctx: BuildContext, isVideo: boolean): void {
 interface AudioStageInput {
   isVideo: boolean;
   audioSpec: AudioTargetSpec | undefined;
+  audioLimitSpec: AudioTargetSpec | undefined;
   specEncoderInUse: boolean;
   mapping: StreamMapping;
+}
+
+/** Audio encoder channel and sample-rate limits shared by video targets whose default codec rejects wider inputs (`libavcodec/wmaenc.c`). */
+const VIDEO_AUDIO_ENCODER_LIMITS: Readonly<Record<string, AudioTargetSpec>> = {
+  wmav2: AUDIO_TARGET_SPECS.wma,
+};
+
+function resolveAudioLimitSpec(
+  tgt: string,
+  isVideo: boolean,
+  audioSpec: AudioTargetSpec | undefined,
+  specEncoderInUse: boolean,
+  options: ConversionOptions
+): AudioTargetSpec | undefined {
+  if (audioSpec && specEncoderInUse) return audioSpec;
+  if (!isVideo || options.audio?.codec) return undefined;
+  const defaultEncoder = VIDEO_TARGET_DEFAULT_AUDIO[tgt];
+  return defaultEncoder !== undefined ? VIDEO_AUDIO_ENCODER_LIMITS[defaultEncoder] : undefined;
 }
 
 const VIDEO_TARGET_DEFAULT_AUDIO: Readonly<Record<string, string>> = {
@@ -773,7 +794,14 @@ async function addAudioArguments(ctx: BuildContext, stage: AudioStageInput): Pro
     // The audio is re-encoded: start it at zero and fill or trim leading gaps so it stays in step with the picture.
     audioFilters.push(AUDIO_SYNC_FILTER);
   }
-  const channelPlan = await planAudioChannels(audioSpec, stage.specEncoderInUse, options, ctx.input, ffmpegBin);
+  const channelPlan = await planAudioChannels(
+    stage.audioLimitSpec,
+    stage.audioLimitSpec !== undefined,
+    options,
+    ctx.input,
+    ffmpegBin,
+    stage.mapping.inputLayout?.streams
+  );
   audioFilters.push(...channelPlan.filters);
   audioFormatArgs.push(...channelPlan.args);
   audioFormatArgs.push(...(await audioSampleRateArgs(ctx, stage)));
@@ -838,11 +866,12 @@ async function audioSampleRateArgs(ctx: BuildContext, stage: AudioStageInput): P
   if (typeof options.audioSampleRate === 'number' && Number.isFinite(options.audioSampleRate) && options.audioSampleRate >= MIN_AUDIO_SAMPLE_RATE && options.audioSampleRate <= MAX_AUDIO_SAMPLE_RATE) {
     return ['-ar', String(options.audioSampleRate)];
   }
-  if (audioSpec && specEncoderInUse && (audioSpec.allowedSampleRates || audioSpec.maxSampleRate) && fs.existsSync(input.path)) {
+  const limitSpec = stage.audioLimitSpec;
+  if (limitSpec && (limitSpec.allowedSampleRates || limitSpec.maxSampleRate) && fs.existsSync(input.path)) {
     // The caller set no rate: an input the encoder codes natively keeps its rate (a forced rate makes libopus
     // code a band the signal does not have), and one it cannot code is brought into its supported set.
     const track = typeof options.audio?.track === 'number' ? options.audio.track : 0;
-    const resampleRate = resampleRateFor(audioSpec, await probeAudioSampleRate(input, resolveFfprobeBinary(ffmpegBin), track, options.signal));
+    const resampleRate = resampleRateFor(limitSpec, await probeAudioSampleRate(input, resolveFfprobeBinary(ffmpegBin), track, options.signal));
     return resampleRate === undefined ? [] : ['-ar', String(resampleRate)];
   }
   if (audioSpec?.defaultSampleRate !== undefined && specEncoderInUse) {

@@ -112,14 +112,35 @@ export async function assertChannelLimits(
  * loud content. AC-3 does not: its encoder takes floating-point samples too, and the unnormalised mix is the one that
  * `ffmpeg -c:a ac3` writes with no filter, which leaves the front channels and the LFE of a 7.1 track at their own level.
  */
+function maxMappedAudioChannels(
+  layoutStreams: readonly Pick<LayoutStream, 'type' | 'channels'>[],
+  track: number | 'all' | undefined
+): number | undefined {
+  const audio = layoutStreams.filter((stream) => stream.type === 'audio');
+  let selected = audio;
+  if (typeof track === 'number') {
+    const single = audio[track];
+    selected = single ? [single] : [];
+  }
+  let maxChannels: number | undefined;
+  for (const stream of selected) {
+    if (stream.channels !== undefined && (maxChannels === undefined || stream.channels > maxChannels)) {
+      maxChannels = stream.channels;
+    }
+  }
+  return maxChannels;
+}
+
 async function implicitDownmixFilter(
   spec: AudioTargetSpec,
   options: ConversionOptions,
   input: MediaInput,
-  ffmpegBin?: string | null
+  ffmpegBin?: string | null,
+  layoutStreams?: readonly Pick<LayoutStream, 'type' | 'channels'>[]
 ): Promise<string | undefined> {
   if (spec.maxChannels === undefined || spec.downmixLayout === undefined || requestedChannelCount(options) !== undefined) return undefined;
-  const channels = await channelsToWrite(options, input, ffmpegBin);
+  const fromLayout = layoutStreams !== undefined ? maxMappedAudioChannels(layoutStreams, options.audio?.track) : undefined;
+  const channels = fromLayout ?? (await channelsToWrite(options, input, ffmpegBin));
   if (channels === undefined || channels <= spec.maxChannels) return undefined;
   return spec.normalisedDownmix ? `aresample=ochl=${spec.downmixLayout}:rematrix_maxval=1.0` : `aresample=ochl=${spec.downmixLayout}`;
 }
@@ -141,7 +162,8 @@ export async function planAudioChannels(
   specEncoderInUse: boolean,
   options: ConversionOptions,
   input: MediaInput,
-  ffmpegBin?: string | null
+  ffmpegBin?: string | null,
+  layoutStreams?: readonly Pick<LayoutStream, 'type' | 'channels'>[]
 ): Promise<AudioChannelPlan> {
   if (spec?.fixedChannels !== undefined) return { args: ['-ac', String(spec.fixedChannels)], filters: [] };
   if (options.audio?.downmix === 'itu-r-bs775') {
@@ -156,6 +178,6 @@ export async function planAudioChannels(
   if (options.audioChannels && Object.hasOwn(CHANNELS_BY_LAYOUT_NAME, options.audioChannels)) {
     return { args: ['-ac', String(CHANNELS_BY_LAYOUT_NAME[options.audioChannels])], filters: [] };
   }
-  const mix = spec && specEncoderInUse ? await implicitDownmixFilter(spec, options, input, ffmpegBin) : undefined;
+  const mix = spec && specEncoderInUse ? await implicitDownmixFilter(spec, options, input, ffmpegBin, layoutStreams) : undefined;
   return { args: [], filters: mix === undefined ? [] : [mix] };
 }

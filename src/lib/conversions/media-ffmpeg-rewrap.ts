@@ -112,6 +112,8 @@ export interface CopyVideoContainer {
   fastStart: boolean;
   needsAacAdtsToAsc: boolean;
   streamPlanContainer?: VideoContainer;
+  /** False when automatic cross-container remux can carry B-frame negative DTS into a muxer that rejects or shifts it. */
+  autoRemuxSafe?: boolean;
 }
 
 /** Copy-safe codec allow-lists for audio-only containers (lossless audio trim and cross-container audio remux). */
@@ -176,6 +178,7 @@ const FLV_COPY_CONTAINER: CopyVideoContainer = {
   audioCodecs: new Set(['aac', 'mp3']),
   fastStart: false,
   needsAacAdtsToAsc: false,
+  autoRemuxSafe: false,
 };
 
 export const COPY_VIDEO_CONTAINERS: ReadonlyMap<string, CopyVideoContainer> = new Map<string, CopyVideoContainer>([
@@ -521,8 +524,10 @@ function isVideoRemuxEligible(
   const sameFmt = isSameFormat(inputFormat, tgt);
   const hasTrim = options.trim !== undefined;
   const autoEligible =
-    (!sameFmt && AUTO_REMUX_VIDEO_SOURCES.has(inputFormat.toLowerCase()) && (!hasTrim || isHeadAnchoredTrim(options))) ||
-    (sameFmt && isHeadAnchoredTrim(options) && container.streamPlanContainer !== undefined);
+    container.autoRemuxSafe !== false && (
+      (!sameFmt && AUTO_REMUX_VIDEO_SOURCES.has(inputFormat.toLowerCase()) && (!hasTrim || isHeadAnchoredTrim(options))) ||
+      (sameFmt && isHeadAnchoredTrim(options) && container.streamPlanContainer !== undefined)
+    );
   const fullExplicitCopy = explicitVideo && (!hasAnyNonCopyAudioCodec(options) || explicitAudio);
   return { eligible: autoEligible || fullExplicitCopy, fullExplicitCopy, explicitVideo, explicitAudio };
 }

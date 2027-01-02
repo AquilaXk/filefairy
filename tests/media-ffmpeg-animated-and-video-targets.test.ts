@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { buildFfmpegArguments, probeSupportedEncoders } from '../src/lib/conversions/media-ffmpeg-args';
 import { openMediaInput } from '../src/lib/conversions/media-process';
 import { convertMedia, getFfmpegPath, getFfprobePath } from '../src/lib/conversions/media';
+import { InvalidMediaOptionError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
 
 function flagValue(args: readonly string[], flag: string): string | undefined {
@@ -49,7 +50,7 @@ describe('FFmpeg animated image targets (webp/gif) and 22 non-core video targets
     );
   });
 
-  it('builds mp4 -> flv arguments with H.264/AAC, scale/fps filters, and CRF rate control', async () => {
+  it('builds mp4 -> flv arguments with H.264/AAC, -bf 0, scale/fps filters, and CRF rate control', async () => {
     const args = await buildFfmpegArguments(
       openMediaInput('/nonexistent/clip.mp4', 'mp4'),
       '/tmp/out.flv',
@@ -58,6 +59,7 @@ describe('FFmpeg animated image targets (webp/gif) and 22 non-core video targets
     );
     expect(flagValue(args, '-c:v')).toBe('libx264');
     expect(flagValue(args, '-crf')).toBe('21');
+    expect(flagValue(args, '-bf')).toBe('0');
     expect(flagValue(args, '-c:a')).toBe('aac');
     const vf = flagValue(args, '-vf') ?? '';
     expect(vf).toContain('scale=640:-1:force_original_aspect_ratio=decrease');
@@ -118,6 +120,32 @@ describe('FFmpeg animated image targets (webp/gif) and 22 non-core video targets
     expect(flagValue(args, '-c:a'), target).toBe(expectedAudio);
   });
 
+  it('rejects explicit channel counts above 2 or sample rates above 48 kHz on wmv, asf, and dvr targets', async () => {
+    for (const target of ['wmv', 'asf', 'dvr'] as const) {
+      const chErr = await buildFfmpegArguments(
+        openMediaInput('/nonexistent/clip.mts', 'mts'),
+        `/tmp/out.${target}`,
+        target,
+        { audio: { channels: 6 } }
+      ).catch((e: unknown) => e);
+      expect(chErr, `${target} channels`).toBeInstanceOf(InvalidMediaOptionError);
+      expect((chErr as Error).message, `${target} channels`).toBe(
+        `The '${target}' target supports at most 2 audio channels, but 6 would be written; request fewer channels or a downmix.`
+      );
+
+      const srErr = await buildFfmpegArguments(
+        openMediaInput('/nonexistent/clip.mts', 'mts'),
+        `/tmp/out.${target}`,
+        target,
+        { audio: { sampleRate: 96000 } }
+      ).catch((e: unknown) => e);
+      expect(srErr, `${target} sampleRate`).toBeInstanceOf(InvalidMediaOptionError);
+      expect((srErr as Error).message, `${target} sampleRate`).toBe(
+        `The '${target}' target supports sample rates up to 48000 Hz, but 96000 Hz was requested.`
+      );
+    }
+  });
+
   oracleTest('transcodes real video with audio to animated gif, flv, wmv (and webp when libwebp_anim is compiled) via FFmpeg', ['ffmpeg', 'ffprobe'], async () => {
     const ffmpeg = getFfmpegPath()!;
     const ffprobe = getFfprobePath()!;
@@ -161,6 +189,60 @@ describe('FFmpeg animated image targets (webp/gif) and 22 non-core video targets
         execFileSync(ffprobe, ['-v', 'quiet', '-print_format', 'json', '-show_streams', wmvPath], { encoding: 'utf8' })
       ) as { streams: Array<{ codec_type: string; width?: number }> };
       expect(wmvProbe.streams.find((s) => s.codec_type === 'video')?.width).toBe(64);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  oracleTest('downmixes 5.1 surround video to stereo wmav2 for wmv and avoids negative-DTS FLV failure on 5 fps video (policy 659)', ['ffmpeg', 'ffprobe'], async () => {
+    const ffmpeg = getFfmpegPath()!;
+    const ffprobe = getFfprobePath()!;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert-policy659-'));
+    try {
+      const mtsPath = path.join(dir, 'surround51.mts');
+      execFileSync(
+        ffmpeg,
+        [
+          '-y',
+          '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=25:duration=1.2',
+          '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1.2,aformat=channel_layouts=5.1(side)',
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'ac3', '-b:a', '384k', '-f', 'mpegts',
+          mtsPath,
+        ],
+        { stdio: 'ignore' }
+      );
+      const wmvArgs = await buildFfmpegArguments(openMediaInput(mtsPath, 'mts'), path.join(dir, 'out.wmv'), 'wmv', {}, ffmpeg);
+      expect(flagValue(wmvArgs, '-filter:a')).toContain('aresample=ochl=stereo:rematrix_maxval=1.0');
+      const wmvRes = await convertMedia(fs.readFileSync(mtsPath), 'mts', 'wmv', {}, 'surround51.mts');
+      const wmvPath = path.join(dir, 'out.wmv');
+      fs.writeFileSync(wmvPath, wmvRes.buffer);
+      const wmvProbe = JSON.parse(
+        execFileSync(ffprobe, ['-v', 'quiet', '-print_format', 'json', '-show_streams', wmvPath], { encoding: 'utf8' })
+      ) as { streams: Array<{ codec_type: string; codec_name?: string; channels?: number }> };
+      const wmvAudio = wmvProbe.streams.find((s) => s.codec_type === 'audio');
+      expect(wmvAudio?.codec_name).toBe('wmav2');
+      expect(wmvAudio?.channels).toBe(2);
+
+      const lowFpsPath = path.join(dir, 'lowfps.mov');
+      execFileSync(
+        ffmpeg,
+        [
+          '-y',
+          '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=5:duration=2.0',
+          '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=2.0',
+          '-c:v', 'mpeg4', '-c:a', 'aac', '-f', 'mov',
+          lowFpsPath,
+        ],
+        { stdio: 'ignore' }
+      );
+      const flvRes = await convertMedia(fs.readFileSync(lowFpsPath), 'mov', 'flv', {}, 'lowfps.mov');
+      const flvPath = path.join(dir, 'lowfps.flv');
+      fs.writeFileSync(flvPath, flvRes.buffer);
+      const flvProbe = JSON.parse(
+        execFileSync(ffprobe, ['-v', 'quiet', '-print_format', 'json', '-show_format', flvPath], { encoding: 'utf8' })
+      ) as { format: { duration?: string } };
+      const flvDur = Number(flvProbe.format.duration);
+      expect(Math.min(flvDur, 2.0) / Math.max(flvDur, 2.0)).toBeGreaterThanOrEqual(0.95);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

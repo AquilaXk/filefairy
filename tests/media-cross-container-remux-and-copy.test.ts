@@ -180,6 +180,30 @@ describe.skipIf(skip)('cross-container lossless remux, explicit codec copy, and 
     expect((errVp9Flv as Error).message).toBe("Video codec 'vp9' cannot be stream-copied into 'flv'.");
   }, TIMEOUT_MS);
 
+  it('transcodes mp4 -> flv with -bf 0 by default instead of auto-remuxing B-frames, while keeping explicit video copy', async () => {
+    const mp4Path = writeTmp('bframe-src.mp4', h264AacMp4);
+    const autoArgs = await buildFfmpegArguments(openMediaInput(mp4Path, 'mp4'), '/tmp/out.flv', 'flv', {}, ffmpeg());
+    expect(autoArgs[autoArgs.indexOf('-c:v') + 1]).toBe('libx264');
+    expect(autoArgs[autoArgs.indexOf('-bf') + 1]).toBe('0');
+
+    const copyArgs = await buildFfmpegArguments(
+      openMediaInput(mp4Path, 'mp4'),
+      '/tmp/out.flv',
+      'flv',
+      { videoCodec: 'copy' as never },
+      ffmpeg()
+    );
+    expect(copyArgs[copyArgs.indexOf('-c:v') + 1]).toBe('copy');
+
+    const converted = await convertFile(h264AacMp4, 'mp4', 'flv', {}, 'clip.mp4');
+    withMediaFile(converted.buffer, 'flv', (outFile) => {
+      expect(decodeStatus(outFile)).toBe(0);
+      const inDur = Number(probeFile(ffprobe(), mp4Path).format.duration);
+      const outDur = Number(probeFile(ffprobe(), outFile).format.duration);
+      expect(Math.min(inDur, outDur) / Math.max(inDur, outDur)).toBeGreaterThanOrEqual(0.98);
+    });
+  }, TIMEOUT_MS);
+
   it('supports hybrid explicit copy (video copy + audio re-encode)', async () => {
     const inFile = writeTmp('hybrid.mkv', h264AacMkv);
     const args = await buildFfmpegArguments(

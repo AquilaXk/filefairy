@@ -742,6 +742,11 @@ function addSoftwareH26xArgs(ctx: BuildContext, plan: VideoPlan, crfVal: string)
     outputArgs.push('-crf', crfVal);
   }
   addH26xProfileAndLevelArgs(outputArgs, codec, videoOpts);
+  // The FLV muxer stores unsigned 32-bit millisecond timestamps (libavformat/flvenc.c).
+  // B-frames produce negative initial DTS, shifting short-clip duration or aborting low-fps encodes.
+  if (ctx.tgt === 'flv' && codec === 'h264') {
+    outputArgs.push('-bf', '0');
+  }
   // Both passes of a two-pass encode must agree, and an encode held to a bitrate estimates its rate worse
   // with more threads; neither is given a count.
   const unconstrained = bitrateControlArgs(rateControl, options, codec).length === 0;
